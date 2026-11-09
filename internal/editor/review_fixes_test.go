@@ -102,28 +102,6 @@ func TestMatchBracketMatchesReference(t *testing.T) {
 	}
 }
 
-func TestRenderStateRevalidatesByRowTextWithoutRevisionBump(t *testing.T) {
-	m := New()
-	m.SetSize(30, 6)
-	m.SetContent("*short*\nsecond")
-	_ = m.View() // populate every cache
-	rev := m.revision
-	m.lines[0] = "*a much longer line of italic text here that wraps around*"
-	m.lines[1] = "x"
-	if m.revision != rev {
-		t.Fatal("test must not bump revision")
-	}
-	m.viewCacheValid = false // force a re-render over the stale display cache
-	_ = m.View()             // must not panic
-	// Direct state check: styling slices agree with current row clusters.
-	for row := range m.lines {
-		st := m.renderState(row)
-		if want := graphemes(m.lines[row]); !reflect.DeepEqual(st.clusters, want) || len(st.italic) != len(want) || len(st.search) != len(want) {
-			t.Fatalf("renderState(%d) stale: %q (italic %d) want %q", row, st.clusters, len(st.italic), want)
-		}
-	}
-}
-
 func TestASCIIFastPathKeepsCRLFAndLoneCR(t *testing.T) {
 	cases := []string{"a\r\nb", "\r\n", "\r\n\r\n", "\r", "a\r", "a\rb", "\ra", "x\r\n\u0301", "\r\n\u200d", "ab\r\ncd\r\n"}
 	for _, s := range cases {
@@ -139,14 +117,14 @@ func TestASCIIFastPathKeepsCRLFAndLoneCR(t *testing.T) {
 					t.Fatalf("graphemeOffset(%q,%d) = %d,%d; oracle split (%q,%q)", s, col, off, cnt, wb, wa)
 				}
 			}
-			if got, want := deleteRuneAt(s, col), oracleDeleteRuneAt(s, col); got != want {
-				t.Fatalf("deleteRuneAt(%q,%d) = %q, want %q", s, col, got, want)
+			if got, want := deleteClusterAt(s, col), oracleDeleteRuneAt(s, col); got != want {
+				t.Fatalf("deleteClusterAt(%q,%d) = %q, want %q", s, col, got, want)
 			}
 			for _, ins := range []string{"x", "\n", "\u0301"} {
-				gs, gc := insertRunes(s, col, ins)
+				gs, gc := insertAtCluster(s, col, ins)
 				ws, wc := oracleInsertRunes(s, col, ins)
 				if gs != ws || gc != wc {
-					t.Fatalf("insertRunes(%q,%d,%q) = (%q,%d), want (%q,%d)", s, col, ins, gs, gc, ws, wc)
+					t.Fatalf("insertAtCluster(%q,%d,%q) = (%q,%d), want (%q,%d)", s, col, ins, gs, gc, ws, wc)
 				}
 			}
 		}

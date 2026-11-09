@@ -48,8 +48,9 @@ func (m Mode) String() string {
 	}
 }
 
-// Position represents a cursor position. Col is a rune index into the logical
-// line (not a byte offset), so multibyte characters count as one column.
+// Position is a buffer location. Col is a grapheme-cluster index into the
+// logical line (not a byte or rune offset), so a user-perceived character such
+// as e + U+0301 or a ZWJ emoji sequence counts as one column.
 type Position struct {
 	Row int
 	Col int
@@ -60,17 +61,15 @@ type Model struct {
 	styleNoteMarker lipgloss.Style
 	lines           []string
 	cursorRow       int
-	cursorCol       int // rune index into lines[cursorRow]
+	cursorCol       int // grapheme-cluster index into lines[cursorRow]
 	viewOffset      int // display line offset for scrolling
 	width           int
 	height          int
 	Mode            Mode
 	Dirty           bool
-	origContent     string
 	savedLines      []string
 	dirtyRows       map[int]struct{}
 	revision        uint64
-	savedRevision   uint64
 	focused         bool
 	pendingG        bool
 
@@ -118,24 +117,49 @@ type Model struct {
 	// an edit or a reload, relocateNotes re-finds the anchor near its last row, so
 	// a note follows its text rather than tracking raw offsets through every
 	// mutation. See Note.
-	notes                []Note
+	notes         []Note
+	notesRevision uint64 // bumped on every note change, including relocateNotes moving or orphaning one
+
+	// Derived-state caches. Each is a pure function of the fields in its key, so
+	// a hit is never stale: buffer text changes only through the primitives in
+	// buffer.go, which bump revision via commitText.
+	//
+	//   rowCache           Per logical row: source text, sanitized text, one display
+	//                      cluster per raw grapheme, raw cluster count, and wrap
+	//                      segments. Key: the row's source string (entry i is valid
+	//                      iff its src == lines[i]); segments are also keyed by wrap
+	//                      width. realignRowCache keeps the unchanged leading and
+	//                      trailing rows across a line insert or delete; SetContent
+	//                      drops the cache.
+	//   displayCache,      Every display line in order, and each row's [start, end)
+	//   displayRowRanges   span in it. Key: (revision, wrap width).
+	//   renderLines        Per rendered row: clusters, italic and search-match marks,
+	//                      base style. Key: (revision, lastSearch); the whole map is
+	//                      dropped when either changes.
+	//   searchCache        Match positions of lastSearch. Key: (revision, lastSearch).
+	//   wordCountCache     Word count. Key: revision.
+	//   viewCache          The last View() string. Key: editorViewKey, which must list
+	//                      every input View reads: revision, cursor, viewOffset, size,
+	//                      mode, focus, lastSearch, selection anchor, notesRevision.
+	//
+	// runDifferentialSession (incremental_render_test.go) checks after every step
+	// that View, SearchStatus and WordCount equal a freshly built model's.
+	rowCache             []rowWrap
 	displayCache         []displayLine
 	displayRowRanges     []displayRange
 	displayCacheRevision uint64
 	displayCacheWidth    int
-	wordCountRevision    uint64
-	wordCountCache       int
-	searchCacheRevision  uint64
-	searchCacheQuery     string
-	searchCache          []Position
+	renderLines          map[int]renderLineState
 	renderLineRevision   uint64
 	renderLineQuery      string
-	renderLines          map[int]renderLineState
-	rowCache             []rowWrap // per-row clusters + wrap segments; see rowWrap
-	viewCacheKey         editorViewKey
+	searchCache          []Position
+	searchCacheRevision  uint64
+	searchCacheQuery     string
+	wordCountCache       int
+	wordCountRevision    uint64
 	viewCache            string
+	viewCacheKey         editorViewKey
 	viewCacheValid       bool
-	notesRevision        uint64
 }
 
 type editorViewKey struct {
@@ -165,18 +189,12 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m *Model) SetContent(content string) {
-	if content == "" {
-		m.lines = []string{""}
-	} else {
-		m.lines = strings.Split(content, "\n")
+	lines := []string{""}
+	if content != "" {
+		lines = strings.Split(content, "\n")
 	}
-	m.origContent = content
 	m.rowCache = nil // release the previous document's per-row render work
-	m.savedLines = append([]string(nil), m.lines...)
-	m.dirtyRows = make(map[int]struct{})
-	m.revision++
-	m.savedRevision = m.revision
-	m.Dirty = false
+	m.loadLines(lines)
 	m.cursorRow = 0
 	m.cursorCol = 0
 	m.viewOffset = 0
@@ -199,18 +217,11 @@ func (m *Model) SetContent(content string) {
 // disk, so a crash-recovered swap reads as unsaved until the user saves it.
 func (m *Model) SetRecoveredContent(content, orig string) {
 	m.SetContent(content)
-	m.origContent = orig
 	m.savedLines = strings.Split(orig, "\n")
 	if orig == "" {
 		m.savedLines = []string{""}
 	}
-	m.dirtyRows = make(map[int]struct{})
-	if len(m.lines) == len(m.savedLines) {
-		for row := range m.lines {
-			m.updateDirtyRow(row)
-		}
-	}
-	m.Dirty = content != orig
+	m.recomputeDirty()
 }
 
 func (m Model) Content() string {
@@ -222,14 +233,12 @@ func (m Model) Content() string {
 func (m Model) Revision() uint64 { return m.revision }
 
 func (m *Model) MarkClean() {
-	m.origContent = m.Content()
 	m.savedLines = append(m.savedLines[:0], m.lines...)
 	m.dirtyRows = make(map[int]struct{})
-	m.savedRevision = m.revision
 	m.Dirty = false
 }
 
-// CursorPosition returns the cursor's current (row, col) as rune indices, for
+// CursorPosition returns the cursor's current (row, col) as grapheme-cluster indices, for
 // persisting session state.
 func (m Model) CursorPosition() (row, col int) {
 	return m.cursorRow, m.cursorCol
@@ -256,9 +265,7 @@ func (m Model) PendingState() (int, string) {
 // bounds. It scrolls the target into view. Intended for restoring a saved
 // session position right after SetContent.
 func (m *Model) SetCursorPosition(row, col int) {
-	if len(m.lines) == 0 {
-		m.lines = []string{""}
-	}
+	m.ensureLines()
 	if row < 0 {
 		row = 0
 	}
@@ -269,8 +276,8 @@ func (m *Model) SetCursorPosition(row, col int) {
 	if col < 0 {
 		col = 0
 	}
-	if max := runeLen(m.lines[row]); col > max {
-		col = max
+	if last := graphemeCount(m.lines[row]); col > last {
+		col = last
 	}
 	m.cursorCol = col
 	m.ensureCursorVisible()
@@ -327,11 +334,7 @@ func (m *Model) GoToLine(line int) {
 }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
-	beforeRevision, beforeRows, beforeRow := m.revision, len(m.lines), m.cursorRow
-	beforeLine := ""
-	if beforeRow >= 0 && beforeRow < len(m.lines) {
-		beforeLine = m.lines[beforeRow]
-	}
+	beforeRevision := m.revision
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch m.Mode {
@@ -341,19 +344,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.handleVisualMode(msg)
 		default:
 			m.handleNormalMode(msg)
-		}
-	}
-
-	if m.revision == beforeRevision && (len(m.lines) != beforeRows || beforeRow >= len(m.lines) || m.lines[beforeRow] != beforeLine) {
-		m.finalizeMutation()
-	}
-	if m.revision != beforeRevision {
-		if len(m.lines) == beforeRows {
-			m.updateDirtyRow(beforeRow)
-		} else {
-			// Line count changed: per-row map indices no longer align with the saved
-			// snapshot, so recompute dirtiness wholesale (O(n), but the splice was too).
-			m.recomputeDirty()
 		}
 	}
 

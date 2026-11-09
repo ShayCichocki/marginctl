@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -144,5 +145,66 @@ func TestPageScrollClampsAtEnds(t *testing.T) {
 	m = feed(m, tea.KeyMsg{Type: tea.KeyCtrlB})
 	if row, _ := m.CursorPosition(); row != 0 {
 		t.Fatalf("Ctrl+B past start: row = %d, want 0", row)
+	}
+}
+
+func numberedDoc(n int) string {
+	lines := make([]string, n)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %d", i+1)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// lastViewLine returns the last rendered row of m's View with surrounding
+// spaces removed.
+func lastViewLine(m *Model) string {
+	rows := strings.Split(m.View(), "\n")
+	return strings.TrimSpace(stripANSI(rows[len(rows)-1]))
+}
+
+// TestLineInsertAtDocumentEndKeepsCursorInView pins that a handler which adds a
+// line at the end of the document scrolls against the new text: the display
+// cache must already describe the inserted row when the handler re-anchors the
+// viewport, or the pane jumps to the top for a frame.
+func TestLineInsertAtDocumentEndKeepsCursorInView(t *testing.T) {
+	cases := []struct {
+		name string
+		keys []tea.KeyMsg
+	}{
+		{"Enter on the last line", []tea.KeyMsg{rkey("G"), rkey("A"), {Type: tea.KeyEnter}}},
+		{"o on the last line", []tea.KeyMsg{rkey("G"), rkey("o")}},
+		{"multi-line paste on the last line", []tea.KeyMsg{rkey("G"), rkey("A"), {Type: tea.KeyRunes, Runes: []rune("x\ny"), Paste: true}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New()
+			m.SetContent(numberedDoc(20))
+			m.SetSize(40, 5)
+			_ = m.View()
+			for _, k := range tc.keys {
+				m, _ = m.Update(k)
+			}
+			assertCursorVisible(t, &m, tc.name)
+			if got := lastViewLine(&m); !strings.HasPrefix(got, "21") {
+				t.Fatalf("last rendered row = %q, want the new line 21 (viewOffset=%d)", got, m.viewOffset)
+			}
+		})
+	}
+}
+
+// TestTypingThatWrapsBottomRowKeepsCursorInView types into a last row that
+// wraps onto new display lines as it grows; the cursor must stay in the pane
+// after every keystroke, not one key later.
+func TestTypingThatWrapsBottomRowKeepsCursorInView(t *testing.T) {
+	m := New()
+	m.SetContent(numberedDoc(20))
+	m.SetSize(14, 5)
+	m = press(m, "G", "A")
+	_ = m.View()
+	for i := 0; i < 12; i++ {
+		m, _ = m.Update(rkey("x"))
+		_ = m.View()
+		assertCursorVisible(t, &m, fmt.Sprintf("keystroke %d", i+1))
 	}
 }

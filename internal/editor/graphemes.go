@@ -8,12 +8,6 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// runeLen returns the number of extended grapheme clusters in s. The historical
-// name is retained inside the package, but all editor columns are cluster indices.
-func runeLen(s string) int {
-	return len(graphemes(s))
-}
-
 // simpleASCII reports whether s[i] is a one-byte grapheme cluster: an ASCII byte
 // that is not CR (CR LF is a single cluster) and is not followed by a non-ASCII
 // byte (which could be a combining mark, ZWJ or variation selector extending
@@ -54,8 +48,13 @@ func graphemes(s string) []string {
 
 func joinGraphemes(g []string) string { return strings.Join(g, "") }
 
-// graphemeCount returns the number of clusters in s without allocating.
+// graphemeCount returns the number of extended grapheme clusters in s without
+// allocating. All editor columns are cluster indices, so this is the length of
+// a line in columns.
 func graphemeCount(s string) int {
+	if isPlainASCII(s) {
+		return len(s)
+	}
 	_, n, _ := graphemeOffset(s, len(s))
 	return n
 }
@@ -90,7 +89,7 @@ func graphemeLen(s string) int {
 	return len(c)
 }
 
-// firstNonBlank returns the rune column of the first non-space/tab rune in s,
+// firstNonBlank returns the cluster column of the first non-space/tab cluster in s,
 // or 0 if the line is blank.
 func firstNonBlank(s string) int {
 	for i, cluster := range graphemes(s) {

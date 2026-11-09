@@ -3,10 +3,11 @@ package editor
 import "testing"
 
 // TestClampIndependentOfDisplayCacheWarmth pins that the post-edit cursor clamp
-// does not read a stale display cache. On lines whose sanitized and raw grapheme
-// counts differ (here CR followed by a ZWJ, which merge once the CR is shown as
-// a control picture), the revision bumps only after the key handler returns, so
-// a warm cache used to describe the pre-edit line.
+// reads the raw line, not the display cache. On lines whose sanitized and raw
+// grapheme counts differ (here CR followed by a ZWJ, which merge once the CR is
+// shown as a control picture), the two counts disagree, so a clamp that
+// consulted the display cache would give a different column when the cache is
+// warm than when it is cold.
 func TestClampIndependentOfDisplayCacheWarmth(t *testing.T) {
 	const line = "\r\u200d世c\ufe0fa"
 	for _, keys := range [][]string{{"x"}, {"3x"}, {"dl"}, {"D"}, {"rz"}} {
@@ -23,7 +24,7 @@ func TestClampIndependentOfDisplayCacheWarmth(t *testing.T) {
 			}
 			m = press(m, keys...)
 			cur[i] = m.cursorCol
-			if n := runeLen(m.lines[0]); n > 0 && m.cursorCol > n-1 {
+			if n := graphemeCount(m.lines[0]); n > 0 && m.cursorCol > n-1 {
 				t.Fatalf("%v warm=%v: cursorCol %d beyond last grapheme of %q", keys, warm, m.cursorCol, m.lines[0])
 			}
 		}
@@ -42,7 +43,7 @@ func TestVisualEndMotionsStayWithinRawLine(t *testing.T) {
 		m.SetSize(40, 10)
 		m.SetContent("\u06030")
 		m = press(m, keys...)
-		if n := runeLen(m.lines[0]); m.cursorCol > n {
+		if n := graphemeCount(m.lines[0]); m.cursorCol > n {
 			t.Fatalf("%v: cursorCol %d beyond raw length %d", keys, m.cursorCol, n)
 		}
 	}

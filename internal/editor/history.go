@@ -5,7 +5,6 @@ type snapshot struct {
 	lines     []string
 	cursorRow int
 	cursorCol int
-	dirty     bool
 }
 
 // maxHistory caps the undo/redo stacks so a long editing session can't grow
@@ -20,7 +19,6 @@ func (m Model) currentSnapshot() snapshot {
 		lines:     append([]string(nil), m.lines...),
 		cursorRow: m.cursorRow,
 		cursorCol: m.cursorCol,
-		dirty:     m.Dirty,
 	}
 }
 
@@ -86,10 +84,7 @@ func (m *Model) commitInsertUndo() {
 
 // restore replaces the buffer with s and clamps the cursor into it.
 func (m *Model) restore(s snapshot) {
-	m.lines = append([]string(nil), s.lines...)
-	if len(m.lines) == 0 {
-		m.lines = []string{""}
-	}
+	m.replaceLines(s.lines)
 	m.cursorRow = s.cursorRow
 	if m.cursorRow < 0 {
 		m.cursorRow = 0
@@ -101,17 +96,15 @@ func (m *Model) restore(s snapshot) {
 	if m.cursorCol < 0 {
 		m.cursorCol = 0
 	}
-	if m.cursorCol > runeLen(m.lines[m.cursorRow]) {
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+	if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 	}
 	m.Mode = ModeNormal
 	m.pendingG = false
 	m.insertUndoArmed = false
-	m.revision++
-	// Recompute against the saved snapshot rather than trusting s.dirty: an undo
-	// that restores several rows at an unchanged line count would otherwise leave
-	// stale dirtyRows entries and report false-dirty. recomputeDirty is authoritative.
-	m.recomputeDirty()
+	// replaceLines recomputed dirty state against the saved lines: an undo that
+	// restores several rows at an unchanged line count would otherwise leave
+	// stale dirtyRows entries and report false-dirty.
 	m.ensureCursorVisible()
 }
 

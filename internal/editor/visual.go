@@ -33,7 +33,7 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 		}
 
 	case "l", "right":
-		lineLen := runeLen(m.lines[m.cursorRow])
+		lineLen := graphemeCount(m.lines[m.cursorRow])
 		if m.cursorCol < lineLen {
 			m.cursorCol++
 		}
@@ -73,7 +73,7 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 		}
 
 	case "$":
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 
 	case "{":
 		m.cursorRow = m.prevParagraph(m.cursorRow)
@@ -98,7 +98,7 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 		if m.cursorRow < 0 {
 			m.cursorRow = 0
 		}
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 
 	case "y":
 		// Yank the selection charwise, then return to normal mode with the
@@ -156,30 +156,30 @@ func (m Model) GetSelection() (text string, startLine, endLine int) {
 	// Extract text
 	var sb strings.Builder
 	for row := startPos.Row; row <= endPos.Row; row++ {
-		runes := graphemes(m.lines[row])
+		clusters := graphemes(m.lines[row])
 		startCol := 0
-		endCol := len(runes)
+		endCol := len(clusters)
 
 		if row == startPos.Row {
 			startCol = startPos.Col
 		}
 		if row == endPos.Row {
 			endCol = endPos.Col + 1 // inclusive
-			if endCol > len(runes) {
-				endCol = len(runes)
+			if endCol > len(clusters) {
+				endCol = len(clusters)
 			}
 		}
 		if startCol < 0 {
 			startCol = 0
 		}
-		if startCol > len(runes) {
-			startCol = len(runes)
+		if startCol > len(clusters) {
+			startCol = len(clusters)
 		}
 		if endCol < startCol {
 			endCol = startCol
 		}
 
-		sb.WriteString(joinGraphemes(runes[startCol:endCol]))
+		sb.WriteString(joinGraphemes(clusters[startCol:endCol]))
 		if row < endPos.Row {
 			sb.WriteString("\n")
 		}

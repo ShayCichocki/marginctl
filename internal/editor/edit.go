@@ -5,53 +5,9 @@ import (
 	"unicode"
 )
 
-// finalizeMutation invalidates derived state in O(1); callers invoke it only
-// after a known content mutation.
-func (m *Model) finalizeMutation() {
-	m.revision++
-	m.Dirty = true
-}
-
-// recomputeDirty rebuilds dirty state from a full comparison against the saved
-// snapshot. It is the authoritative O(n) path used after any mutation that
-// changes the line count, where the incremental per-row map's indices would
-// otherwise be stale: a count-changing op (dd/o/p/range replace) never populates
-// dirtyRows, so without this a later single-row edit could clear Dirty while
-// another row still differs from disk. When counts differ the buffer is
-// unambiguously dirty; when they match, dirtyRows is rebuilt so a later edit can
-// clear the flag only when every row truly matches.
-func (m *Model) recomputeDirty() {
-	if len(m.lines) != len(m.savedLines) {
-		m.Dirty = true
-		return
-	}
-	m.dirtyRows = make(map[int]struct{})
-	for i := range m.lines {
-		if m.lines[i] != m.savedLines[i] {
-			m.dirtyRows[i] = struct{}{}
-		}
-	}
-	m.Dirty = len(m.dirtyRows) != 0
-}
-
-func (m *Model) updateDirtyRow(row int) {
-	if len(m.lines) != len(m.savedLines) {
-		m.Dirty = true
-		return
-	}
-	if row >= 0 && row < len(m.lines) {
-		if m.lines[row] == m.savedLines[row] {
-			delete(m.dirtyRows, row)
-		} else {
-			m.dirtyRows[row] = struct{}{}
-		}
-	}
-	m.Dirty = len(m.dirtyRows) != 0
-}
-
-// insertRunes returns s with ins spliced in at rune index col, along with the
-// rune column immediately after the inserted text.
-func insertRunes(s string, col int, ins string) (string, int) {
+// insertAtCluster returns s with ins spliced in at cluster index col, along with
+// the cluster column immediately after the inserted text.
+func insertAtCluster(s string, col int, ins string) (string, int) {
 	if col < 0 {
 		col = 0
 	}
@@ -64,16 +20,16 @@ func insertRunes(s string, col int, ins string) (string, int) {
 	// than materializing every cluster of the line. Precondition: s and ins are
 	// valid UTF-8 (invalid bytes segment one-per-cluster and an ins starting with
 	// a continuation byte could fuse earlier invalid clusters); callers guarantee it.
-	newCol := runeLen(ins)
+	newCol := graphemeCount(ins)
 	if n > 0 {
-		newCol = n - 1 + runeLen(s[lastStart:off]+ins)
+		newCol = n - 1 + graphemeCount(s[lastStart:off]+ins)
 	}
 	return s[:off] + ins + s[off:], newCol
 }
 
-// deleteRuneAt returns s with the single rune at index col removed. If col is
+// deleteClusterAt returns s with the single grapheme cluster at index col removed. If col is
 // out of range s is returned unchanged.
-func deleteRuneAt(s string, col int) string {
+func deleteClusterAt(s string, col int) string {
 	if col < 0 {
 		return s
 	}
@@ -138,17 +94,13 @@ func (m *Model) paste(after bool) {
 		if after {
 			at = m.cursorRow + 1
 		}
-		spliced := make([]string, 0, len(m.lines)+len(newLines))
-		spliced = append(spliced, m.lines[:at]...)
-		spliced = append(spliced, newLines...)
-		spliced = append(spliced, m.lines[at:]...)
-		m.lines = spliced
+		m.spliceLines(at, at, newLines...)
 		m.cursorRow = at
 		m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
 	} else {
 		col := m.cursorCol
 		// p inserts after the cursor character (unless the line is empty).
-		if after && runeLen(m.lines[m.cursorRow]) > 0 {
+		if after && graphemeCount(m.lines[m.cursorRow]) > 0 {
 			col++
 		}
 		endRow, endCol := m.insertCharwise(m.cursorRow, col, text)
@@ -159,17 +111,16 @@ func (m *Model) paste(after bool) {
 		} else {
 			m.cursorCol = col
 		}
-		if m.cursorCol > runeLen(m.lines[m.cursorRow]) {
-			m.cursorCol = runeLen(m.lines[m.cursorRow])
+		if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
+			m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 		}
 	}
 
 	m.Mode = ModeNormal
-	m.finalizeMutation()
 	m.ensureCursorVisible()
 }
 
-// insertCharwise splices text (which may contain newlines) into row at rune
+// insertCharwise splices text (which may contain newlines) into row at cluster
 // column col, without deleting anything. It returns the position immediately
 // after the inserted text.
 func (m *Model) insertCharwise(row, col int, text string) (endRow, endCol int) {
@@ -186,16 +137,12 @@ func (m *Model) insertCharwise(row, col int, text string) (endRow, endCol int) {
 
 	endRow = row + len(segs) - 1
 	if len(segs) == 1 {
-		endCol = col + runeLen(text)
+		endCol = col + graphemeCount(text)
 	} else {
-		endCol = runeLen(segs[len(segs)-1]) - runeLen(after)
+		endCol = graphemeCount(segs[len(segs)-1]) - graphemeCount(after)
 	}
 
-	newLines := make([]string, 0, len(m.lines)+len(segs)-1)
-	newLines = append(newLines, m.lines[:row]...)
-	newLines = append(newLines, segs...)
-	newLines = append(newLines, m.lines[row+1:]...)
-	m.lines = newLines
+	m.spliceLines(row, row+1, segs...)
 	return endRow, endCol
 }
 
@@ -209,15 +156,10 @@ func (m *Model) clampNormalCol() {
 	}
 	// cursorCol is a raw-line grapheme index (what every edit uses), so bound it by
 	// the raw line, not the sanitized display clusters: the two counts differ for
-	// control/format characters, and the display cache is keyed by a revision that
-	// only bumps after the key handler returns, so it can still describe the
-	// pre-edit line here.
-	max := runeLen(m.lines[m.cursorRow]) - 1
-	if max < 0 {
-		max = 0
-	}
-	if m.cursorCol > max {
-		m.cursorCol = max
+	// control/format characters.
+	last := max(graphemeCount(m.lines[m.cursorRow])-1, 0)
+	if m.cursorCol > last {
+		m.cursorCol = last
 	}
 	if m.cursorCol < 0 {
 		m.cursorCol = 0
@@ -231,27 +173,21 @@ func (m *Model) splitLineAtCursor() {
 	line := m.lines[m.cursorRow]
 	off, _, _ := graphemeOffset(line, max(m.cursorCol, 0))
 	before, after := line[:off], line[off:]
-	m.lines[m.cursorRow] = before
-	newLines := make([]string, len(m.lines)+1)
-	copy(newLines, m.lines[:m.cursorRow+1])
-	newLines[m.cursorRow+1] = after
-	copy(newLines[m.cursorRow+2:], m.lines[m.cursorRow+1:])
-	m.lines = newLines
+	m.spliceLines(m.cursorRow, m.cursorRow+1, before, after)
 	m.cursorRow++
 	m.cursorCol = 0
 }
 
 // ReplaceRange replaces the inclusive character range [start, end] with text,
 // splicing exactly that span so characters on the boundary lines outside the
-// range are preserved. Columns are rune indices. text may contain newlines.
+// range are preserved. Columns are grapheme-cluster indices. text may contain
+// newlines.
 // Unlike SetContent, this does not reset the buffer's saved state: Dirty is
-// recomputed against origContent, so an applied LLM edit correctly reads as
+// recomputed against the saved lines, so an applied LLM edit correctly reads as
 // unsaved until it is written. The cursor is left at the start of the
 // replacement and visual mode is cleared.
 func (m *Model) ReplaceRange(start, end Position, text string) {
-	if len(m.lines) == 0 {
-		m.lines = []string{""}
-	}
+	m.ensureLines()
 
 	// Record an undo point so an applied LLM edit can be reverted like any other.
 	m.pushUndo()
@@ -271,8 +207,8 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 		end.Row = len(m.lines) - 1
 	}
 
-	startRunes := graphemes(m.lines[start.Row])
-	endRunes := graphemes(m.lines[end.Row])
+	startClusters := graphemes(m.lines[start.Row])
+	endClusters := graphemes(m.lines[end.Row])
 
 	// Clamp columns. end.Col is inclusive, so the splice point after the
 	// selection is end.Col+1.
@@ -280,29 +216,25 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 	if sc < 0 {
 		sc = 0
 	}
-	if sc > len(startRunes) {
-		sc = len(startRunes)
+	if sc > len(startClusters) {
+		sc = len(startClusters)
 	}
 	ec := end.Col + 1
 	if ec < 0 {
 		ec = 0
 	}
-	if ec > len(endRunes) {
-		ec = len(endRunes)
+	if ec > len(endClusters) {
+		ec = len(endClusters)
 	}
 	if start.Row == end.Row && ec < sc {
 		ec = sc
 	}
 
-	prefix := joinGraphemes(startRunes[:sc])
-	suffix := joinGraphemes(endRunes[ec:])
+	prefix := joinGraphemes(startClusters[:sc])
+	suffix := joinGraphemes(endClusters[ec:])
 	spliced := strings.Split(prefix+text+suffix, "\n")
 
-	newLines := make([]string, 0, len(m.lines)-(end.Row-start.Row)+len(spliced))
-	newLines = append(newLines, m.lines[:start.Row]...)
-	newLines = append(newLines, spliced...)
-	newLines = append(newLines, m.lines[end.Row+1:]...)
-	m.lines = newLines
+	m.spliceLines(start.Row, end.Row+1, spliced...)
 
 	// Leave the cursor at the start of the replacement, and drop any stale
 	// visual selection so it can't linger over now-shifted text.
@@ -310,15 +242,12 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 	m.selectionAnchor = Position{}
 	m.cursorRow = start.Row
 	m.cursorCol = sc
-	if m.cursorCol > runeLen(m.lines[m.cursorRow]) {
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+	if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 	}
-	m.finalizeMutation()
-	// A range replace can change the line count and shift every following row, so
-	// the incremental per-row update is unsafe here; recompute wholesale. This also
-	// covers ReplaceRange calls from outside the editor's own Update loop (e.g. the
-	// app applying an accepted diff), where the Update-level bookkeeping never runs.
-	m.recomputeDirty()
+	// spliceLines already bumped the revision and recomputed dirty state, which
+	// also covers ReplaceRange calls from outside Update (the app applying an
+	// accepted diff).
 	m.ensureCursorVisible()
 }
 
@@ -338,8 +267,8 @@ func (m Model) clampPosition(p Position) Position {
 	if p.Col < 0 {
 		p.Col = 0
 	}
-	if p.Col > runeLen(m.lines[p.Row]) {
-		p.Col = runeLen(m.lines[p.Row])
+	if p.Col > graphemeCount(m.lines[p.Row]) {
+		p.Col = graphemeCount(m.lines[p.Row])
 	}
 	return p
 }

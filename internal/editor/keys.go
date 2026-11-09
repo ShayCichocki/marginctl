@@ -25,22 +25,20 @@ func (m *Model) handleInsertMode(msg tea.KeyMsg) {
 
 	case tea.KeyBackspace:
 		if m.cursorCol > 0 {
-			m.lines[m.cursorRow] = deleteRuneAt(m.lines[m.cursorRow], m.cursorCol-1)
+			m.setLine(m.cursorRow, deleteClusterAt(m.lines[m.cursorRow], m.cursorCol-1))
 			m.cursorCol--
 		} else if m.cursorRow > 0 {
-			prevLen := runeLen(m.lines[m.cursorRow-1])
-			m.lines[m.cursorRow-1] = m.lines[m.cursorRow-1] + m.lines[m.cursorRow]
+			prevLen := graphemeCount(m.lines[m.cursorRow-1])
+			m.spliceLines(m.cursorRow-1, m.cursorRow+1, m.lines[m.cursorRow-1]+m.lines[m.cursorRow])
 			m.cursorCol = prevLen
-			m.lines = append(m.lines[:m.cursorRow], m.lines[m.cursorRow+1:]...)
 			m.cursorRow--
 		}
 
 	case tea.KeyDelete:
-		if m.cursorCol < runeLen(m.lines[m.cursorRow]) {
-			m.lines[m.cursorRow] = deleteRuneAt(m.lines[m.cursorRow], m.cursorCol)
+		if m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
+			m.setLine(m.cursorRow, deleteClusterAt(m.lines[m.cursorRow], m.cursorCol))
 		} else if m.cursorRow < len(m.lines)-1 {
-			m.lines[m.cursorRow] = m.lines[m.cursorRow] + m.lines[m.cursorRow+1]
-			m.lines = append(m.lines[:m.cursorRow+1], m.lines[m.cursorRow+2:]...)
+			m.spliceLines(m.cursorRow, m.cursorRow+2, m.lines[m.cursorRow]+m.lines[m.cursorRow+1])
 		}
 
 	case tea.KeyEnter:
@@ -52,7 +50,7 @@ func (m *Model) handleInsertMode(msg tea.KeyMsg) {
 		}
 
 	case tea.KeyRight:
-		if m.cursorCol < runeLen(m.lines[m.cursorRow]) {
+		if m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
 			m.cursorCol++
 		}
 
@@ -63,10 +61,10 @@ func (m *Model) handleInsertMode(msg tea.KeyMsg) {
 		m.moveDownDisplayLine()
 
 	case tea.KeySpace:
-		m.lines[m.cursorRow], m.cursorCol = insertRunes(m.lines[m.cursorRow], m.cursorCol, " ")
+		m.insertInLine(" ")
 
 	case tea.KeyTab:
-		m.lines[m.cursorRow], m.cursorCol = insertRunes(m.lines[m.cursorRow], m.cursorCol, "    ")
+		m.insertInLine("    ")
 
 	case tea.KeyRunes:
 		for _, r := range msg.Runes {
@@ -81,12 +79,20 @@ func (m *Model) handleInsertMode(msg tea.KeyMsg) {
 			case unicode.IsControl(r):
 				continue
 			default:
-				m.lines[m.cursorRow], m.cursorCol = insertRunes(m.lines[m.cursorRow], m.cursorCol, string(r))
+				m.insertInLine(string(r))
 			}
 		}
 	}
 
 	m.ensureCursorVisible()
+}
+
+// insertInLine types text at the cursor on the current row and advances the
+// cursor past it.
+func (m *Model) insertInLine(text string) {
+	line, col := insertAtCluster(m.lines[m.cursorRow], m.cursorCol, text)
+	m.cursorCol = col
+	m.setLine(m.cursorRow, line)
 }
 
 func (m *Model) handleNormalMode(msg tea.KeyMsg) {
@@ -176,7 +182,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 		// vim quirk: `cw` on a word acts like `ce` — it changes to the end of the
 		// word without swallowing the trailing whitespace.
 		motionKey := key
-		if op == "c" && key == "w" && m.cursorCol < runeLen(m.lines[m.cursorRow]) {
+		if op == "c" && key == "w" && m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
 			motionKey = "e"
 		}
 		mo := m.computeMotion(motionKey, count, explicit)
@@ -198,14 +204,14 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 	case "a":
 		m.armInsertUndo()
 		m.Mode = ModeInsert
-		if m.cursorCol < runeLen(m.lines[m.cursorRow]) {
+		if m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
 			m.cursorCol++
 		}
 
 	case "A":
 		m.armInsertUndo()
 		m.Mode = ModeInsert
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 
 	case "I":
 		m.armInsertUndo()
@@ -217,11 +223,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 		// subsequent typing coalesces into it.
 		m.armInsertUndo()
 		m.commitInsertUndo()
-		newLines := make([]string, len(m.lines)+1)
-		copy(newLines, m.lines[:m.cursorRow+1])
-		newLines[m.cursorRow+1] = ""
-		copy(newLines[m.cursorRow+2:], m.lines[m.cursorRow+1:])
-		m.lines = newLines
+		m.spliceLines(m.cursorRow+1, m.cursorRow+1, "")
 		m.cursorRow++
 		m.cursorCol = 0
 		m.Mode = ModeInsert
@@ -229,11 +231,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 	case "O":
 		m.armInsertUndo()
 		m.commitInsertUndo()
-		newLines := make([]string, len(m.lines)+1)
-		copy(newLines, m.lines[:m.cursorRow])
-		newLines[m.cursorRow] = ""
-		copy(newLines[m.cursorRow+1:], m.lines[m.cursorRow:])
-		m.lines = newLines
+		m.spliceLines(m.cursorRow, m.cursorRow, "")
 		m.cursorCol = 0
 		m.Mode = ModeInsert
 
@@ -246,7 +244,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 
 	case "l", "right":
 		n := m.takeCount()
-		lineLen := runeLen(m.lines[m.cursorRow])
+		lineLen := graphemeCount(m.lines[m.cursorRow])
 		m.cursorCol += n
 		if m.cursorCol > lineLen-1 {
 			m.cursorCol = lineLen - 1
@@ -321,7 +319,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 		cursorDL := m.findCursorDisplayLine(displayLines)
 		if cursorDL < len(displayLines) {
 			dl := displayLines[cursorDL]
-			end := dl.startCol + runeLen(dl.text)
+			end := dl.startCol + graphemeCount(dl.text)
 			if end > dl.startCol {
 				m.cursorCol = end - 1
 			} else {
@@ -364,7 +362,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 			}
 			m.setRegister(joinGraphemes(r[m.cursorCol:end]), false)
 			r = append(r[:m.cursorCol], r[end:]...)
-			m.lines[m.cursorRow] = joinGraphemes(r)
+			m.setLine(m.cursorRow, joinGraphemes(r))
 			if m.cursorCol >= len(r) && m.cursorCol > 0 {
 				m.cursorCol--
 			}

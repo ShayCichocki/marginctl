@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -48,7 +49,9 @@ func FuzzEditorKeySequences(f *testing.F) {
 		m := New()
 		m.SetContent(content)
 		m.SetSize(17, 9)
+		saved := slices.Clone(m.lines)
 		for _, key := range keys {
+			beforeContent, beforeRev := m.Content(), m.Revision()
 			var msg tea.KeyMsg
 			switch key % 12 {
 			case 0:
@@ -65,6 +68,7 @@ func FuzzEditorKeySequences(f *testing.F) {
 			}
 			m, _ = m.Update(msg)
 			assertEditorInvariant(t, m)
+			assertCommitInvariants(t, &m, saved, beforeContent, beforeRev, true, "fuzz key "+msg.String())
 		}
 	})
 }
@@ -77,7 +81,7 @@ func FuzzWrapCoordinateOwnership(f *testing.F) {
 			t.Skip()
 		}
 		segments := wrapSegments(text, int(width%80)+1)
-		owned := make([]int, runeLen(text))
+		owned := make([]int, graphemeCount(text))
 		for _, segment := range segments {
 			if segment.startCol < 0 || segment.endCol < segment.startCol || segment.endCol > len(owned) {
 				t.Fatalf("invalid segment: %+v", segment)
