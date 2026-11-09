@@ -86,10 +86,7 @@ func (m *Model) commitInsertUndo() {
 
 // restore replaces the buffer with s and clamps the cursor into it.
 func (m *Model) restore(s snapshot) {
-	m.lines = append([]string(nil), s.lines...)
-	if len(m.lines) == 0 {
-		m.lines = []string{""}
-	}
+	m.replaceLines(s.lines)
 	m.cursorRow = s.cursorRow
 	if m.cursorRow < 0 {
 		m.cursorRow = 0
@@ -107,11 +104,9 @@ func (m *Model) restore(s snapshot) {
 	m.Mode = ModeNormal
 	m.pendingG = false
 	m.insertUndoArmed = false
-	m.revision++
-	// Recompute against the saved snapshot rather than trusting s.dirty: an undo
-	// that restores several rows at an unchanged line count would otherwise leave
-	// stale dirtyRows entries and report false-dirty. recomputeDirty is authoritative.
-	m.recomputeDirty()
+	// replaceLines recomputed dirty state against the saved lines rather than
+	// trusting s.dirty: an undo that restores several rows at an unchanged line
+	// count would otherwise leave stale dirtyRows entries and report false-dirty.
 	m.ensureCursorVisible()
 }
 

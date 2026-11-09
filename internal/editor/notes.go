@@ -87,6 +87,7 @@ func (m *Model) DeleteNote(index int) bool {
 // nearest its last known row, so a note follows its text through edits. A note
 // whose anchor no longer appears is marked Orphaned and left at its last row.
 func (m *Model) relocateNotes() {
+	moved := false
 	for i := range m.notes {
 		n := &m.notes[i]
 		if n.Anchor == "" {
@@ -106,11 +107,20 @@ func (m *Model) relocateNotes() {
 				bestRow, bestCol, bestDist = row, runeLen(line[:col]), dist
 			}
 		}
+		prev := *n
 		if bestRow >= 0 {
 			n.Row, n.Col, n.Orphaned = bestRow, bestCol, false
 		} else {
 			n.Orphaned = true
 		}
+		if n.Row != prev.Row || n.Col != prev.Col || n.Orphaned != prev.Orphaned {
+			moved = true
+		}
+	}
+	// The view cache keys on notesRevision, so a note that moved or was orphaned
+	// must bump it or View would keep drawing the old gutter marker.
+	if moved {
+		m.notesRevision++
 	}
 }
 

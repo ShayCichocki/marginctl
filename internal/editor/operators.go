@@ -123,17 +123,12 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 	}
 
 	m.pushUndo()
-	remaining := make([]string, 0, len(m.lines))
-	remaining = append(remaining, m.lines[:startRow]...)
 	if op == "c" {
 		// cc: clear the line(s) to a single empty line and enter insert.
-		remaining = append(remaining, "")
+		m.spliceLines(startRow, endRow+1, "")
+	} else {
+		m.spliceLines(startRow, endRow+1)
 	}
-	remaining = append(remaining, m.lines[endRow+1:]...)
-	if len(remaining) == 0 {
-		remaining = []string{""}
-	}
-	m.lines = remaining
 
 	m.cursorRow = startRow
 	if m.cursorRow > len(m.lines)-1 {
@@ -146,7 +141,6 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 		m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
 		m.Mode = ModeNormal
 	}
-	m.finalizeMutation()
 	m.ensureCursorVisible()
 }
 
@@ -162,9 +156,8 @@ func (m *Model) applyReplace(repl rune, count int) {
 	for i := 0; i < count; i++ {
 		r[m.cursorCol+i] = string(repl)
 	}
-	m.lines[m.cursorRow] = joinGraphemes(r)
+	m.setLine(m.cursorRow, joinGraphemes(r))
 	m.cursorCol += count - 1
-	m.finalizeMutation()
 }
 
 func firstRune(s string) rune {

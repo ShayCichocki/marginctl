@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -208,11 +209,89 @@ var diffKeys = []tea.KeyMsg{
 	{Type: tea.KeyEnter}, {Type: tea.KeyBackspace}, {Type: tea.KeyDelete}, {Type: tea.KeyEsc},
 	{Type: tea.KeyLeft}, {Type: tea.KeyRight}, {Type: tea.KeyUp}, {Type: tea.KeyDown},
 	{Type: tea.KeyTab}, {Type: tea.KeySpace}, {Type: tea.KeyCtrlR},
+	{Type: tea.KeyCtrlF}, {Type: tea.KeyCtrlB}, {Type: tea.KeyCtrlD}, {Type: tea.KeyCtrlU},
 }
 
+// diffNormalKeys are Normal-mode commands. A multi-character entry is a key
+// sequence: runDifferentialSession feeds it one key per message (keySeq), so
+// counts, operators and motions are parsed the way a user's keystrokes are.
 var diffNormalKeys = []string{
 	"i", "a", "A", "I", "o", "O", "x", "dd", "p", "P", "u", "J", "yy", "w", "b", "$", "0", "G", "gg",
 	"v", "V", "d", "y", "c", "D", "C", "j", "k", "h", "l", "r", "~", "ciw", "dw", ">", "{", "}", "3x", "2dd",
+	"cc", "2p", "2u", "d2w", "cw", "ce", "db", "d$", "d0", "dG", "dgg", "yw", "y$", "dj", "dk", "c}", "d{",
+	"d%", "rz", "3rq", "r\u00e9", "5l", "3G", "vjd", "vllx", "vwy", "vec", "vjjy", "vG", "vgg", "v$d", "n", "N",
+}
+
+var (
+	diffSearchQueries = []string{"a", "word", "\u00e9", "ab", "x", "#"}
+	diffNoteAnchors   = []string{"a", "word", "b", "zzz", "x", "c"}
+)
+
+// keySeq splits a command such as "3x" or "d2w" into one key message per rune.
+func keySeq(cmd string) []tea.KeyMsg {
+	keys := make([]tea.KeyMsg, 0, len(cmd))
+	for _, r := range cmd {
+		keys = append(keys, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	return keys
+}
+
+// rebuiltModel returns a model that holds the same content, cursor, mode,
+// size, search, selection, focus and notes as m but was assembled from scratch,
+// so none of its caches has seen m's history. Notes are copied as they are, not
+// through SetNotes, which would relocate them.
+func rebuiltModel(m *Model) Model {
+	f := NewWithStyles(m.styles)
+	f.SetContent(m.Content())
+	f.SetSize(m.width, m.height)
+	f.Mode = m.Mode
+	f.selectionAnchor = m.selectionAnchor
+	f.cursorRow, f.cursorCol = m.cursorRow, m.cursorCol
+	f.viewOffset = m.viewOffset // after SetSize, which re-anchors the viewport
+	f.lastSearch = m.lastSearch
+	f.focused = m.focused
+	f.notes = append([]Note(nil), m.notes...)
+	return f
+}
+
+func cursorInView(m *Model) bool {
+	if m.height <= 0 {
+		return true
+	}
+	cdl := m.findCursorDisplayLine(m.buildDisplayLines())
+	return cdl >= m.viewOffset && cdl < m.viewOffset+m.height
+}
+
+// assertCommitInvariants checks what every buffer change must leave behind.
+// saved is the test's own record of the last saved lines, never m.savedLines.
+//   - changed text implies a new revision (every revision-keyed cache depends on it);
+//   - Dirty is exactly "lines differ from the saved lines";
+//   - View, SearchStatus and WordCount equal those of a model rebuilt from scratch;
+//   - when checkVisible is set, the cursor is inside the viewport.
+func assertCommitInvariants(t *testing.T, m *Model, saved []string, beforeContent string, beforeRev uint64, checkVisible bool, ctx string) {
+	t.Helper()
+	if m.Content() != beforeContent && m.Revision() == beforeRev {
+		t.Fatalf("%s: content changed without a revision bump", ctx)
+	}
+	if want := !slices.Equal(m.lines, saved); m.Dirty != want {
+		t.Fatalf("%s: Dirty=%v, want %v (lines=%q saved=%q)", ctx, m.Dirty, want, m.lines, saved)
+	}
+	f := rebuiltModel(m)
+	if got, want := m.View(), f.View(); got != want {
+		t.Fatalf("%s: View differs from a rebuilt model's\n got: %q\nwant: %q", ctx, got, want)
+	}
+	q1, c1, n1 := m.SearchStatus()
+	q2, c2, n2 := f.SearchStatus()
+	if q1 != q2 || c1 != c2 || n1 != n2 {
+		t.Fatalf("%s: SearchStatus (%q,%d,%d), rebuilt (%q,%d,%d)", ctx, q1, c1, n1, q2, c2, n2)
+	}
+	if got, want := m.WordCount(), f.WordCount(); got != want {
+		t.Fatalf("%s: WordCount %d, rebuilt %d", ctx, got, want)
+	}
+	if checkVisible && !cursorInView(m) {
+		t.Fatalf("%s: cursor not visible (viewOffset=%d height=%d row=%d col=%d)",
+			ctx, m.viewOffset, m.height, m.cursorRow, m.cursorCol)
+	}
 }
 
 // expectInsert predicts the buffer after an insert-mode key by applying the
@@ -266,77 +345,162 @@ func expectInsert(m Model, msg tea.KeyMsg) (lines []string, row, col int, ok boo
 
 func runDifferentialSession(t *testing.T, seed int64, width int) {
 	r := rand.New(rand.NewSource(seed))
+	// The memory clipboard is process-wide: without a reset a previous test's
+	// yank becomes this session's paste.
+	resetMemoryClipboard()
 	m := New()
 	m.SetContent(randDoc(r, 1+r.Intn(30)))
+	saved := slices.Clone(m.lines)
 	m.SetSize(width, 3+r.Intn(10))
+	// visible says whether the cursor is known to be inside the viewport.
+	// SetSelectionForTest places the cursor without scrolling.
+	visible := true
 	for step := 0; step < 160; step++ {
-		var msg tea.Msg
+		beforeContent, beforeRev := m.Content(), m.Revision()
+		var keys []tea.KeyMsg
 		var desc string
-		switch k := r.Intn(20); {
+		var direct bool // the operation was a direct call, not a key
+		switch k := r.Intn(30); {
 		case k < 7:
 			text := []rune(diffPieces[r.Intn(len(diffPieces))])
-			msg, desc = tea.KeyMsg{Type: tea.KeyRunes, Runes: text}, fmt.Sprintf("type %q", string(text))
+			keys, desc = []tea.KeyMsg{{Type: tea.KeyRunes, Runes: text}}, fmt.Sprintf("type %q", string(text))
 		case k < 11:
 			key := diffKeys[r.Intn(len(diffKeys))]
-			msg, desc = key, "key "+key.String()
-		case k < 16:
-			keys := diffNormalKeys[r.Intn(len(diffNormalKeys))]
-			msg, desc = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(keys)}, "normal "+keys
-		case k == 16:
+			keys, desc = []tea.KeyMsg{key}, "key "+key.String()
+		case k < 17:
+			cmd := diffNormalKeys[r.Intn(len(diffNormalKeys))]
+			keys, desc = keySeq(cmd), "normal "+cmd
+		case k == 17:
 			// Resize: cached rows must be re-wrapped for the new width.
 			nw := 6 + r.Intn(60)
 			m.SetSize(nw, 3+r.Intn(10))
-			desc = fmt.Sprintf("resize %d", nw)
-		case k == 17:
+			desc, direct = fmt.Sprintf("resize %d", nw), true
+		case k == 18:
 			// Multi-line paste through the insert path.
 			if m.Mode != ModeInsert {
 				m = press(m, "i")
 			}
 			text := []rune(randText(r, 4) + "\n" + randText(r, 3) + "\n\n" + randText(r, 2))
-			msg, desc = tea.KeyMsg{Type: tea.KeyRunes, Runes: text, Paste: true}, "paste"
-		case k == 18:
+			keys, desc = []tea.KeyMsg{{Type: tea.KeyRunes, Runes: text, Paste: true}}, "paste"
+		case k == 19:
 			rows := len(m.lines)
-			s := Position{Row: r.Intn(rows), Col: r.Intn(5)}
-			e := Position{Row: min(rows-1, s.Row+r.Intn(3)), Col: r.Intn(8)}
-			if e.Row == s.Row && e.Col < s.Col {
-				e.Col = s.Col
+			s := Position{Row: r.Intn(rows+2) - 1, Col: r.Intn(6) - 1}
+			e := Position{Row: s.Row + r.Intn(3), Col: r.Intn(8)}
+			m.ReplaceRange(s, e, randText(r, 2)+"\n"+randText(r, 2))
+			desc, direct = "ReplaceRange", true
+			if r.Intn(2) == 0 {
+				// Notes() relocates notes the replace left behind; the next View
+				// must show the markers on their new rows.
+				assertCommitInvariants(t, &m, saved, beforeContent, beforeRev, visible,
+					fmt.Sprintf("seed=%d width=%d step=%d ReplaceRange", seed, width, step))
+				_ = m.Notes()
+				desc = "ReplaceRange+Notes"
 			}
-			m.ReplaceRange(s, e, randText(r, 3)+"\n"+randText(r, 2))
-			desc = "ReplaceRange"
-		default:
-			if r.Intn(8) == 0 {
-				m.SetContent(randDoc(r, 1+r.Intn(30)))
-				desc = "SetContent"
+		case k == 20:
+			q := diffSearchQueries[r.Intn(len(diffSearchQueries))]
+			m.StartSearch(q, r.Intn(2) == 0)
+			desc, direct = "search "+q, true
+		case k == 21:
+			switch r.Intn(6) {
+			case 0:
+				if m.Mode == ModeVisual {
+					m.AddNote("body")
+				}
+			case 1:
+				var ns []Note
+				for i := r.Intn(3); i > 0; i-- {
+					ns = append(ns, Note{Anchor: diffNoteAnchors[r.Intn(len(diffNoteAnchors))], Body: "n", Row: r.Intn(len(m.lines) + 3)})
+				}
+				m.SetNotes(ns)
+			case 2:
+				m.EditNote(r.Intn(3), "edited")
+			case 3:
+				m.ResolveNote(r.Intn(3), r.Intn(2) == 0)
+			case 4:
+				m.DeleteNote(r.Intn(3))
+			case 5:
+				_ = m.Notes()
+			}
+			desc, direct = "notes", true
+		case k == 22:
+			m.MarkClean()
+			saved = slices.Clone(m.lines)
+			desc, direct = "MarkClean", true
+		case k == 23:
+			if r.Intn(2) == 0 {
+				m.Blur()
 			} else {
-				m = press(m, "esc")
-				desc = "esc"
+				m.Focus()
 			}
-		}
-		ctx := fmt.Sprintf("seed=%d width=%d step=%d %s mode=%v", seed, width, step, desc, m.Mode)
-		var wantLines []string
-		var wantRow, wantCol int
-		var haveWant bool
-		if km, ok := msg.(tea.KeyMsg); ok {
-			wantLines, wantRow, wantCol, haveWant = expectInsert(m, km)
-		}
-		if msg != nil {
-			m, _ = m.Update(msg)
-		}
-		if haveWant {
-			if !reflect.DeepEqual(m.lines, wantLines) || m.cursorRow != wantRow || m.cursorCol != wantCol {
-				t.Fatalf("%s: edit diverged from oracle: lines=%q cursor=(%d,%d), want lines=%q cursor=(%d,%d)",
-					ctx, m.lines, m.cursorRow, m.cursorCol, wantLines, wantRow, wantCol)
+			desc, direct = "focus", true
+		case k == 24:
+			// Anchors past the end exercise the selection clamps.
+			rows := len(m.lines)
+			cr := r.Intn(rows)
+			m.SetSelectionForTest(r.Intn(rows+2), r.Intn(8), cr, r.Intn(graphemeCount(m.lines[cr])+1))
+			desc, direct, visible = "SetSelectionForTest", true, false
+		case k == 25:
+			if r.Intn(4) == 0 {
+				orig := randDoc(r, 1+r.Intn(10))
+				m.SetRecoveredContent(m.Content()+"x", orig)
+				saved = strings.Split(orig, "\n")
+				desc = "SetRecoveredContent"
+			} else {
+				m.SetCursorPosition(r.Intn(len(m.lines)+2), r.Intn(20))
+				desc = "SetCursorPosition"
 			}
+			direct, visible = true, true
+		case k == 26:
+			m.GoToLine(r.Intn(len(m.lines) + 2))
+			desc, direct, visible = "GoToLine", true, true
+		case k == 27 && r.Intn(4) == 0:
+			m.SetContent(randDoc(r, 1+r.Intn(30)))
+			saved = slices.Clone(m.lines)
+			desc, direct, visible = "SetContent", true, true
+		default:
+			keys, desc = []tea.KeyMsg{{Type: tea.KeyEsc}}, "esc"
 		}
-		// Display and raw columns share one index space, so the raw bound is exact.
-		if m.cursorRow < 0 || m.cursorRow >= len(m.lines) || m.cursorCol < 0 ||
-			m.cursorCol > len(oracleGraphemes(m.lines[m.cursorRow])) {
-			t.Fatalf("%s: cursor (%d,%d) outside buffer %q", ctx, m.cursorRow, m.cursorCol, m.lines)
+		for i, key := range keys {
+			ctx := fmt.Sprintf("seed=%d width=%d step=%d %s key#%d(%s) mode=%v", seed, width, step, desc, i, key.String(), m.Mode)
+			wantLines, wantRow, wantCol, haveWant := expectInsert(m, key)
+			keyContent, keyRev := m.Content(), m.Revision()
+			m, _ = m.Update(key)
+			if haveWant {
+				if !reflect.DeepEqual(m.lines, wantLines) || m.cursorRow != wantRow || m.cursorCol != wantCol {
+					t.Fatalf("%s: edit diverged from oracle: lines=%q cursor=(%d,%d), want lines=%q cursor=(%d,%d)",
+						ctx, m.lines, m.cursorRow, m.cursorCol, wantLines, wantRow, wantCol)
+				}
+			}
+			checkSession(t, &m, ctx)
+			assertCommitInvariants(t, &m, saved, keyContent, keyRev, visible, ctx)
 		}
-		assertDisplayMatchesOracle(t, &m, ctx)
-		if got, want := m.View(), freshView(m); got != want {
-			t.Fatalf("%s: View differs from from-scratch render\n got: %q\nwant: %q", ctx, got, want)
+		if direct {
+			ctx := fmt.Sprintf("seed=%d width=%d step=%d %s", seed, width, step, desc)
+			// SetSelectionForTest may leave a column past the line end, which the
+			// cursor bounds check would reject; every other operation must not.
+			if desc != "SetSelectionForTest" {
+				checkSession(t, &m, ctx)
+			}
+			assertCommitInvariants(t, &m, saved, beforeContent, beforeRev, visible, ctx)
 		}
+		if !visible && cursorInView(&m) {
+			visible = true
+		}
+	}
+}
+
+// checkSession verifies the cursor bounds, the display cache against the
+// oracle, and the cached View against a render with every cache dropped.
+func checkSession(t *testing.T, m *Model, ctx string) {
+	t.Helper()
+	// Display and raw columns share one index space, so the raw bound is exact.
+	if m.cursorRow < 0 || m.cursorRow >= len(m.lines) || m.cursorCol < 0 ||
+		m.cursorCol > len(oracleGraphemes(m.lines[m.cursorRow])) {
+		t.Fatalf("%s: cursor (%d,%d) outside buffer %q", ctx, m.cursorRow, m.cursorCol, m.lines)
+	}
+	assertDisplayMatchesOracle(t, m, ctx)
+	if got, want := m.View(), freshView(*m); got != want {
+		t.Fatalf("%s: View differs from from-scratch render\n got: %q\nwant: %q", ctx, got, want)
 	}
 }
 

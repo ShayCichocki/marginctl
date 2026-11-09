@@ -165,18 +165,14 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m *Model) SetContent(content string) {
-	if content == "" {
-		m.lines = []string{""}
-	} else {
-		m.lines = strings.Split(content, "\n")
+	lines := []string{""}
+	if content != "" {
+		lines = strings.Split(content, "\n")
 	}
 	m.origContent = content
 	m.rowCache = nil // release the previous document's per-row render work
-	m.savedLines = append([]string(nil), m.lines...)
-	m.dirtyRows = make(map[int]struct{})
-	m.revision++
+	m.loadLines(lines)
 	m.savedRevision = m.revision
-	m.Dirty = false
 	m.cursorRow = 0
 	m.cursorCol = 0
 	m.viewOffset = 0
@@ -256,9 +252,7 @@ func (m Model) PendingState() (int, string) {
 // bounds. It scrolls the target into view. Intended for restoring a saved
 // session position right after SetContent.
 func (m *Model) SetCursorPosition(row, col int) {
-	if len(m.lines) == 0 {
-		m.lines = []string{""}
-	}
+	m.ensureLines()
 	if row < 0 {
 		row = 0
 	}
@@ -327,11 +321,7 @@ func (m *Model) GoToLine(line int) {
 }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
-	beforeRevision, beforeRows, beforeRow := m.revision, len(m.lines), m.cursorRow
-	beforeLine := ""
-	if beforeRow >= 0 && beforeRow < len(m.lines) {
-		beforeLine = m.lines[beforeRow]
-	}
+	beforeRevision := m.revision
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch m.Mode {
@@ -341,19 +331,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.handleVisualMode(msg)
 		default:
 			m.handleNormalMode(msg)
-		}
-	}
-
-	if m.revision == beforeRevision && (len(m.lines) != beforeRows || beforeRow >= len(m.lines) || m.lines[beforeRow] != beforeLine) {
-		m.finalizeMutation()
-	}
-	if m.revision != beforeRevision {
-		if len(m.lines) == beforeRows {
-			m.updateDirtyRow(beforeRow)
-		} else {
-			// Line count changed: per-row map indices no longer align with the saved
-			// snapshot, so recompute dirtiness wholesale (O(n), but the splice was too).
-			m.recomputeDirty()
 		}
 	}
 

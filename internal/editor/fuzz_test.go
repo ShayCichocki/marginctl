@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -48,7 +49,9 @@ func FuzzEditorKeySequences(f *testing.F) {
 		m := New()
 		m.SetContent(content)
 		m.SetSize(17, 9)
+		saved := slices.Clone(m.lines)
 		for _, key := range keys {
+			beforeContent, beforeRev := m.Content(), m.Revision()
 			var msg tea.KeyMsg
 			switch key % 12 {
 			case 0:
@@ -65,6 +68,7 @@ func FuzzEditorKeySequences(f *testing.F) {
 			}
 			m, _ = m.Update(msg)
 			assertEditorInvariant(t, m)
+			assertCommitInvariants(t, &m, saved, beforeContent, beforeRev, true, "fuzz key "+msg.String())
 		}
 	})
 }

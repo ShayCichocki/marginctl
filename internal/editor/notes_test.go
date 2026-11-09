@@ -1,6 +1,9 @@
 package editor
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // 4.4 — a note anchors to its selected text and follows it through edits
 // (lines inserted above), and is orphaned when the text is deleted.
@@ -45,5 +48,26 @@ func TestAddNoteRequiresSelection(t *testing.T) {
 	m.SetContent("hello")
 	if m.AddNote("x") {
 		t.Fatal("AddNote should fail without a visual selection")
+	}
+}
+
+// TestViewRefreshesWhenNotesRelocate pins that moving a note's anchor row
+// invalidates the cached View. ReplaceRange (the app applying an accepted
+// diff) does not relocate notes; Notes() does, and the next View must draw the
+// marker on the row the note moved to, not replay the previous frame.
+func TestViewRefreshesWhenNotesRelocate(t *testing.T) {
+	m := New()
+	m.SetContent("alpha\nbeta\ngamma\ndelta")
+	m.SetSize(30, 6)
+	m.SetNotes([]Note{{Anchor: "gamma", Body: "n", Row: 2}})
+	_ = m.View()
+	m.ReplaceRange(Position{Row: 0, Col: 0}, Position{Row: 0, Col: 4}, "new\nrow")
+	_ = m.View()
+	if n := m.Notes(); len(n) != 1 || n[0].Row != 3 {
+		t.Fatalf("note did not move to row 3: %+v", n)
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "●gamma") || strings.Contains(view, "●beta") {
+		t.Fatalf("stale note marker after relocation:\n%s", view)
 	}
 }
