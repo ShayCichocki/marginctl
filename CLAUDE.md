@@ -183,7 +183,7 @@ and keep the README table in sync.
   heuristic misses needs a one-line update.
 - **Retries.** `Client.send` retries 429, 500, 502, 503, 529, and connection errors up to
   `maxRetries` times with exponential backoff, honoring `Retry-After` (seconds or HTTP date),
-  all within the single per-call timeout. A cancel or timeout during backoff is reported as
+  all within the one-shot call's single `timeout` deadline. A cancel or timeout during backoff is reported as
   such through `ctxError`, never as the last HTTP status. Streaming requests make a single
   attempt and do not retry rate-limit, server, or connection failures; ChatGPT requests refresh
   credentials and retry once after a 401. ChatGPT one-shot calls retry opening their
@@ -198,9 +198,15 @@ and keep the README table in sync.
 - **Streaming.** Text-result commands (continuity, summarize) use `Client.CompleteStream`
   (`internal/llm/stream.go`), which returns a `<-chan StreamEvent`. The app subscribes through
   `waitForStream` and renders through `results.StreamText`. The stream path is request-ID-gated
-  like the one-shot `ResponseMsg` path, and the producer goroutine selects on `ctx.Done` for
-  every send so a cancelled or superseded stream cannot leak. Diff and voice-guide commands
-  use one-shot `Complete`, because a diff needs the whole text.
+  like the one-shot `ResponseMsg` path, and the producer goroutine gives up every delta send when its context ends, so a cancelled or
+  superseded stream cannot leak. Diff and voice-guide commands use one-shot `Complete`, because
+  a diff needs the whole text. `timeout` is an idle timeout for streams (`idleWatchdog`): it
+  bounds the wait for the response to start and each gap in the body, resets on every byte read,
+  and pauses while the producer waits on the consumer; `streamDurationCap` (10 minutes) bounds
+  the whole stream. `sendTerminal` always delivers the single terminal event to a consumer that
+  keeps reading; after the caller cancels it waits at most `terminalGrace`. Idle and cap
+  failures are `streamTimeoutError`s (`context.DeadlineExceeded`, label "Timed out"), distinct
+  from a user cancel.
 
 ### ChatGPT OAuth
 

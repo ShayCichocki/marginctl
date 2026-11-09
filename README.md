@@ -387,10 +387,14 @@ timeout_seconds = 60
 `model`, `endpoint`, and `timeout_seconds` are optional. `endpoint` is the full request URL, not
 a base URL; marginctl sends every request, including your API key, to it verbatim. The one
 exception is the `chatgpt` provider, which accepts only `https://chatgpt.com` or a loopback
-address (see below). Each request times out after `timeout_seconds` (default 60). Non-streaming
+address (see below). Selection commands, `:VoiceGuide`, and `:ExtractState` get their answer
+in one piece and must finish within `timeout_seconds` (default 60). Streamed reports
+(`:Continuity` and `:Summarize`) instead stop when the provider sends nothing for
+`timeout_seconds`, either before the report starts or between parts of it, so a long report that
+keeps arriving is not cut off; a single report can run for at most ten minutes. Non-streaming
 requests retry rate-limit and server errors (429, 500, 502, 503, and 529) up to two times
-within that timeout. Streamed reports (`:Continuity` and `:Summarize`) are not retried after
-rate-limit, server, or connection failures. ChatGPT requests retry once after refreshing
+within that timeout. Streamed reports are not retried after rate-limit, server, or connection
+failures. ChatGPT requests retry once after refreshing
 credentials when the server returns HTTP 401.
 
 When `:setup` or `:connect` updates an existing file, it changes only the `[llm]` keys and keeps

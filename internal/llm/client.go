@@ -117,6 +117,9 @@ type Client struct {
 	authStorePath func() (string, error)
 	chatGPTNow    func() time.Time
 	configErr     error
+	// idle is set only on the private snapshot inside one CompleteStream call; it
+	// is nil for one-shot calls, which keep their single deadline.
+	idle *idleWatchdog
 }
 
 type anthropicRequest struct {

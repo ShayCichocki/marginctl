@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ShayCichocki/marginctl/internal/config"
 )
@@ -69,41 +70,138 @@ func providerError(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrStreamProvider, fmt.Sprintf(format, args...))
 }
 
+// Stream timing. Variables so tests can shrink them.
+var (
+	// streamDurationCap is the hard cap on one stream from start to finish. The
+	// idle timeout bounds silence, not total time, so this and the byte caps bound
+	// a stream that keeps trickling data.
+	streamDurationCap = 10 * time.Minute
+	// terminalHold is the longest a finished producer waits for a consumer that is
+	// still live (the caller's context not done) to take the terminal event.
+	terminalHold = time.Minute
+	// terminalGrace is how long, after the caller cancels, the producer still waits
+	// for a draining consumer to take the terminal event.
+	terminalGrace = 500 * time.Millisecond
+)
+
+var (
+	errStreamIdle        = errors.New("LLM stream stalled")
+	errStreamDurationCap = errors.New("LLM stream exceeded its total time limit")
+)
+
+// streamTimeoutError is a stream timeout that classifies as a timeout
+// (context.DeadlineExceeded) and also matches its own kind, so a consumer can tell
+// an idle stall from the total-duration cap and both from a user cancel.
+type streamTimeoutError struct {
+	kind error
+	msg  string
+}
+
+func (e streamTimeoutError) Error() string { return e.msg }
+
+func (e streamTimeoutError) Is(target error) bool {
+	return target == context.DeadlineExceeded || target == e.kind
+}
+
+// idleWatchdog cancels a stream when the provider sends nothing for d. It measures
+// only time spent waiting on the provider: the producer pauses it while it waits
+// for the consumer. Its methods are called only from the producer goroutine, and
+// the timer callback only cancels the stream, so it needs no lock. All methods are
+// nil-safe so one-shot calls can carry a nil watchdog.
+type idleWatchdog struct {
+	d time.Duration
+	t *time.Timer
+}
+
+func newIdleWatchdog(d time.Duration, expire func()) *idleWatchdog {
+	return &idleWatchdog{d: d, t: time.AfterFunc(d, expire)}
+}
+
+// reset restarts the countdown because the provider just sent data.
+func (w *idleWatchdog) reset() {
+	if w != nil {
+		w.t.Reset(w.d)
+	}
+}
+
+func (w *idleWatchdog) pause() {
+	if w != nil {
+		w.t.Stop()
+	}
+}
+
+func (w *idleWatchdog) stop() {
+	if w != nil {
+		w.t.Stop()
+	}
+}
+
+// idleResettingBody restarts the idle watchdog whenever the provider delivers
+// bytes, so every provider (and SSE keep-alive comments) is covered by one wrapper.
+type idleResettingBody struct {
+	io.ReadCloser
+	w *idleWatchdog
+}
+
+func (b idleResettingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.w.reset()
+	}
+	return n, err
+}
+
 // CompleteStream streams a completion. It returns a channel that yields Delta
 // events as tokens arrive, then exactly one terminal event (Done on success, Err
 // on failure), then closes. The producing goroutine honors ctx: cancelling it
 // aborts the request and unblocks any pending send, so a cancelled/superseded
-// stream never leaks a goroutine. Streaming suits text results (continuity,
-// summarize); diff/voice-guide flows stay on the one-shot Complete since they
-// can't render until the full text is in hand.
+// stream never leaks a goroutine.
+//
+// The client's timeout is an idle timeout here: it bounds the wait for the
+// response to start and each gap between bytes from the provider, so a long
+// report that keeps arriving is not cut off, while streamDurationCap bounds the
+// whole stream. The terminal error tells a user cancel (context.Canceled) from an
+// idle stall (errStreamIdle) and from the cap (errStreamDurationCap); both
+// timeouts also match context.DeadlineExceeded.
+//
+// Streaming suits text results (continuity, summarize); diff/voice-guide flows
+// stay on the one-shot Complete since they can't render until the full text is
+// in hand.
 func (c *Client) CompleteStream(ctx context.Context, systemPrompt, userPrompt string) <-chan StreamEvent {
 	c = c.snapshot()
 	out := make(chan StreamEvent, 8)
 	go func() {
 		defer close(out)
-		ctx, cancel := context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-
-		var usage Usage
-		var err error
 		if c.configErr != nil {
 			out <- StreamEvent{Err: c.configErr}
 			return
 		}
+		streamCtx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		// Started before the credentials lookup and the connect, so the timeout
+		// bounds the whole wait for the response to start.
+		c.idle = newIdleWatchdog(c.timeout, func() { cancel(errStreamIdle) })
+		capTimer := time.AfterFunc(streamDurationCap, func() { cancel(errStreamDurationCap) })
+
+		var usage Usage
+		var err error
 		switch c.provider {
 		case config.ProviderAnthropic:
-			usage, err = c.streamAnthropic(ctx, systemPrompt, userPrompt, out)
+			usage, err = c.streamAnthropic(streamCtx, systemPrompt, userPrompt, out)
 		case config.ProviderChatGPT:
-			usage, err = c.streamChatGPT(ctx, systemPrompt, userPrompt, out)
+			usage, err = c.streamChatGPT(streamCtx, systemPrompt, userPrompt, out)
 		case config.ProviderOpenAI, config.ProviderVercel:
-			usage, err = c.streamOpenAI(ctx, systemPrompt, userPrompt, out)
+			usage, err = c.streamOpenAI(streamCtx, systemPrompt, userPrompt, out)
 		default:
 			err = fmt.Errorf("unsupported LLM provider %q", c.provider)
 		}
 		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				err = ctxErr
-			}
+			err = c.streamStopError(ctx, streamCtx, err)
+		}
+		// The stream is over: stop both timers before waiting on the consumer.
+		c.idle.stop()
+		capTimer.Stop()
+		if err != nil {
 			sendTerminal(ctx, out, StreamEvent{Err: err})
 			return
 		}
@@ -112,32 +210,74 @@ func (c *Client) CompleteStream(ctx context.Context, systemPrompt, userPrompt st
 	return out
 }
 
-// sendStream delivers ev unless ctx is cancelled first, so a stopped reader can't
-// wedge the producer. Returns false if the send was abandoned.
-func sendStream(ctx context.Context, out chan<- StreamEvent, ev StreamEvent) bool {
-	select {
-	case out <- ev:
-		return true
-	case <-ctx.Done():
-		return false
+// streamStopError names why a stream failed. The caller's own cancellation or
+// deadline wins; otherwise, if the stream's context ended, its cause says whether
+// the idle watchdog or the duration cap did it.
+func (c *Client) streamStopError(parent, streamCtx context.Context, err error) error {
+	if parentErr := parent.Err(); parentErr != nil {
+		return parentErr
+	}
+	if streamCtx.Err() == nil {
+		return err
+	}
+	switch context.Cause(streamCtx) {
+	case errStreamIdle:
+		return streamTimeoutError{kind: errStreamIdle,
+			msg: fmt.Sprintf("%v: no data from the provider for %s", errStreamIdle, c.timeout)}
+	case errStreamDurationCap:
+		return streamTimeoutError{kind: errStreamDurationCap,
+			msg: fmt.Sprintf("LLM stream exceeded the %s limit", streamDurationCap)}
+	default:
+		return err
 	}
 }
 
-// sendTerminal delivers the single terminal event (Done/Err). Unlike a delta it
-// must reach a consumer that is still draining even after ctx is already done —
-// that is how a cancellation or timeout surfaces — yet it must not block forever
-// on a consumer that stopped reading. So it first tries a non-blocking send
-// (reader ready, or buffer room — neither can leak), and only then blocks until
-// either the consumer receives or ctx ends.
-func sendTerminal(ctx context.Context, out chan<- StreamEvent, ev StreamEvent) {
+// sendDelta hands one delta to the consumer. While it waits on a full buffer the
+// idle watchdog is paused, so a slow consumer is never mistaken for a stalled
+// provider. It gives up with context.Canceled when ctx ends.
+func (c *Client) sendDelta(ctx context.Context, out chan<- StreamEvent, delta string) error {
+	ev := StreamEvent{Delta: delta}
+	select {
+	case out <- ev:
+		return nil
+	default:
+	}
+	c.idle.pause()
+	defer c.idle.reset()
+	select {
+	case out <- ev:
+		return nil
+	case <-ctx.Done():
+		return context.Canceled
+	}
+}
+
+// sendTerminal delivers the single terminal event (Done/Err). parent is the
+// caller's context, never the stream's own: a stream that ended by timeout must
+// still report it. A consumer that keeps reading always gets the event, however
+// far behind it is, for up to terminalHold. Once the caller has cancelled, a
+// consumer that is still draining gets it within terminalGrace, and one that has
+// stopped reading cannot pin the goroutine longer than that.
+func sendTerminal(parent context.Context, out chan<- StreamEvent, ev StreamEvent) {
 	select {
 	case out <- ev:
 		return
 	default:
 	}
+	hold := time.NewTimer(terminalHold)
+	defer hold.Stop()
 	select {
 	case out <- ev:
-	case <-ctx.Done():
+		return
+	case <-hold.C:
+		return
+	case <-parent.Done():
+	}
+	grace := time.NewTimer(terminalGrace)
+	defer grace.Stop()
+	select {
+	case out <- ev:
+	case <-grace.C:
 	}
 }
 
@@ -171,6 +311,11 @@ func (c *Client) openStream(ctx context.Context, body []byte, headers map[string
 			return nil, readErr
 		}
 		return nil, apiStatusError{statusCode: resp.StatusCode, body: scrubErrorBody(b)}
+	}
+	if c.idle != nil {
+		// The response has started; from here the watchdog measures gaps in the body.
+		c.idle.reset()
+		resp.Body = idleResettingBody{ReadCloser: resp.Body, w: c.idle}
 	}
 	return resp, nil
 }
@@ -289,8 +434,8 @@ func (c *Client) streamAnthropic(ctx context.Context, systemPrompt, userPrompt s
 		case "content_block_delta":
 			if ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
 				full.WriteString(ev.Delta.Text)
-				if !sendStream(ctx, out, StreamEvent{Delta: ev.Delta.Text}) {
-					return usage, context.Canceled
+				if err := c.sendDelta(ctx, out, ev.Delta.Text); err != nil {
+					return usage, err
 				}
 			}
 		case "message_delta":
@@ -404,8 +549,8 @@ func (c *Client) streamOpenAI(ctx context.Context, systemPrompt, userPrompt stri
 		}
 		if ch.Delta.Content != "" {
 			full.WriteString(ch.Delta.Content)
-			if !sendStream(ctx, out, StreamEvent{Delta: ch.Delta.Content}) {
-				return usage, context.Canceled
+			if err := c.sendDelta(ctx, out, ch.Delta.Content); err != nil {
+				return usage, err
 			}
 		}
 	}

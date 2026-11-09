@@ -308,10 +308,7 @@ func (c *Client) streamChatGPT(ctx context.Context, systemPrompt, userPrompt str
 	defer func() { _ = resp.Body.Close() }()
 
 	res, err := c.readResponsesStream(resp, func(delta string) error {
-		if !sendStream(ctx, out, StreamEvent{Delta: delta}) {
-			return context.Canceled
-		}
-		return nil
+		return c.sendDelta(ctx, out, delta)
 	})
 	if err != nil {
 		return res.usage, err
