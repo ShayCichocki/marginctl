@@ -182,13 +182,53 @@ func TestCompleteStreamTerminalReachesSlowConsumer(t *testing.T) {
 	client := newAnthropicTimeoutClient(server.URL, 150*time.Millisecond)
 
 	ch := client.CompleteStream(context.Background(), "sys", "user")
-	time.Sleep(500 * time.Millisecond) // the buffer is full and the stream has timed out
+	// The buffer fills at once and the producer blocks on it with the idle watchdog
+	// paused, so the idle timeout only starts counting after the consumer drains.
+	time.Sleep(500 * time.Millisecond)
 	text, term := collectStream(t, ch)
 
 	if text != strings.Repeat("x", 40) {
 		t.Fatalf("received %d deltas, want all 40", len(text))
 	}
 	assertIdleTimeout(t, term.Err, "150ms")
+}
+
+// The duration cap ends the stream while the buffer is full and the consumer is
+// still behind, with the caller's context live. The terminal event must still
+// arrive, even though the stream's own context is already done.
+func TestCompleteStreamCapReachesConsumerBehindFullBuffer(t *testing.T) {
+	defer func(capOld, graceOld time.Duration) {
+		streamDurationCap, terminalGrace = capOld, graceOld
+	}(streamDurationCap, terminalGrace)
+	streamDurationCap = 150 * time.Millisecond
+	// Shorter than the consumer's delay below, so only terminalHold (not the grace
+	// that follows a caller cancel) can deliver the event.
+	terminalGrace = 50 * time.Millisecond
+	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
+		write(strings.Repeat(anthropicDeltaFrame("x"), 40))
+		<-r.Context().Done()
+	})
+	defer server.Close()
+	client := newAnthropicTimeoutClient(server.URL, 5*time.Second)
+
+	ch := client.CompleteStream(context.Background(), "sys", "user")
+	// The buffer holds 8 events and the producer blocks on the ninth. The cap fires
+	// during this sleep, long before the consumer reads anything.
+	time.Sleep(600 * time.Millisecond)
+	text, term := collectStream(t, ch)
+
+	if text != strings.Repeat("x", cap(ch)) {
+		t.Fatalf("received %q, want the %d buffered deltas", text, cap(ch))
+	}
+	if !errors.Is(term.Err, errStreamDurationCap) {
+		t.Fatalf("err = %v, want errStreamDurationCap", term.Err)
+	}
+	if errors.Is(term.Err, errStreamIdle) || errors.Is(term.Err, context.Canceled) {
+		t.Fatalf("err = %v, must be distinct from an idle stall and from a user cancel", term.Err)
+	}
+	if ClassifyStreamError(term.Err) != StreamErrorTimeout {
+		t.Fatalf("class = %v, want StreamErrorTimeout", ClassifyStreamError(term.Err))
+	}
 }
 
 func TestCompleteStreamSlowConsumerIsNotIdle(t *testing.T) {
