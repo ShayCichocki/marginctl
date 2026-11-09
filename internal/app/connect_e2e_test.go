@@ -148,7 +148,9 @@ func newEndToEndOAuthIssuer(t *testing.T) *endToEndOAuthIssuer {
 			if grantType != "authorization_code" {
 				t.Fatalf("grant_type = %q, want authorization_code or refresh_token", grantType)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": e2eAccessTokenInitial, "refresh_token": e2eRefreshTokenInitial, "expires_in": 0, "account_id": e2eAccountInitial})
+			// 60 seconds sits inside the refresh safety window, so the first LLM request refreshes
+			// first; an expires_in of 0 would now mean "no expiry known" and skip that refresh.
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": e2eAccessTokenInitial, "refresh_token": e2eRefreshTokenInitial, "expires_in": 60, "account_id": e2eAccountInitial})
 		default:
 			http.NotFound(w, r)
 		}

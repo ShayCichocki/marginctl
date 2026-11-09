@@ -352,14 +352,16 @@ func (c *Client) requestCredentials(ctx context.Context) (requestCredentials, er
 	return source.Credentials(ctx)
 }
 
-func (c *Client) refreshCredentials(ctx context.Context) (requestCredentials, error) {
+// refreshCredentials returns credentials to retry with after the provider
+// rejected rejected.
+func (c *Client) refreshCredentials(ctx context.Context, rejected requestCredentials) (requestCredentials, error) {
 	if c.provider != config.ProviderChatGPT {
 		return c.requestCredentials(ctx)
 	}
 	if c.credentials == nil {
 		return requestCredentials{}, errAPIKeyNotConfigured
 	}
-	return c.credentials.Refresh(ctx)
+	return c.credentials.Refresh(ctx, rejected)
 }
 
 func (c *Client) newOAuthRefreshClient(config auth.OAuthConfig) (oauthRefresher, error) {
@@ -554,7 +556,7 @@ func (c *Client) sendOpenAICompatible(ctx context.Context, body []byte, creds re
 	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusUnauthorized {
 		return nil, err
 	}
-	refreshed, refreshErr := c.refreshCredentials(ctx)
+	refreshed, refreshErr := c.refreshCredentials(ctx, creds)
 	if refreshErr != nil {
 		return nil, refreshErr
 	}

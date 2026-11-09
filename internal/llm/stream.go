@@ -191,7 +191,7 @@ func (c *Client) openOpenAICompatibleStream(ctx context.Context, body []byte, cr
 	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusUnauthorized {
 		return nil, err
 	}
-	refreshed, refreshErr := c.refreshCredentials(ctx)
+	refreshed, refreshErr := c.refreshCredentials(ctx, creds)
 	if refreshErr != nil {
 		return nil, refreshErr
 	}

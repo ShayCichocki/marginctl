@@ -231,3 +231,12 @@ against the production service), and also accepts an RFC 8628 style HTTP 400
 `authorization_pending` or `slow_down`. It honors the server's `interval` and `slow_down` (never
 polling faster than asked), treats other non-2xx statuses as fatal, and stops after 15 minutes
 or on Esc.
+
+Token refresh is single-flight per credential source: it re-reads the store inside the flight,
+runs on its own 30-second context (never the request's), lets each waiter give up on its own
+context, and persists a completed refresh even if the request that triggered it was cancelled. It
+leaves the store alone, and uses what the store holds, when a re-read shows a different refresh
+token than the one it presented (a newer sign-in or refresh replaced it). On `invalid_grant` it
+deletes the store only if a re-read still shows the refresh token it presented. A token response
+without `expires_in` stores no expiry (`TokenSet.ExpiresAt` returns the zero time); such a token
+is refreshed only after a 401.
