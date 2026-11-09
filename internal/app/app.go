@@ -89,10 +89,13 @@ type Model struct {
 	// the gen it was produced against; if the gen has moved on by the time the
 	// diff comes back (or is accepted), the diff is stale and dropped so it can
 	// never splice into the wrong lines/file.
-	bufferGen  int
-	outlineGen uint64
-	projectGen uint64
-	fsGen      uint64
+	bufferGen int
+	// bufferLoadGen is the bufferGen value at the last file load. Results of
+	// requests dispatched before it are discarded even when they do not splice.
+	bufferLoadGen int
+	outlineGen    uint64
+	projectGen    uint64
+	fsGen         uint64
 
 	// loadedFingerprint is the on-disk identity and content state of CurrentFile
 	// when it was last loaded or saved. Plain saves must still match it.

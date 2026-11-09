@@ -69,6 +69,37 @@ func (m *Model) operationCurrent(op llmcmd.Operation, actionable bool) bool {
 	return !actionable || m.targetUnchanged(op)
 }
 
+// revisionTolerantKinds never splice into the buffer, so their results survive edits made
+// while the request ran. They stay bound to the request id, project, and source file, and
+// are discarded if the file was reloaded since dispatch.
+var revisionTolerantKinds = map[string]bool{
+	"llm.summarize":     true,
+	"llm.continuity":    true,
+	"llm.voice-guide":   true,
+	"llm.extract-state": true,
+}
+
+// resultCurrent decides whether an arriving LLM result may still be shown. Selection edits
+// and any operation of unknown kind keep the exact-revision rule of operationCurrent.
+func (m *Model) resultCurrent(op llmcmd.Operation) bool {
+	if !revisionTolerantKinds[op.Kind] {
+		return m.operationCurrent(op, false)
+	}
+	return op.RequestID != 0 && op.RequestID == m.llmReqID &&
+		op.ProjectRoot == m.project.Root && op.SourceFile == m.project.CurrentFile &&
+		op.BufferRevision >= m.bufferLoadGen
+}
+
+// presented rebinds a revision-tolerant result to the buffer revision at which it goes on
+// screen as an actionable proposal, so every accept-time check stays exact: an edit made
+// after the proposal is visible still invalidates it. TargetFingerprint is untouched.
+func (m *Model) presented(op llmcmd.Operation) llmcmd.Operation {
+	if revisionTolerantKinds[op.Kind] {
+		op.BufferRevision = m.bufferGen
+	}
+	return op
+}
+
 func (m *Model) targetUnchanged(op llmcmd.Operation) bool {
 	if op.Target == "" || op.Kind == "llm.extract-state" {
 		return true

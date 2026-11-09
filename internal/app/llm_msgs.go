@@ -198,7 +198,7 @@ func (m *Model) handleLLMTick(msg llmTickMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd) {
 	// Drop a stream whose dispatch was cancelled/superseded before it began.
-	if !m.operationCurrent(msg.Operation, true) {
+	if !m.resultCurrent(msg.Operation) {
 		if msg.Operation.RequestID == m.llmReqID {
 			// Current request, but its source changed under it: retire it so the
 			// spinner stops, single-flight reopens, and the producer goroutine is
@@ -214,6 +214,7 @@ func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd
 	m.streamBuf = msg.Prefix
 	m.streamCh = msg.Ch
 	m.results.StreamText(m.streamBuf)
+	m.noteEarlierRevision(msg.Operation)
 	m.focus = FocusResults
 	m.editor.Blur()
 	m.updateLayout()
@@ -231,10 +232,18 @@ func (m *Model) abandonReplacedStream() {
 	m.updateStatusBar()
 }
 
+// noteEarlierRevision labels the results pane when the buffer changed after the request
+// began. The note is display-only and never part of any content that is written.
+func (m *Model) noteEarlierRevision(op llmcmd.Operation) {
+	if op.BufferRevision != m.bufferGen {
+		m.results.MarkEarlierRevision()
+	}
+}
+
 func (m *Model) handleStreamDelta(msg streamDeltaMsg) (tea.Model, tea.Cmd) {
 	// A token from a cancelled/superseded stream: drop it and stop reading
 	// (the producer's ctx is already cancelled, so it won't leak).
-	if !m.llmLoading || !m.operationCurrent(msg.operation, true) {
+	if !m.llmLoading || !m.resultCurrent(msg.operation) {
 		if m.llmLoading && msg.operation.RequestID == m.llmReqID {
 			// Current stream gone stale mid-flight: cancel the producer and
 			// reopen single-flight rather than spinning forever.
@@ -255,6 +264,7 @@ func (m *Model) handleStreamDelta(msg streamDeltaMsg) (tea.Model, tea.Cmd) {
 		m.streamBuf += msg.text
 		m.results.AppendStreamText(msg.text)
 	}
+	m.noteEarlierRevision(msg.operation)
 	m.updateStatusBar()
 	return m, waitForStream(m.streamCh, msg.operation)
 }
@@ -293,6 +303,7 @@ func (m *Model) handleStreamEnd(msg streamEndMsg) (tea.Model, tea.Cmd) {
 	} else if note := formatUsage(msg.usage, m.llmClient.Model()); note != "" {
 		m.setNotice("✓ " + note)
 	}
+	m.noteEarlierRevision(msg.operation)
 	m.focus = FocusResults
 	m.editor.Blur()
 	m.updateLayout()
@@ -303,7 +314,7 @@ func (m *Model) handleStreamEnd(msg streamEndMsg) (tea.Model, tea.Cmd) {
 func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	// Drop responses from a cancelled or superseded request (their ReqID no
 	// longer matches the current dispatch counter).
-	if msg.ReqID != m.llmReqID || !m.operationCurrent(msg.Operation, false) {
+	if msg.ReqID != m.llmReqID || !m.resultCurrent(msg.Operation) {
 		if msg.ReqID == m.llmReqID {
 			// This IS the in-flight request, but its source context changed under
 			// it. Retire it (cancelLLM clears loading/cancel and bumps the counter)
@@ -335,11 +346,13 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	if res.Type == command.ResultStateProposals {
 		return m.showStateProposals(res.StateProposals, res.StateSkipped, msg.Operation)
 	}
+	shown := m.presented(msg.Operation)
 	if res.Type == command.ResultDiff || res.Type == command.ResultVoiceGuide {
-		m.setPendingAction(pendingLLMResult, msg.Operation, res)
+		m.setPendingAction(pendingLLMResult, shown, res)
 	} else {
-		m.results.ShowAction(res, 0, msg.Operation)
+		m.results.ShowAction(res, 0, shown)
 	}
+	m.noteEarlierRevision(msg.Operation)
 	m.focus = FocusResults
 	m.editor.Blur()
 	m.updateLayout()

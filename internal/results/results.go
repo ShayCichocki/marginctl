@@ -54,6 +54,10 @@ type VoiceGuideAcceptedMsg struct {
 	Content   string
 }
 
+// EarlierRevisionNote is shown above a result that was produced for an earlier revision of
+// the text, because the buffer was edited while the request ran. It is display-only.
+const EarlierRevisionNote = "Note: you edited the text while this request ran; this result reflects the earlier revision."
+
 // Model represents the results pane
 type Model struct {
 	result    command.Result
@@ -71,12 +75,13 @@ type Model struct {
 
 	// Navigable search-list state. selIdx indexes into m.lines (and, since a
 	// search ResultList aligns SearchTargets 1:1 with Items, into the targets).
-	selectable     bool
-	selIdx         int
-	displayTargets []command.SearchTarget
-	newOutput      bool
-	streamTail     string
-	streamTailFrom int
+	selectable      bool
+	selIdx          int
+	displayTargets  []command.SearchTarget
+	newOutput       bool
+	earlierRevision bool
+	streamTail      string
+	streamTailFrom  int
 }
 
 // New creates a new results pane
@@ -133,6 +138,7 @@ func (m *Model) ShowAction(result command.Result, actionID uint64, operation llm
 	m.streaming = false
 	m.cancelled = false
 	m.newOutput = false
+	m.earlierRevision = false
 	// Any replacement of the content ends a stream: the tail bookkeeping
 	// describes lines that no longer exist.
 	m.streamTail, m.streamTailFrom = "", 0
@@ -184,6 +190,7 @@ func (m *Model) StreamText(content string) {
 	}
 	wasBottom := m.atBottom()
 	hadContent := m.result.Content != ""
+	m.earlierRevision = false
 	m.result = command.Result{Type: command.ResultText, Content: content}
 	m.visible = true
 	m.streaming = true
@@ -261,6 +268,21 @@ func (m *Model) MarkStale() {
 	m.buildLines()
 }
 
+// MarkEarlierRevision labels the shown result as reflecting an earlier revision of the text.
+// It is display-only (the note is never part of the result content) and idempotent. Navigable
+// lists ignore it because their line indexes map to search targets.
+func (m *Model) MarkEarlierRevision() {
+	if !m.visible || m.selectable || m.earlierRevision {
+		return
+	}
+	wasBottom := m.atBottom()
+	m.earlierRevision = true
+	m.buildLines()
+	if m.streaming && wasBottom {
+		m.scrollPos = max(0, len(m.lines)-m.height)
+	}
+}
+
 // InvalidateAction replaces an accept-enabled proposal with a non-actionable notice.
 func (m *Model) InvalidateAction() {
 	if m.HasPendingProposal() {
@@ -280,6 +302,7 @@ func (m *Model) Hide() {
 	m.selectable = false
 	m.selIdx = -1
 	m.stale, m.streaming, m.cancelled = false, false, false
+	m.earlierRevision = false
 	m.streamTail, m.streamTailFrom = "", 0
 }
 
@@ -326,6 +349,10 @@ func (m *Model) syncStreamTail() {
 
 func (m *Model) buildLines() {
 	m.buildLinesRaw()
+	if m.earlierRevision {
+		note := m.wrap([]string{EarlierRevisionNote})
+		m.lines = append(append(note, ""), m.lines...)
+	}
 	if m.streaming {
 		m.syncStreamTail()
 	}

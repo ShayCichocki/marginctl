@@ -343,6 +343,13 @@ While a request runs, the status bar shows a spinner and the elapsed time, and `
 When it finishes, the status bar shows token usage, plus an estimated cost for known Claude
 models, for example `✓ 1.5k in / 340 out · ~$0.0123`.
 
+You can keep writing while a request runs. A selection command's result is discarded if you
+edit the buffer before it arrives, because it would replace text that has changed. Reports,
+the voice guide, and state proposals are kept and note that they reflect an earlier revision of
+the text. Switching or reloading the file, opening another project, or pressing `Esc` discards
+any pending result. Editing after a voice guide or state proposals appear discards them, as
+before.
+
 Run `:model <id>` to switch models for the current session, or `:model` to show the current
 model. Set `model` in the config file to change the default.
 

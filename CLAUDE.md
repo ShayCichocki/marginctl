@@ -107,8 +107,15 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   pending, autosave writes to the lowest free generation `.<name>.swp.N` (N = 2..9), every
   generation is checked with `Lstat` and never followed through a symlink, and quits remove only
   the buffer's own live swap.
-- Recovery, pending confirmations, and asynchronous results are bound to exact buffer, project,
-  revision, target, and action identities. Never weaken those checks.
+- Recovery offers and pending confirmations are bound to exact buffer, project, revision,
+  target, and action identities. Asynchronous LLM results are bound to their request id,
+  project, and source file, and are discarded if the file is switched or reloaded, the project
+  changes, the request is cancelled, or another request starts. A result that splices into the
+  buffer (the selection edits) is also bound to the exact buffer revision. Streamed reports
+  (`:Summarize`, `:Continuity`), the voice-guide proposal, and state proposals survive edits made
+  while the request ran and are labeled as reflecting an earlier revision; once on screen, they
+  are bound to the revision at which they were shown. Writes they lead to keep every
+  target-fingerprint, containment, and pending-action check. Never weaken those checks.
 - Navigator motion only moves the selection. Files load on `Enter` and must preserve a dirty
   active buffer.
 
