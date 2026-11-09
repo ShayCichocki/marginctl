@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func compileGuardProject(t *testing.T) *Project {
@@ -130,6 +131,13 @@ func TestCompileRefusalTellsTheUserWhatToDo(t *testing.T) {
 			if !strings.Contains(msg, want) {
 				t.Errorf("reason %v message %q lacks %q", reason, msg, want)
 			}
+		}
+		// The status bar is one row and clips; the remedy must fit in 80 columns.
+		if n := utf8.RuneCountInString(msg); n > 78 {
+			t.Errorf("reason %v message is %d columns, want at most 78: %q", reason, n, msg)
+		}
+		if !strings.HasPrefix(msg, ":Compile!") {
+			t.Errorf("reason %v message %q does not lead with the remedy", reason, msg)
 		}
 	}
 }

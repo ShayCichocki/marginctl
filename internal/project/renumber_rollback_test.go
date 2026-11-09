@@ -231,8 +231,13 @@ func TestMoveChapterRefusesStraySidecarAtDestination(t *testing.T) {
 	covWrite(t, chapterNotesPath(src), `["mine"]`, 0600)
 	covWrite(t, chapterNotesPath(dest), `["stray"]`, 0600)
 	before := covSnapshot(t, p.Root)
-	if _, err := p.ArchiveChapter(src); err == nil {
+	_, err := p.ArchiveChapter(src)
+	if err == nil {
 		t.Fatal("expected archive to refuse a stray sidecar at the destination")
+	}
+	want := "hidden notes file " + filepath.Base(chapterNotesPath(dest))
+	if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), p.Root) {
+		t.Fatalf("error %q, want it to say %q without full paths", err, want)
 	}
 	covAssertUnchanged(t, p.Root, before)
 }
@@ -337,5 +342,54 @@ func TestNewChapterRefusesOrphanNotesSidecar(t *testing.T) {
 				covAssertNames(t, p, sameTitledNames)
 			})
 		}
+	}
+}
+
+func TestRenumberErrorAdviceMatchesWhereFilesSit(t *testing.T) {
+	// A rollback that fails in its first phase leaves a file on its final name,
+	// which reopening the project does not restore.
+	p := sameTitledProject(t)
+	commitSeen, rollbackSeen := 0, 0
+	p.renameFault = func(phase, from, to string) error {
+		switch phase {
+		case "commit":
+			commitSeen++
+			if commitSeen == 5 {
+				return errors.New("injected commit failure")
+			}
+		case "rollback":
+			rollbackSeen++
+			if rollbackSeen == 1 {
+				return errors.New("injected rollback failure")
+			}
+		}
+		return nil
+	}
+	_, err := p.InsertChapter(0, "Prologue")
+	var re *RenumberError
+	if !errors.As(err, &re) || len(re.Stranded) == 0 {
+		t.Fatalf("err = %v, want *RenumberError with stranded files", err)
+	}
+	if msg := err.Error(); strings.Contains(msg, "reopen") || !strings.Contains(msg, "rename them by hand") {
+		t.Fatalf("advice for files on final names = %q, want rename by hand and no reopen", msg)
+	}
+
+	// Files left under a staging name are restored by reopening.
+	p = sameTitledProject(t)
+	p.renameFault = func(phase, from, to string) error {
+		if phase == "commit" {
+			return errors.New("injected commit failure")
+		}
+		if phase == "rollback" {
+			return errors.New("injected rollback failure")
+		}
+		return nil
+	}
+	_, err = p.InsertChapter(0, "Prologue")
+	if !errors.As(err, &re) || len(re.Stranded) == 0 {
+		t.Fatalf("err = %v, want *RenumberError with stranded files", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "reopen the project") {
+		t.Fatalf("advice for staged files = %q, want reopen advice", msg)
 	}
 }

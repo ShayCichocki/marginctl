@@ -230,11 +230,25 @@ func (e *RenumberError) Error() string {
 		return "chapter renumber failed and was undone: " + e.Cause.Error()
 	}
 	parts := make([]string, len(e.Stranded))
+	var staged, other []string
 	for i, s := range e.Stranded {
 		parts[i] = fmt.Sprintf("%s (originally %s)", filepath.Base(s.Current), filepath.Base(s.Original))
+		// Reopening restores only files still under a staging name.
+		if base := filepath.Base(s.Current); strings.HasPrefix(base, stagingPrefix) || strings.HasPrefix(base, "."+stagingPrefix) {
+			staged = append(staged, base)
+		} else {
+			other = append(other, filepath.Base(s.Current))
+		}
 	}
-	msg := fmt.Sprintf("chapter renumber failed: %v; could not move back %s; their text is intact: reopen the project to restore them, or rename them by hand",
-		e.Cause, strings.Join(parts, ", "))
+	advice := "rename them by hand"
+	switch {
+	case len(staged) > 0 && len(other) == 0:
+		advice = "reopen the project to restore them, or rename them by hand"
+	case len(staged) > 0:
+		advice = fmt.Sprintf("reopen the project to restore %s, and rename %s by hand", strings.Join(staged, ", "), strings.Join(other, ", "))
+	}
+	msg := fmt.Sprintf("chapter renumber failed: %v; could not move back %s; their text is intact: %s",
+		e.Cause, strings.Join(parts, ", "), advice)
 	if len(e.RollbackErrs) > 0 {
 		errs := make([]string, len(e.RollbackErrs))
 		for i, re := range e.RollbackErrs {
@@ -412,6 +426,10 @@ func renamePair(old, next string) error {
 	oldNotes, nextNotes := chapterNotesPath(old), chapterNotesPath(next)
 	if _, err := os.Lstat(oldNotes); err == nil {
 		if err = renameNoReplace(oldNotes, nextNotes); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				// Name the hidden file: the navigator does not show it.
+				err = fmt.Errorf("%w: hidden notes file %s", os.ErrExist, filepath.Base(nextNotes))
+			}
 			if rbErr := renameNoReplace(next, old); rbErr != nil {
 				// The chapter body is now split from its sidecar; say so.
 				return errors.Join(err, fmt.Errorf("rollback of %s failed: %w", filepath.Base(next), rbErr))

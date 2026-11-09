@@ -23,7 +23,7 @@ func runCompileCommand(t *testing.T, m Model, cmd string) Model {
 func compileTestModel(t *testing.T) (Model, string) {
 	t.Helper()
 	m, _, _ := openTestModel(t)
-	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 40})
+	m = update(m, tea.WindowSizeMsg{Width: 80, Height: 40})
 	// The startup onboarding notice would outrank the error; a real keystroke
 	// clears it before the user types a command.
 	m.clearNotice()
@@ -43,8 +43,8 @@ func TestColonCompileRefusesAuthorManuscript(t *testing.T) {
 		t.Fatalf("refusal wrote a .bak: %v", err)
 	}
 	row := lastViewRow(m)
-	if !strings.Contains(row, "no record") || !strings.Contains(row, ":Compile!") {
-		t.Fatalf("last row = %q, want the refusal and the :Compile! remedy", row)
+	if !strings.Contains(row, "no compile record") || !strings.Contains(row, "rename it") || !strings.Contains(row, ":Compile!") {
+		t.Fatalf("last row = %q, want the whole refusal and the :Compile! remedy at width 80", row)
 	}
 }
 

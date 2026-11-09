@@ -104,7 +104,9 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   an incomplete rollback. Opening or refreshing a project (`RecoverInterruptedRenumber`,
   called only from `OpenPath` and `tryRefreshProjectNav`, never from `Project.Open`) restores
   leftover staging files whose original name is free and unclaimed, never overwrites or
-  deletes, and reports the rest in a notification.
+  deletes, and reports the rest in a notification. Chapter moves (archive, trash, restore,
+  rename) share `renamePair`, so they also refuse, naming the hidden notes file, when a stray
+  `.<name>.notes.json` already sits at the destination.
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
   strong fingerprints. Private sidecars, the compile record, and credential stores use `0600`.
 - `:Compile` replaces an existing `manuscript.md` only when its SHA-256 matches

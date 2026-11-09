@@ -748,9 +748,9 @@ type CompileRefusedError struct {
 func (e *CompileRefusedError) Error() string {
 	name := filepath.Base(e.Path)
 	if e.Reason == CompileChanged {
-		return name + " changed since :Compile wrote it; rename it, or run :Compile! to replace it (keeps a .bak)"
+		return ":Compile! replaces " + name + " (keeps .bak) or rename it; edited since"
 	}
-	return "marginctl has no record of compiling " + name + "; rename it, or run :Compile! to replace it (keeps a .bak)"
+	return ":Compile! replaces " + name + " (keeps .bak) or rename it; no compile record"
 }
 
 type compileRecord struct {
