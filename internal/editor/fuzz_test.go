@@ -81,7 +81,7 @@ func FuzzWrapCoordinateOwnership(f *testing.F) {
 			t.Skip()
 		}
 		segments := wrapSegments(text, int(width%80)+1)
-		owned := make([]int, runeLen(text))
+		owned := make([]int, graphemeCount(text))
 		for _, segment := range segments {
 			if segment.startCol < 0 || segment.endCol < segment.startCol || segment.endCol > len(owned) {
 				t.Fatalf("invalid segment: %+v", segment)

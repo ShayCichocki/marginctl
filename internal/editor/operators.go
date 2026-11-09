@@ -9,7 +9,7 @@ func (m Model) extractRange(start, end Position) string {
 	}
 	var sb strings.Builder
 	for row := start.Row; row <= end.Row; row++ {
-		r := m.lineRunes(row)
+		r := m.lineClusters(row)
 		sc, ec := 0, len(r)
 		if row == start.Row {
 			sc = start.Col
@@ -37,14 +37,14 @@ func (m Model) extractRange(start, end Position) string {
 	return sb.String()
 }
 
-// prevPosition returns the position one rune before p, crossing to the end of
+// prevPosition returns the position one grapheme cluster before p, crossing to the end of
 // the previous line when needed.
 func (m Model) prevPosition(p Position) Position {
 	if p.Col > 0 {
 		return Position{Row: p.Row, Col: p.Col - 1}
 	}
 	if p.Row > 0 {
-		return Position{Row: p.Row - 1, Col: runeLen(m.lines[p.Row-1])}
+		return Position{Row: p.Row - 1, Col: graphemeCount(m.lines[p.Row-1])}
 	}
 	return Position{Row: 0, Col: 0}
 }

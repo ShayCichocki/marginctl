@@ -81,7 +81,7 @@ func TestReplaceRangeReplacingBackToOriginalIsClean(t *testing.T) {
 	m := New()
 	m.SetContent("hello world")
 
-	// Replace "hello" with itself; content matches origContent again.
+	// Replace "hello" with itself; content matches the saved content again.
 	m.ReplaceRange(Position{Row: 0, Col: 0}, Position{Row: 0, Col: 4}, "hello")
 
 	if m.Dirty {

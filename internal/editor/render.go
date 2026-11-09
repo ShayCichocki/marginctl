@@ -69,7 +69,7 @@ func (m *Model) View() string {
 		} else if isCursorLine {
 			content = m.renderCursorLine(dl)
 		} else {
-			content = m.renderMarkdownLine(dl, m.lines[dl.logicalRow])
+			content = m.renderMarkdownLine(dl)
 		}
 
 		lines = append(lines, lineNum+content)
@@ -175,7 +175,7 @@ func (m *Model) normalizeSelectionCached() (Position, Position) {
 	return cursor, anchor
 }
 
-func (m *Model) renderMarkdownLine(dl displayLine, fullLogicalLine string) string {
+func (m *Model) renderMarkdownLine(dl displayLine) string {
 	// Render the raw display text (markers included) in the heading style rather
 	// than stripping the "#" and re-indenting. Stripping only happened on
 	// non-cursor lines, so a heading jumped 1–5 columns whenever the cursor
@@ -195,7 +195,7 @@ func (m *Model) renderMarkdownLine(dl displayLine, fullLogicalLine string) strin
 		}
 	}
 	for col := start; col < end; col++ {
-		style := m.styleAt(state, col)
+		style := styleAt(&state, col)
 		if state.search[col] {
 			style = style.Background(m.styles.EditorSelection.GetBackground())
 		}
@@ -234,8 +234,8 @@ func (m *Model) renderState(row int) renderLineState {
 			insideUnderscore = !insideUnderscore
 		}
 	}
-	q := foldRunes(m.lastSearch)
-	line := foldRunes(m.lines[row])
+	q := foldClusters(m.lastSearch)
+	line := foldClusters(m.lines[row])
 	for start := 0; len(q) > 0 && start+len(q) <= len(line); start++ {
 		if matchAt(line, start, q) {
 			for i := start; i < start+len(q) && i < len(state.search); i++ {
@@ -247,7 +247,10 @@ func (m *Model) renderState(row int) renderLineState {
 	return state
 }
 
-func (m Model) styleAt(state renderLineState, col int) lipgloss.Style {
+// styleAt takes the state by pointer and has no receiver: it runs once per
+// rendered cluster, and copying a renderLineState or the whole Model each time
+// dominates View.
+func styleAt(state *renderLineState, col int) lipgloss.Style {
 	base := state.base
 	if col >= 0 && col < len(state.italic) && state.italic[col] {
 		base = base.Italic(true)
@@ -255,7 +258,7 @@ func (m Model) styleAt(state renderLineState, col int) lipgloss.Style {
 	return base
 }
 
-func (m Model) markdownStyle(fullLogicalLine string) lipgloss.Style {
+func (m *Model) markdownStyle(fullLogicalLine string) lipgloss.Style {
 	if style := m.headingStyle(fullLogicalLine); style != nil {
 		return *style
 	}
@@ -263,7 +266,7 @@ func (m Model) markdownStyle(fullLogicalLine string) lipgloss.Style {
 }
 
 // headingStyle returns the style for an ATX heading line (nil if not a heading).
-func (m Model) headingStyle(fullLogicalLine string) *lipgloss.Style {
+func (m *Model) headingStyle(fullLogicalLine string) *lipgloss.Style {
 	trimmed := strings.TrimSpace(fullLogicalLine)
 	switch {
 	case strings.HasPrefix(trimmed, "# "):

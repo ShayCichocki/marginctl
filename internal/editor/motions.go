@@ -61,7 +61,7 @@ func (m *Model) takeCountExplicit() (int, bool) {
 	return c, explicit
 }
 
-func (m Model) lineRunes(row int) []string {
+func (m Model) lineClusters(row int) []string {
 	if row < 0 || row >= len(m.lines) {
 		return nil
 	}
@@ -71,7 +71,7 @@ func (m Model) lineRunes(row int) []string {
 // nextWordStart returns the position of the next word start (vim `w`), stepping
 // across lines and treating a blank line as its own word.
 func (m Model) nextWordStart(row, col int) (int, int) {
-	r := m.lineRunes(row)
+	r := m.lineClusters(row)
 	if col < len(r) {
 		c := classOfCluster(r[col])
 		if c != classSpace {
@@ -81,7 +81,7 @@ func (m Model) nextWordStart(row, col int) (int, int) {
 		}
 	}
 	for {
-		r = m.lineRunes(row)
+		r = m.lineClusters(row)
 		for col < len(r) && classOfCluster(r[col]) == classSpace {
 			col++
 		}
@@ -103,7 +103,7 @@ func (m Model) nextWordStart(row, col int) (int, int) {
 func (m Model) nextWordEnd(row, col int) (int, int) {
 	col++
 	for {
-		r := m.lineRunes(row)
+		r := m.lineClusters(row)
 		for col < len(r) && classOfCluster(r[col]) == classSpace {
 			col++
 		}
@@ -135,13 +135,13 @@ func (m Model) prevWordStart(row, col int) (int, int) {
 				return 0, 0
 			}
 			row--
-			col = len(m.lineRunes(row)) - 1
+			col = len(m.lineClusters(row)) - 1
 			if col < 0 {
 				return row, 0 // blank line is a stop
 			}
 			continue
 		}
-		r := m.lineRunes(row)
+		r := m.lineClusters(row)
 		if col >= len(r) {
 			col = len(r) - 1
 			if col < 0 {
@@ -198,7 +198,7 @@ var bracketPairs = map[rune]struct {
 // the current line, find its matching partner (scanning across lines) honoring
 // nesting. ok is false when there is no bracket to match.
 func (m Model) matchBracket(row, col int) (int, int, bool) {
-	r := m.lineRunes(row)
+	r := m.lineClusters(row)
 	// Find the first bracket at or after the cursor on this line.
 	start := col
 	for start < len(r) {
@@ -216,7 +216,7 @@ func (m Model) matchBracket(row, col int) (int, int, bool) {
 	depth := 0
 	cr, cc := row, start
 	for {
-		rr := m.lineRunes(cr)
+		rr := m.lineClusters(cr)
 		switch firstRune(rr[cc]) {
 		case open:
 			depth++
@@ -233,7 +233,7 @@ func (m Model) matchBracket(row, col int) (int, int, bool) {
 				if cr >= len(m.lines) {
 					return 0, 0, false
 				}
-				rr = m.lineRunes(cr)
+				rr = m.lineClusters(cr)
 				cc = 0 // an empty line leaves cc >= len(rr), so keep advancing
 			}
 		} else {
@@ -243,7 +243,7 @@ func (m Model) matchBracket(row, col int) (int, int, bool) {
 				if cr < 0 {
 					return 0, 0, false
 				}
-				rr = m.lineRunes(cr)
+				rr = m.lineClusters(cr)
 				cc = len(rr) - 1
 			}
 		}
@@ -278,7 +278,7 @@ func (m Model) computeMotion(key string, count int, countExplicit bool) motion {
 		return motion{row: row, col: col, valid: true}
 	case "l", "right":
 		col += count
-		if l := runeLen(m.lines[row]); col > l {
+		if l := graphemeCount(m.lines[row]); col > l {
 			col = l
 		}
 		return motion{row: row, col: col, valid: true}
@@ -288,7 +288,7 @@ func (m Model) computeMotion(key string, count int, countExplicit bool) motion {
 		for i := 1; i < count && row < len(m.lines)-1; i++ {
 			row++
 		}
-		last := runeLen(m.lines[row]) - 1
+		last := graphemeCount(m.lines[row]) - 1
 		if last < 0 {
 			last = 0
 		}

@@ -5,7 +5,6 @@ type snapshot struct {
 	lines     []string
 	cursorRow int
 	cursorCol int
-	dirty     bool
 }
 
 // maxHistory caps the undo/redo stacks so a long editing session can't grow
@@ -20,7 +19,6 @@ func (m Model) currentSnapshot() snapshot {
 		lines:     append([]string(nil), m.lines...),
 		cursorRow: m.cursorRow,
 		cursorCol: m.cursorCol,
-		dirty:     m.Dirty,
 	}
 }
 
@@ -98,15 +96,15 @@ func (m *Model) restore(s snapshot) {
 	if m.cursorCol < 0 {
 		m.cursorCol = 0
 	}
-	if m.cursorCol > runeLen(m.lines[m.cursorRow]) {
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+	if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 	}
 	m.Mode = ModeNormal
 	m.pendingG = false
 	m.insertUndoArmed = false
-	// replaceLines recomputed dirty state against the saved lines rather than
-	// trusting s.dirty: an undo that restores several rows at an unchanged line
-	// count would otherwise leave stale dirtyRows entries and report false-dirty.
+	// replaceLines recomputed dirty state against the saved lines: an undo that
+	// restores several rows at an unchanged line count would otherwise leave
+	// stale dirtyRows entries and report false-dirty.
 	m.ensureCursorVisible()
 }
 

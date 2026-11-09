@@ -38,7 +38,7 @@ func (m *Model) cachedSearchMatches() []Position {
 	return m.searchCache
 }
 
-func foldRunes(s string) []string {
+func foldClusters(s string) []string {
 	r := graphemes(s)
 	for i := range r {
 		r[i] = strings.ToLower(r[i])
@@ -47,10 +47,10 @@ func foldRunes(s string) []string {
 }
 
 func (m Model) searchMatches() []Position {
-	q := foldRunes(m.lastSearch)
+	q := foldClusters(m.lastSearch)
 	var out []Position
 	for row, text := range m.lines {
-		line := foldRunes(text)
+		line := foldClusters(text)
 		for col := 0; col+len(q) <= len(line); col++ {
 			if matchAt(line, col, q) {
 				out = append(out, Position{Row: row, Col: col})
@@ -77,7 +77,7 @@ func (m *Model) repeatSearch(forward bool) bool {
 // position away from the cursor, wrapping around the buffer. On a match it
 // moves the cursor and returns true.
 func (m *Model) searchFrom(forward bool) bool {
-	q := foldRunes(m.lastSearch)
+	q := foldClusters(m.lastSearch)
 	n := len(m.lines)
 	if n == 0 {
 		return false
@@ -91,7 +91,7 @@ func (m *Model) searchFrom(forward bool) bool {
 		} else {
 			row = ((m.cursorRow-off)%n + n) % n
 		}
-		line := foldRunes(m.lines[row])
+		line := foldClusters(m.lines[row])
 
 		// Restrict the column range on the very first line so we don't re-match
 		// at the cursor itself.

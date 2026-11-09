@@ -5,9 +5,9 @@ import (
 	"unicode"
 )
 
-// insertRunes returns s with ins spliced in at rune index col, along with the
-// rune column immediately after the inserted text.
-func insertRunes(s string, col int, ins string) (string, int) {
+// insertAtCluster returns s with ins spliced in at cluster index col, along with
+// the cluster column immediately after the inserted text.
+func insertAtCluster(s string, col int, ins string) (string, int) {
 	if col < 0 {
 		col = 0
 	}
@@ -20,16 +20,16 @@ func insertRunes(s string, col int, ins string) (string, int) {
 	// than materializing every cluster of the line. Precondition: s and ins are
 	// valid UTF-8 (invalid bytes segment one-per-cluster and an ins starting with
 	// a continuation byte could fuse earlier invalid clusters); callers guarantee it.
-	newCol := runeLen(ins)
+	newCol := graphemeCount(ins)
 	if n > 0 {
-		newCol = n - 1 + runeLen(s[lastStart:off]+ins)
+		newCol = n - 1 + graphemeCount(s[lastStart:off]+ins)
 	}
 	return s[:off] + ins + s[off:], newCol
 }
 
-// deleteRuneAt returns s with the single rune at index col removed. If col is
+// deleteClusterAt returns s with the single grapheme cluster at index col removed. If col is
 // out of range s is returned unchanged.
-func deleteRuneAt(s string, col int) string {
+func deleteClusterAt(s string, col int) string {
 	if col < 0 {
 		return s
 	}
@@ -100,7 +100,7 @@ func (m *Model) paste(after bool) {
 	} else {
 		col := m.cursorCol
 		// p inserts after the cursor character (unless the line is empty).
-		if after && runeLen(m.lines[m.cursorRow]) > 0 {
+		if after && graphemeCount(m.lines[m.cursorRow]) > 0 {
 			col++
 		}
 		endRow, endCol := m.insertCharwise(m.cursorRow, col, text)
@@ -111,8 +111,8 @@ func (m *Model) paste(after bool) {
 		} else {
 			m.cursorCol = col
 		}
-		if m.cursorCol > runeLen(m.lines[m.cursorRow]) {
-			m.cursorCol = runeLen(m.lines[m.cursorRow])
+		if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
+			m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 		}
 	}
 
@@ -120,7 +120,7 @@ func (m *Model) paste(after bool) {
 	m.ensureCursorVisible()
 }
 
-// insertCharwise splices text (which may contain newlines) into row at rune
+// insertCharwise splices text (which may contain newlines) into row at cluster
 // column col, without deleting anything. It returns the position immediately
 // after the inserted text.
 func (m *Model) insertCharwise(row, col int, text string) (endRow, endCol int) {
@@ -137,9 +137,9 @@ func (m *Model) insertCharwise(row, col int, text string) (endRow, endCol int) {
 
 	endRow = row + len(segs) - 1
 	if len(segs) == 1 {
-		endCol = col + runeLen(text)
+		endCol = col + graphemeCount(text)
 	} else {
-		endCol = runeLen(segs[len(segs)-1]) - runeLen(after)
+		endCol = graphemeCount(segs[len(segs)-1]) - graphemeCount(after)
 	}
 
 	m.spliceLines(row, row+1, segs...)
@@ -156,15 +156,10 @@ func (m *Model) clampNormalCol() {
 	}
 	// cursorCol is a raw-line grapheme index (what every edit uses), so bound it by
 	// the raw line, not the sanitized display clusters: the two counts differ for
-	// control/format characters, and the display cache is keyed by a revision that
-	// only bumps after the key handler returns, so it can still describe the
-	// pre-edit line here.
-	max := runeLen(m.lines[m.cursorRow]) - 1
-	if max < 0 {
-		max = 0
-	}
-	if m.cursorCol > max {
-		m.cursorCol = max
+	// control/format characters.
+	last := max(graphemeCount(m.lines[m.cursorRow])-1, 0)
+	if m.cursorCol > last {
+		m.cursorCol = last
 	}
 	if m.cursorCol < 0 {
 		m.cursorCol = 0
@@ -185,9 +180,10 @@ func (m *Model) splitLineAtCursor() {
 
 // ReplaceRange replaces the inclusive character range [start, end] with text,
 // splicing exactly that span so characters on the boundary lines outside the
-// range are preserved. Columns are rune indices. text may contain newlines.
+// range are preserved. Columns are grapheme-cluster indices. text may contain
+// newlines.
 // Unlike SetContent, this does not reset the buffer's saved state: Dirty is
-// recomputed against origContent, so an applied LLM edit correctly reads as
+// recomputed against the saved lines, so an applied LLM edit correctly reads as
 // unsaved until it is written. The cursor is left at the start of the
 // replacement and visual mode is cleared.
 func (m *Model) ReplaceRange(start, end Position, text string) {
@@ -211,8 +207,8 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 		end.Row = len(m.lines) - 1
 	}
 
-	startRunes := graphemes(m.lines[start.Row])
-	endRunes := graphemes(m.lines[end.Row])
+	startClusters := graphemes(m.lines[start.Row])
+	endClusters := graphemes(m.lines[end.Row])
 
 	// Clamp columns. end.Col is inclusive, so the splice point after the
 	// selection is end.Col+1.
@@ -220,22 +216,22 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 	if sc < 0 {
 		sc = 0
 	}
-	if sc > len(startRunes) {
-		sc = len(startRunes)
+	if sc > len(startClusters) {
+		sc = len(startClusters)
 	}
 	ec := end.Col + 1
 	if ec < 0 {
 		ec = 0
 	}
-	if ec > len(endRunes) {
-		ec = len(endRunes)
+	if ec > len(endClusters) {
+		ec = len(endClusters)
 	}
 	if start.Row == end.Row && ec < sc {
 		ec = sc
 	}
 
-	prefix := joinGraphemes(startRunes[:sc])
-	suffix := joinGraphemes(endRunes[ec:])
+	prefix := joinGraphemes(startClusters[:sc])
+	suffix := joinGraphemes(endClusters[ec:])
 	spliced := strings.Split(prefix+text+suffix, "\n")
 
 	m.spliceLines(start.Row, end.Row+1, spliced...)
@@ -246,8 +242,8 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 	m.selectionAnchor = Position{}
 	m.cursorRow = start.Row
 	m.cursorCol = sc
-	if m.cursorCol > runeLen(m.lines[m.cursorRow]) {
-		m.cursorCol = runeLen(m.lines[m.cursorRow])
+	if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
+		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 	}
 	// spliceLines already bumped the revision and recomputed dirty state, which
 	// also covers ReplaceRange calls from outside Update (the app applying an
@@ -271,8 +267,8 @@ func (m Model) clampPosition(p Position) Position {
 	if p.Col < 0 {
 		p.Col = 0
 	}
-	if p.Col > runeLen(m.lines[p.Row]) {
-		p.Col = runeLen(m.lines[p.Row])
+	if p.Col > graphemeCount(m.lines[p.Row]) {
+		p.Col = graphemeCount(m.lines[p.Row])
 	}
 	return p
 }

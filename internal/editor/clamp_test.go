@@ -29,8 +29,8 @@ func TestXAfterWordAtEndOfLineDeletesLastChar(t *testing.T) {
 
 	// w moves to "two"; another w has nowhere to go and must clamp onto a char.
 	m = feed(m, key("w"), key("w"))
-	if m.cursorCol > runeLen(m.lines[0])-1 {
-		t.Fatalf("cursorCol = %d must be clamped to <= %d", m.cursorCol, runeLen(m.lines[0])-1)
+	if m.cursorCol > graphemeCount(m.lines[0])-1 {
+		t.Fatalf("cursorCol = %d must be clamped to <= %d", m.cursorCol, graphemeCount(m.lines[0])-1)
 	}
 	m = feed(m, key("x"))
 	// Deleting at the clamped end-of-line position removes a real character.

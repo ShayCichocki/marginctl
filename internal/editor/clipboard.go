@@ -53,11 +53,3 @@ func UseMemoryClipboard() {
 		return memClip.buf, memClip.buf != ""
 	}
 }
-
-// resetMemoryClipboard empties the in-memory clipboard so one test or fuzz
-// iteration's yank cannot become the next one's paste.
-func resetMemoryClipboard() {
-	memClip.mu.Lock()
-	defer memClip.mu.Unlock()
-	memClip.buf = ""
-}

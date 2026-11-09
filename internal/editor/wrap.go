@@ -12,11 +12,11 @@ import (
 // of raw cluster startCol+i.
 type displayLine struct {
 	logicalRow         int    // which logical line this came from
-	startCol           int    // starting source rune column (inclusive)
-	endCol             int    // ending source rune column (exclusive), including consumed whitespace
+	startCol           int    // starting source cluster column (inclusive)
+	endCol             int    // ending source cluster column (exclusive), including consumed whitespace
 	text               string // the actual text to display
 	displayWidth       int
-	consumedWhitespace int // trailing source runes owned by this segment but not rendered
+	consumedWhitespace int // trailing source clusters owned by this segment but not rendered
 	clusters           []string
 }
 
@@ -38,68 +38,47 @@ func (m Model) wrapColumns() int {
 	return 1
 }
 
-// wrapLine wraps a single logical line into display lines. width is measured in
-// display columns (via go-runewidth), so wide runes are accounted for and a
-// segment never exceeds the pane; breaks land on rune boundaries, preferring
-// the last space that fits (word wrap) and force-breaking mid-word otherwise.
-func wrapLine(text string, width int) []string {
-	segments := wrapSegments(text, width)
-	out := make([]string, len(segments))
-	for i := range segments {
-		out[i] = segments[i].text
-	}
-	return out
-}
-
-func wrapSegments(text string, width int) []displayLine {
-	if width < 1 {
-		width = wrapWidth
-	}
-	runes := graphemes(text)
-	return wrapClustersSrc(text, runes, width)
-}
-
 // wrapClustersSrc is the single source of truth for wrap segment boundaries.
-// src must be the string whose graphemes are runes (the clusters are
+// src must be the string whose graphemes are clusters (the clusters are
 // consecutive substrings of it); segment text is a zero-copy slice of src.
-func wrapClustersSrc(src string, runes []string, width int) []displayLine {
+func wrapClustersSrc(src string, clusters []string, width int) []displayLine {
 	if width < 1 {
 		width = wrapWidth
 	}
-	if len(runes) == 0 {
-		return []displayLine{{text: "", clusters: runes}}
+	if len(clusters) == 0 {
+		return []displayLine{{text: "", clusters: clusters}}
 	}
-	// segText returns the text of runes[start:end] where off is the byte offset
-	// of runes[start] within src, plus the byte length of that span.
+	// segText returns the text of clusters[start:end] where off is the byte offset
+	// of clusters[start] within src, plus the byte length of that span.
 	segText := func(off, start, end int) (string, int) {
 		n := 0
-		for _, r := range runes[start:end] {
+		for _, r := range clusters[start:end] {
 			n += len(r)
 		}
 		return src[off : off+n], n
 	}
 	var result []displayLine
 	start, off := 0, 0
-	for start < len(runes) {
-		// Grow the segment until the next rune would overflow the width.
+	for start < len(clusters) {
+		// Grow the segment until the next cluster would overflow the width.
 		w := 0
 		end := start
 		lastSpace := -1
-		for end < len(runes) {
-			rw := clusterDisplayWidth(runes[end], w)
+		for end < len(clusters) {
+			rw := clusterDisplayWidth(clusters[end], w)
 			if w+rw > width && end > start {
 				break
 			}
-			if runes[end] == " " {
+			if clusters[end] == " " {
 				lastSpace = end
 			}
 			w += rw
 			end++
 		}
 
-		if end >= len(runes) {
+		if end >= len(clusters) {
 			text, _ := segText(off, start, end)
-			result = append(result, displayLine{startCol: start, endCol: end, text: text, displayWidth: w, clusters: runes[start:end]})
+			result = append(result, displayLine{startCol: start, endCol: end, text: text, displayWidth: w, clusters: clusters[start:end]})
 			break
 		}
 
@@ -110,22 +89,22 @@ func wrapClustersSrc(src string, runes []string, width int) []displayLine {
 		if lastSpace > start {
 			breakAt = lastSpace
 			consumeSpace = true
-		} else if end < len(runes) && clusterIsSpace(runes[end]) {
+		} else if end < len(clusters) && clusterIsSpace(clusters[end]) {
 			// A separator immediately after a full hard-wrapped segment is owned
 			// by that segment, even though it consumes no display cell.
 			breakAt = end
 			consumeSpace = true
 		}
 		shownWidth := 0
-		for _, r := range runes[start:breakAt] {
+		for _, r := range clusters[start:breakAt] {
 			shownWidth += clusterDisplayWidth(r, shownWidth)
 		}
 		text, n := segText(off, start, breakAt)
-		seg := displayLine{startCol: start, endCol: breakAt, text: text, displayWidth: shownWidth, clusters: runes[start:breakAt]}
+		seg := displayLine{startCol: start, endCol: breakAt, text: text, displayWidth: shownWidth, clusters: clusters[start:breakAt]}
 		start = breakAt
 		off += n
-		if consumeSpace && start < len(runes) && clusterIsSpace(runes[start]) {
-			off += len(runes[start])
+		if consumeSpace && start < len(clusters) && clusterIsSpace(clusters[start]) {
+			off += len(clusters[start])
 			start++
 			seg.endCol = start
 			seg.consumedWhitespace = 1
@@ -134,7 +113,7 @@ func wrapClustersSrc(src string, runes []string, width int) []displayLine {
 	}
 
 	if len(result) == 0 {
-		result = append(result, displayLine{text: "", clusters: runes})
+		result = append(result, displayLine{text: "", clusters: clusters})
 	}
 
 	return result
@@ -221,7 +200,7 @@ func (m *Model) logicalClusters(row int) []string {
 }
 
 // buildDisplayLines creates all display lines with metadata. startCol/endCol
-// are rune indices, and the consumed-space offset between wrapped segments is
+// are cluster indices, and the consumed-space offset between wrapped segments is
 // only applied when a space was actually the break point.
 func (m *Model) buildDisplayLines() []displayLine {
 	width := m.wrapColumns()
@@ -259,7 +238,7 @@ func (m *Model) buildDisplayLines() []displayLine {
 }
 
 // findCursorDisplayLine finds which display line the cursor is on. A display
-// line covers the half-open rune span [startCol, endCol); a cursor at or past
+// line covers the half-open cluster span [startCol, endCol); a cursor at or past
 // the last endCol of its logical row maps to that row's final display line.
 func (m Model) findCursorDisplayLine(displayLines []displayLine) int {
 	if m.cursorRow < 0 || m.cursorRow >= len(m.displayRowRanges) {

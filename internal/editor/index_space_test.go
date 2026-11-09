@@ -243,7 +243,7 @@ func TestDisplayLineMotionStaysInRowAndNearestColumn(t *testing.T) {
 			m := markedModel("alpha beta gamma\n"+line+"\nomega psi chi", width)
 			dls := m.buildDisplayLines()
 			for row := 0; row < len(m.lines); row++ {
-				rl := runeLen(m.lines[row])
+				rl := graphemeCount(m.lines[row])
 				for col := 0; col <= rl; col++ {
 					for _, down := range []bool{true, false} {
 						m.cursorRow, m.cursorCol = row, col
@@ -254,7 +254,7 @@ func TestDisplayLineMotionStaysInRowAndNearestColumn(t *testing.T) {
 						} else {
 							m.moveUpDisplayLine()
 						}
-						if m.cursorRow < 0 || m.cursorRow >= len(m.lines) || m.cursorCol < 0 || m.cursorCol > runeLen(m.lines[m.cursorRow]) {
+						if m.cursorRow < 0 || m.cursorRow >= len(m.lines) || m.cursorCol < 0 || m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
 							t.Fatalf("line=%s w=%d (%d,%d) down=%v: landed outside row at (%d,%d)", quote(line), width, row, col, down, m.cursorRow, m.cursorCol)
 						}
 						to := m.findCursorDisplayLine(dls)

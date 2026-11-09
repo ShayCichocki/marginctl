@@ -50,14 +50,14 @@ func TestDirtyStaysTrueAfterLineCountChurn(t *testing.T) {
 // A combining mark merges into the preceding cluster, so the cursor must not
 // advance past it (grapheme-index invariant).
 func TestInsertCombiningMarkDoesNotOvershoot(t *testing.T) {
-	s, col := insertRunes("e", 1, "́") // e + combining acute -> "é"
+	s, col := insertAtCluster("e", 1, "́") // e + combining acute -> "é"
 	if s != "é" {
 		t.Fatalf("result = %q, want %q", s, "é")
 	}
 	if col != 1 {
 		t.Fatalf("column after combining insert = %d, want 1 (single cluster)", col)
 	}
-	if _, col := insertRunes("ab", 1, "X"); col != 2 {
+	if _, col := insertAtCluster("ab", 1, "X"); col != 2 {
 		t.Fatalf("ascii insert column = %d, want 2", col)
 	}
 }

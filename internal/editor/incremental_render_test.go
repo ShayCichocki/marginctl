@@ -142,13 +142,13 @@ func TestEditHelpersMatchOracle(t *testing.T) {
 		}
 		n := len(oracleGraphemes(s))
 		col := r.Intn(n+4) - 2
-		gs, gc := insertRunes(s, col, ins)
+		gs, gc := insertAtCluster(s, col, ins)
 		ws, wc := oracleInsertRunes(s, col, ins)
 		if gs != ws || gc != wc {
-			t.Fatalf("insertRunes(%q,%d,%q) = (%q,%d), oracle (%q,%d)", s, col, ins, gs, gc, ws, wc)
+			t.Fatalf("insertAtCluster(%q,%d,%q) = (%q,%d), oracle (%q,%d)", s, col, ins, gs, gc, ws, wc)
 		}
-		if got, want := deleteRuneAt(s, col), oracleDeleteRuneAt(s, col); got != want {
-			t.Fatalf("deleteRuneAt(%q,%d) = %q, oracle %q", s, col, got, want)
+		if got, want := deleteClusterAt(s, col), oracleDeleteRuneAt(s, col); got != want {
+			t.Fatalf("deleteClusterAt(%q,%d) = %q, oracle %q", s, col, got, want)
 		}
 		off, cnt, _ := graphemeOffset(s, max(col, 0))
 		wb, wa := oracleSplit(s, col)
@@ -172,7 +172,7 @@ func TestInsertRunesTypedRuneByRuneMatchesOracle(t *testing.T) {
 				ac = r.Intn(len(oracleGraphemes(a)) + 1)
 				bc = ac
 			}
-			a, ac = insertRunes(a, ac, string(ch))
+			a, ac = insertAtCluster(a, ac, string(ch))
 			b, bc = oracleInsertRunes(b, bc, string(ch))
 			if a != b || ac != bc {
 				t.Fatalf("diverged after %q: (%q,%d) vs oracle (%q,%d)", string(ch), a, ac, b, bc)

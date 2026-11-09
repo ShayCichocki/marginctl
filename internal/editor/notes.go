@@ -104,7 +104,7 @@ func (m *Model) relocateNotes() {
 				dist = -dist
 			}
 			if dist < bestDist {
-				bestRow, bestCol, bestDist = row, runeLen(line[:col]), dist
+				bestRow, bestCol, bestDist = row, graphemeCount(line[:col]), dist
 			}
 		}
 		prev := *n

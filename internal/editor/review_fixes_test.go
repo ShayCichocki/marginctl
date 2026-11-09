@@ -139,14 +139,14 @@ func TestASCIIFastPathKeepsCRLFAndLoneCR(t *testing.T) {
 					t.Fatalf("graphemeOffset(%q,%d) = %d,%d; oracle split (%q,%q)", s, col, off, cnt, wb, wa)
 				}
 			}
-			if got, want := deleteRuneAt(s, col), oracleDeleteRuneAt(s, col); got != want {
-				t.Fatalf("deleteRuneAt(%q,%d) = %q, want %q", s, col, got, want)
+			if got, want := deleteClusterAt(s, col), oracleDeleteRuneAt(s, col); got != want {
+				t.Fatalf("deleteClusterAt(%q,%d) = %q, want %q", s, col, got, want)
 			}
 			for _, ins := range []string{"x", "\n", "\u0301"} {
-				gs, gc := insertRunes(s, col, ins)
+				gs, gc := insertAtCluster(s, col, ins)
 				ws, wc := oracleInsertRunes(s, col, ins)
 				if gs != ws || gc != wc {
-					t.Fatalf("insertRunes(%q,%d,%q) = (%q,%d), want (%q,%d)", s, col, ins, gs, gc, ws, wc)
+					t.Fatalf("insertAtCluster(%q,%d,%q) = (%q,%d), want (%q,%d)", s, col, ins, gs, gc, ws, wc)
 				}
 			}
 		}

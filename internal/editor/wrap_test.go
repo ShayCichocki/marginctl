@@ -101,7 +101,7 @@ func TestWrapTinyWidthDoesNotPanic(t *testing.T) {
 func TestWrapSegmentsOwnEverySourceRune(t *testing.T) {
 	for _, text := range []string{"alpha bravo", "abcd ef", "a\tb", "你好吗 x", "e\u0301clair test"} {
 		segments := wrapSegments(text, 4)
-		owned := make([]int, runeLen(text))
+		owned := make([]int, graphemeCount(text))
 		for _, seg := range segments {
 			if seg.displayWidth > 4 {
 				t.Fatalf("%q segment width %d", text, seg.displayWidth)
@@ -137,4 +137,26 @@ func TestCursorOnConsumedSpaceAndVerticalDisplayColumn(t *testing.T) {
 	if got := m.findCursorDisplayLine(m.buildDisplayLines()); got < 0 {
 		t.Fatal("cursor lost after resize")
 	}
+}
+
+// wrapLine wraps a single logical line into display lines. width is measured in
+// display columns (with uniseg's display width), so wide clusters are accounted
+// for and a segment never exceeds the pane; breaks land on cluster boundaries,
+// preferring the last space that fits (word wrap) and force-breaking mid-word
+// otherwise.
+func wrapLine(text string, width int) []string {
+	segments := wrapSegments(text, width)
+	out := make([]string, len(segments))
+	for i := range segments {
+		out[i] = segments[i].text
+	}
+	return out
+}
+
+func wrapSegments(text string, width int) []displayLine {
+	if width < 1 {
+		width = wrapWidth
+	}
+	clusters := graphemes(text)
+	return wrapClustersSrc(text, clusters, width)
 }

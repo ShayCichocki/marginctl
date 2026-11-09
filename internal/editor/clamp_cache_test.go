@@ -23,7 +23,7 @@ func TestClampIndependentOfDisplayCacheWarmth(t *testing.T) {
 			}
 			m = press(m, keys...)
 			cur[i] = m.cursorCol
-			if n := runeLen(m.lines[0]); n > 0 && m.cursorCol > n-1 {
+			if n := graphemeCount(m.lines[0]); n > 0 && m.cursorCol > n-1 {
 				t.Fatalf("%v warm=%v: cursorCol %d beyond last grapheme of %q", keys, warm, m.cursorCol, m.lines[0])
 			}
 		}
@@ -42,7 +42,7 @@ func TestVisualEndMotionsStayWithinRawLine(t *testing.T) {
 		m.SetSize(40, 10)
 		m.SetContent("\u06030")
 		m = press(m, keys...)
-		if n := runeLen(m.lines[0]); m.cursorCol > n {
+		if n := graphemeCount(m.lines[0]); m.cursorCol > n {
 			t.Fatalf("%v: cursorCol %d beyond raw length %d", keys, m.cursorCol, n)
 		}
 	}

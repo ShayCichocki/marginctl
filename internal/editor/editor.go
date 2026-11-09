@@ -48,8 +48,9 @@ func (m Mode) String() string {
 	}
 }
 
-// Position represents a cursor position. Col is a rune index into the logical
-// line (not a byte offset), so multibyte characters count as one column.
+// Position is a buffer location. Col is a grapheme-cluster index into the
+// logical line (not a byte or rune offset), so a user-perceived character such
+// as e + U+0301 or a ZWJ emoji sequence counts as one column.
 type Position struct {
 	Row int
 	Col int
@@ -60,17 +61,15 @@ type Model struct {
 	styleNoteMarker lipgloss.Style
 	lines           []string
 	cursorRow       int
-	cursorCol       int // rune index into lines[cursorRow]
+	cursorCol       int // grapheme-cluster index into lines[cursorRow]
 	viewOffset      int // display line offset for scrolling
 	width           int
 	height          int
 	Mode            Mode
 	Dirty           bool
-	origContent     string
 	savedLines      []string
 	dirtyRows       map[int]struct{}
 	revision        uint64
-	savedRevision   uint64
 	focused         bool
 	pendingG        bool
 
@@ -169,10 +168,8 @@ func (m *Model) SetContent(content string) {
 	if content != "" {
 		lines = strings.Split(content, "\n")
 	}
-	m.origContent = content
 	m.rowCache = nil // release the previous document's per-row render work
 	m.loadLines(lines)
-	m.savedRevision = m.revision
 	m.cursorRow = 0
 	m.cursorCol = 0
 	m.viewOffset = 0
@@ -195,7 +192,6 @@ func (m *Model) SetContent(content string) {
 // disk, so a crash-recovered swap reads as unsaved until the user saves it.
 func (m *Model) SetRecoveredContent(content, orig string) {
 	m.SetContent(content)
-	m.origContent = orig
 	m.savedLines = strings.Split(orig, "\n")
 	if orig == "" {
 		m.savedLines = []string{""}
@@ -218,14 +214,12 @@ func (m Model) Content() string {
 func (m Model) Revision() uint64 { return m.revision }
 
 func (m *Model) MarkClean() {
-	m.origContent = m.Content()
 	m.savedLines = append(m.savedLines[:0], m.lines...)
 	m.dirtyRows = make(map[int]struct{})
-	m.savedRevision = m.revision
 	m.Dirty = false
 }
 
-// CursorPosition returns the cursor's current (row, col) as rune indices, for
+// CursorPosition returns the cursor's current (row, col) as grapheme-cluster indices, for
 // persisting session state.
 func (m Model) CursorPosition() (row, col int) {
 	return m.cursorRow, m.cursorCol
@@ -263,8 +257,8 @@ func (m *Model) SetCursorPosition(row, col int) {
 	if col < 0 {
 		col = 0
 	}
-	if max := runeLen(m.lines[row]); col > max {
-		col = max
+	if last := graphemeCount(m.lines[row]); col > last {
+		col = last
 	}
 	m.cursorCol = col
 	m.ensureCursorVisible()
