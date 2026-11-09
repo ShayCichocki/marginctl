@@ -361,7 +361,9 @@ model. Set `model` in the config file to change the default.
 - **Safe chapter changes.** Archive and trash keep chapters inside the project instead of
   deleting them. Reorder, insert, and duplicate rename chapters as one change: if a rename
   fails, every chapter and notes file goes back to its original name, and marginctl names any
-  file it could not move back.
+  file it could not move back. If marginctl stops in the middle of one, the next time the
+  project opens it puts chapters back under their original names when those names are free,
+  and lists any file it left under a hidden `.marginctl-order-` name.
 
 ## Configuration
 

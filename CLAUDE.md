@@ -101,7 +101,10 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   only with `renameNoReplace`, and refuses to start while staging files are left over.
   Rollback moves committed files back to their staging names before restoring original names;
   a `RenumberError` names any file it could not restore, and callers never delete files after
-  an incomplete rollback.
+  an incomplete rollback. Opening or refreshing a project (`RecoverInterruptedRenumber`,
+  called only from `OpenPath` and `tryRefreshProjectNav`, never from `Project.Open`) restores
+  leftover staging files whose original name is free and unclaimed, never overwrites or
+  deletes, and reports the rest in a notification.
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
   strong fingerprints. Private sidecars and credential stores use `0600`.
 - Recovery, pending confirmations, and asynchronous results are bound to exact buffer, project,

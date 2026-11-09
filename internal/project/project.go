@@ -40,6 +40,10 @@ type Project struct {
 	// renameFault, when set, can fail a renumber rename; phase is "stage",
 	// "commit", or "rollback". Tests only.
 	renameFault func(phase, from, to string) error
+	// lastLeftoverKey identifies the leftover set RecoverInterruptedRenumber last
+	// reported, so a repeated refresh does not report it again. Open does not
+	// copy it: a reopened project tells the user again.
+	lastLeftoverKey string
 }
 
 func New() *Project {
