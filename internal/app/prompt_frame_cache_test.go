@@ -1,0 +1,81 @@
+package app
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/ShayCichocki/marginctl/internal/llm"
+	"github.com/ShayCichocki/marginctl/internal/llmcmd"
+	"github.com/ShayCichocki/marginctl/internal/project"
+)
+
+func TestPromptFrameShowsStreamErrorWhilePromptOpen(t *testing.T) {
+	m, _, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 30})
+	_ = m.startLLM("Summarizing chapter", "llm.summarize", noopLLM)
+	op := m.llmOperation
+	m = update(m, keyRunes(":"))
+	_ = m.View()
+	m = update(m, llmcmd.StreamStartMsg{CommandID: "llm.summarize", ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+	_ = m.View()
+	m = update(m, streamEndMsg{operation: op, err: errors.New("EXPLODED")})
+	v := m.View()
+	if m.activePrompt() != promptCommand {
+		t.Fatalf("prompt closed unexpectedly")
+	}
+	if !strings.Contains(v, "EXPLODED") {
+		t.Fatalf("stale pane frame: stream error missing while the prompt is open")
+	}
+	if got := lastRow(v); !strings.HasPrefix(got, ":") {
+		t.Fatalf("prompt row lost: %q", got)
+	}
+}
+
+func TestPromptFrameShowsReplacedSearchResultsWhilePromptOpen(t *testing.T) {
+	m, ch1, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 30})
+	m = update(m, keyRunes(":"))
+	_ = m.View()
+	deliver := func(word string) {
+		m = update(m, fsResultMsg{projectGen: m.projectGen, fsGen: m.fsGen, kind: "search",
+			value: searchFSResult{pattern: word, matches: []project.SearchMatch{
+				{Chapter: "001", Line: 1, Text: word + " hit", Path: ch1}}}})
+	}
+	deliver("alpha")
+	if v := m.View(); !strings.Contains(v, "alpha hit") {
+		t.Fatalf("first search result not drawn while the prompt is open")
+	}
+	deliver("beta")
+	v := m.View()
+	if !strings.Contains(v, "beta hit") || strings.Contains(v, "alpha hit") {
+		t.Fatalf("replaced search results not drawn while the prompt is open")
+	}
+	if m.activePrompt() != promptCommand {
+		t.Fatalf("prompt closed unexpectedly")
+	}
+}
+
+func TestPromptTypingReusesFrame(t *testing.T) {
+	m, _, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = update(m, keyRunes(":"))
+	_ = m.View()
+	if !m.promptMainValid {
+		t.Fatalf("View did not store the prompt frame")
+	}
+	m = update(m, keyRunes("a"))
+	if !m.promptMainValid {
+		t.Fatalf("typing into the prompt must keep the cached frame")
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyTab})
+	if !m.promptMainValid {
+		t.Fatalf("Tab completion must keep the cached frame")
+	}
+	m = update(m, autosaveTickMsg{})
+	if m.promptMainValid {
+		t.Fatalf("any other message must invalidate the cached frame")
+	}
+}

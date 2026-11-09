@@ -47,7 +47,11 @@ sidecars, sessions, config, auth, and project scaffolding.
 - **`LeftPaneMode`** (`PaneModeOutline`, `PaneModeProject`, `PaneModeState`) selects what the
   left pane shows.
 - `promptKind`, `PendingAction`, recovery state, connection state, and LLM operation envelopes
-  are tagged states. All bottom-line prompts share `internal/input`.
+  are tagged states. All bottom-line prompts share `internal/input`. While a prompt row is
+  showing (including the connect wait rows), the bottom bar shows only that prompt. Feedback the
+  prompt gives about its own input is drawn beside the input. Notices set meanwhile by anything
+  else are queued and shown, one per keystroke, after it closes. `View` reuses the pane frame
+  while a prompt is open; `Update` invalidates it for any message other than a prompt edit.
 - Registered commands receive an immutable `command.Context` snapshot and return typed intents.
   Only the root model executes side effects. LLM calls and slow file work run as `tea.Cmd`s and
   carry immutable project and file generations back to `Update`.

@@ -10,7 +10,31 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/statenav"
 )
 
+// Update routes msg and then settles two pieces of bookkeeping that depend on
+// the whole message rather than on any one handler.
+//
+// Prompt frame cache: the pane frame stored while a prompt is open stays valid
+// only when the message did nothing but edit the prompt buffer. Every other
+// message may have changed a pane, so it invalidates the frame. The cache is
+// correct by construction, not by listing the state a frame depends on.
+//
+// Deferred notices: a notice set by anything other than the open prompt's own
+// key handling would replace or be cleared under the prompt the user is typing
+// in. It is queued instead and shown, one per keystroke, once the prompt closes.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	seq, wasShowing := m.noticeSeq, m.promptRowShowing()
+	m.keyToPrompt, m.promptEditOnly = false, false
+	next, cmd := m.route(msg)
+	if !m.promptEditOnly {
+		m.promptMainValid = false
+	}
+	if m.notice != "" && !m.keyToPrompt && m.promptRowShowing() && (m.noticeSeq != seq || !wasShowing) {
+		m.deferNotice()
+	}
+	return next, cmd
+}
+
+func (m *Model) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.tooSmall() {
 		return m.updateTooSmall(msg)
 	}

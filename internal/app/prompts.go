@@ -24,6 +24,7 @@ func (m *Model) syncPrompt(value *string) {
 // history) against buf, then stores the edited value back into buf. onEdit, if
 // non-nil, runs after the edit.
 func (m *Model) editPrompt(buf *string, msg tea.KeyMsg, onEdit func()) {
+	m.promptEditOnly = true
 	m.syncPrompt(buf)
 	m.prompt.Update(msg)
 	*buf = m.prompt.Value()
@@ -114,6 +115,7 @@ func (m *Model) resetCompletion() {
 // matches for the typed prefix and selects one; subsequent Tabs cycle through
 // them (the stored matches, not the now-completed buffer, drive the cycle).
 func (m *Model) completeCommand(forward bool) {
+	m.promptEditOnly = true
 	if strings.ContainsRune(m.commandBuffer, ' ') {
 		return
 	}
@@ -363,6 +365,7 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.updateStatusBar()
 		return m, nil
 	case tea.KeyTab:
+		m.promptEditOnly = true
 		m.syncPrompt(&m.pathBuffer)
 		m.prompt.CompletePath()
 		m.pathBuffer = m.prompt.Value()
