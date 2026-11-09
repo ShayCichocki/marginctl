@@ -108,6 +108,7 @@ func TestCompileBangCompletesAndIsInHelp(t *testing.T) {
 		t.Fatalf(`matchColonPrefix("Compile") = %v, want [Compile Compile!]`, got)
 	}
 	m, _, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
 	m = enterCommand(m, "Compile")
 	m = tab(m)
 	first := m.commandBuffer
@@ -118,5 +119,18 @@ func TestCompileBangCompletesAndIsInHelp(t *testing.T) {
 	}
 	if help := m.helpText(); !strings.Contains(help, ":Compile!") {
 		t.Fatalf(":help does not list :Compile!")
+	}
+	// What the user sees: the command bar shows the candidate, and the help pane lists it.
+	if row := lastViewRow(m); !strings.Contains(row, ":Compile!") {
+		t.Fatalf("command bar = %q, want it to show :Compile!", row)
+	}
+	m.executeCommand("help")
+	found := strings.Contains(stripANSI(m.View()), ":Compile!")
+	for i := 0; i < 200 && !found; i++ {
+		m = key(m, "j")
+		found = strings.Contains(stripANSI(m.View()), ":Compile!")
+	}
+	if !found {
+		t.Fatalf(":help screen never shows :Compile!:\n%s", stripANSI(m.View()))
 	}
 }

@@ -81,8 +81,15 @@ func TestOpenPathReportsConflictingLeftover(t *testing.T) {
 		t.Fatalf("after the notice cleared, last row = %q, want the leftover notice", row)
 	}
 	m.executeCommand("notifications")
-	if out := stripANSI(m.View()); !strings.Contains(out, ".marginctl-order-1-002_chapter_2.md") {
+	out := stripANSI(m.View())
+	if !strings.Contains(out, ".marginctl-order-1-002_chapter_2.md") {
 		t.Fatalf(":notifications does not name the leftover:\n%s", out)
+	}
+	// The message also says what to do about it.
+	for _, want := range []string{"rename it to a chapter name", "reopen"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf(":notifications does not tell the user to %s:\n%s", want, out)
+		}
 	}
 }
 
