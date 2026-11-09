@@ -89,10 +89,13 @@ type Model struct {
 	// the gen it was produced against; if the gen has moved on by the time the
 	// diff comes back (or is accepted), the diff is stale and dropped so it can
 	// never splice into the wrong lines/file.
-	bufferGen  int
-	outlineGen uint64
-	projectGen uint64
-	fsGen      uint64
+	bufferGen int
+	// bufferLoadGen is the bufferGen value at the last file load. Results of
+	// requests dispatched before it are discarded even when they do not splice.
+	bufferLoadGen int
+	outlineGen    uint64
+	projectGen    uint64
+	fsGen         uint64
 
 	// loadedFingerprint is the on-disk identity and content state of CurrentFile
 	// when it was last loaded or saved. Plain saves must still match it.
@@ -183,6 +186,8 @@ type Model struct {
 	//     actions, soft errors), rendered until the next keystroke. Always set
 	//     through setNotice/setErrorNotice/clearNotice so the pair stays in
 	//     sync; transient notices are never promoted, even error-styled ones.
+	//     A notice set while a prompt row is showing (other than by that
+	//     prompt's own key handling) moves to deferredNotices.
 	//   - notifications: the persistent, typed notification queue.
 	notice         string
 	noticeIsErr    bool
@@ -190,19 +195,21 @@ type Model struct {
 	prompt         inputmodel.Model
 	commandHistory []string
 	promptState    promptKind
-	promptMainKey  promptMainViewKey
-	promptMainView string
-}
+	// promptMainView is the pane frame reused while a prompt is open.
+	// promptMainValid is true only while nothing but prompt editing has been
+	// handled since View stored it; Update clears it for every other message.
+	promptMainView  string
+	promptMainValid bool
+	// promptEditOnly is set by prompt-buffer edits during the current Update.
+	promptEditOnly bool
 
-type promptMainViewKey struct {
-	revision       uint64
-	row, col       int
-	focus          Focus
-	leftMode       LeftPaneMode
-	layout         Layout
-	resultsVisible bool
-	streamBytes    int
-	outlineGen     uint64
+	// deferredNotices holds transient notices that arrived while a prompt row
+	// owned the bottom row. noticeSeq counts notices set; keyToPrompt marks the
+	// current message as a key routed to a prompt handler, whose own feedback
+	// is drawn beside the prompt instead of being deferred.
+	deferredNotices []noticeLine
+	noticeSeq       uint64
+	keyToPrompt     bool
 }
 
 type outlineDebounceMsg struct{ generation uint64 }

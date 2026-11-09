@@ -12,6 +12,13 @@ import (
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
+	// A deferred notice that is on screen is acknowledged by this key. Pop it
+	// before m.err is cleared, which bottomMessage reads.
+	if !m.promptRowShowing() {
+		if _, _, src := m.bottomMessage(); src == barDeferred {
+			m.deferredNotices = m.deferredNotices[1:]
+		}
+	}
 	// Promote a genuine operation error (m.err, set by save/load/state writes)
 	// to a persistent typed notification before clearing the compatibility
 	// fields, so an async failure isn't lost when the next key is pressed.
@@ -52,7 +59,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Exactly one tagged prompt owns keyboard input.
+	// Exactly one tagged prompt owns keyboard input. Feedback it sets about its
+	// own input is drawn beside the prompt, not deferred.
+	if m.activePrompt() != promptNone {
+		m.keyToPrompt = true
+	}
 	switch m.activePrompt() {
 	case promptCommand:
 		return m.handleCommandInput(msg)

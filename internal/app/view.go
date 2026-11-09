@@ -3,11 +3,12 @@ package app
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ShayCichocki/marginctl/internal/editor"
-	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/state"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
@@ -121,16 +122,17 @@ func (m *Model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 	}
 
-	// Header bar
+	// Header bar. The recovery alert is set here, not in updateStatusBar, because
+	// the command-prompt paths return without updating the status bar.
+	m.headerbar.Alert = m.recoveryAlert()
 	header := m.headerbar.View()
 
-	// Prompt edits only change the bottom row. Reuse the expensive pane frame.
-	row, col := m.editor.CursorPosition()
-	mainKey := promptMainViewKey{revision: m.editor.Revision(), row: row, col: col,
-		focus: m.focus, leftMode: m.leftPaneMode, layout: m.layout,
-		resultsVisible: m.results.Visible(), streamBytes: len(m.streamBuf), outlineGen: m.outlineGen}
+	// Prompt edits only change the bottom row. Reuse the expensive pane frame
+	// while nothing else has been handled since it was stored: Update clears
+	// promptMainValid for every message that is not a pure prompt edit.
+	promptOpen := m.activePrompt() != promptNone
 	mainContent := ""
-	if m.activePrompt() != promptNone && mainKey == m.promptMainKey {
+	if promptOpen && m.promptMainValid {
 		mainContent = m.promptMainView
 	} else {
 		editorView := m.editorView()
@@ -143,71 +145,31 @@ func (m *Model) View() string {
 			panes = append(panes, m.resultsView())
 		}
 		mainContent = lipgloss.JoinHorizontal(lipgloss.Top, panes...)
-		if m.activePrompt() != promptNone {
-			m.promptMainKey, m.promptMainView = mainKey, mainContent
+		if promptOpen {
+			m.promptMainView, m.promptMainValid = mainContent, true
 		} else {
-			// Blank the cache AND its key together. Leaving a stale key while the
-			// view is "" lets the next prompt (opened with the editor in the same
-			// revision/cursor/layout state) match that key and reuse the empty
-			// string — collapsing the whole main pane so the ":" bar renders up
+			// Blank the cache AND its validity together. A stale "valid" flag
+			// with an empty view would let the next prompt reuse the empty
+			// string, collapsing the whole main pane so the ":" bar renders up
 			// under the header instead of a real editor frame.
-			m.promptMainKey, m.promptMainView = promptMainViewKey{}, ""
+			m.promptMainView, m.promptMainValid = "", false
 		}
 	}
 
-	// Command line or status bar. A transient notice/error takes priority so
-	// failures and blocked actions are never silently swallowed.
-	notice, noticeIsErr := m.notice, m.noticeIsErr
-	if notice == "" && m.err != nil {
-		notice, noticeIsErr = m.err.Error(), true
-	}
-	// Transient Info/Success/Warning notifications are inspect-only
-	// (:notifications); drawing them would pin the bar until :ack.
-	if n, ok := m.notifications.Current(); ok && (n.Persistence == notification.UntilAcknowledged || n.Severity == notification.Error || n.Severity == notification.Partial) {
-		if notice == "" || (!noticeIsErr && (n.Severity == notification.Error || n.Severity == notification.Partial)) {
-			notice, noticeIsErr = n.Summary, n.Severity == notification.Error || n.Severity == notification.Partial
-		}
-	}
-
-	pk := m.activePrompt()
+	// Bottom row. An open prompt always owns it: nothing replaces the prompt
+	// and what the user typed. A message that arrived meanwhile is deferred
+	// (see Update); the prompt's own feedback is drawn beside the input.
+	// Otherwise a transient notice/error takes priority so failures and blocked
+	// actions are never silently swallowed.
 	var bottomBar string
-	if notice != "" {
+	if row := m.promptRow(); row != nil {
+		bottomBar = m.promptRowWithHint(row)
+	} else if notice, noticeIsErr, _ := m.bottomMessage(); notice != "" {
 		style := m.styles.StatusBar
 		if noticeIsErr {
 			style = m.styles.StatusBarError
 		}
 		bottomBar = style.Width(m.width).Render(theme.Sanitize(notice))
-	} else if pk == promptCommand {
-		bottomBar = m.commandBarView()
-	} else if pk == promptSearch {
-		bottomBar = m.promptLine("/", &m.searchBuffer, false)
-	} else if pk == promptSetup {
-		bottomBar = m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.setupPromptLine()))
-	} else if m.connect.active() {
-		bottomBar = m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.connectPromptLine()))
-	} else if pk == promptChapter {
-		bottomBar = m.promptLine("New chapter: ", &m.chapterName, false)
-	} else if pk == promptStateName {
-		typeLabel := "character"
-		if m.stateType == state.StateLocation {
-			typeLabel = "location"
-		} else if m.stateType == state.StateCustom && m.stateCategory != "" {
-			typeLabel = m.stateCategory
-		}
-		bottomBar = m.promptLine("New "+typeLabel+": ", &m.stateName, false)
-	} else if pk == promptCategory {
-		bottomBar = m.promptLine("New category: ", &m.categoryName, false)
-	} else if pk == promptPath {
-		var prompt string
-		switch m.pathInputMode {
-		case "new":
-			prompt = "New project path: "
-		case "save", "savequit", "saveforce", "savequitforce":
-			prompt = "Save as: "
-		default:
-			prompt = "Open path: "
-		}
-		bottomBar = m.promptLine(prompt, &m.pathBuffer, false)
 	} else if m.llmLoading {
 		// Ranked below every active text prompt: a spinner must never mask a prompt
 		// the user is typing into while a request runs in the background.
@@ -225,6 +187,79 @@ func (m *Model) View() string {
 
 	// Ensure we fit exactly in the terminal
 	return lipgloss.Place(m.width, m.height, lipgloss.Left, lipgloss.Top, content)
+}
+
+// promptRow returns the renderer of the open bottom-line prompt row, or nil when
+// no prompt row is showing. The renderer draws at the current m.width.
+func (m *Model) promptRow() func() string {
+	switch pk := m.activePrompt(); {
+	case pk == promptCommand:
+		return m.commandBarView
+	case pk == promptSearch:
+		return func() string { return m.promptLine("/", &m.searchBuffer, false) }
+	case pk == promptSetup:
+		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.setupPromptLine())) }
+	case m.connect.active():
+		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.connectPromptLine())) }
+	case pk == promptChapter:
+		return func() string { return m.promptLine("New chapter: ", &m.chapterName, false) }
+	case pk == promptStateName:
+		typeLabel := "character"
+		if m.stateType == state.StateLocation {
+			typeLabel = "location"
+		} else if m.stateType == state.StateCustom && m.stateCategory != "" {
+			typeLabel = m.stateCategory
+		}
+		return func() string { return m.promptLine("New "+typeLabel+": ", &m.stateName, false) }
+	case pk == promptCategory:
+		return func() string { return m.promptLine("New category: ", &m.categoryName, false) }
+	case pk == promptPath:
+		var prompt string
+		switch m.pathInputMode {
+		case "new":
+			prompt = "New project path: "
+		case "save", "savequit", "saveforce", "savequitforce":
+			prompt = "Save as: "
+		default:
+			prompt = "Open path: "
+		}
+		return func() string { return m.promptLine(prompt, &m.pathBuffer, false) }
+	}
+	return nil
+}
+
+// promptRowWithHint renders the prompt row and, when the prompt has just given
+// feedback about its own input (m.notice, for example "API key required"),
+// draws that feedback after the input on the same row. The prompt is rendered
+// narrower to make room, so the cursor stays visible; the feedback gets the
+// space the typed text leaves free, but at least a third of the row.
+func (m *Model) promptRowWithHint(row func() string) string {
+	full := row()
+	if m.notice == "" || m.width < 3 {
+		return full
+	}
+	style := m.styles.StatusBar
+	if m.noticeIsErr {
+		style = m.styles.StatusBarError
+	}
+	frame := style.GetHorizontalFrameSize()
+	hint := theme.Sanitize(m.notice)
+	plain := strings.ReplaceAll(ansi.Strip(full), "\n", "")
+	natural := ansi.StringWidth(strings.TrimRight(plain, " ")) + 1
+	hintCols := min(lipgloss.Width(hint)+frame, max(m.width-natural, m.width/3))
+	if hintCols <= frame {
+		return full
+	}
+	promptCols := m.width - hintCols
+
+	// Render the narrower prompt on a copy so m.width is never touched.
+	narrow := *m
+	narrow.width = promptCols
+	seg := narrow.promptRow()()
+	seg = lipgloss.NewStyle().Width(promptCols).MaxWidth(promptCols).MaxHeight(1).Render(seg)
+
+	hintSeg := style.Width(hintCols).MaxWidth(hintCols).MaxHeight(1).Render(theme.Truncate(hint, hintCols-frame))
+	return lipgloss.JoinHorizontal(lipgloss.Top, seg, hintSeg)
 }
 
 func (m Model) leftPaneView() string {

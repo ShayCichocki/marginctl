@@ -277,9 +277,10 @@ func (t skipTally) String() string {
 // cannot happen. parseSkipped is the number of malformed proposals the parser
 // already dropped. Nothing is skipped silently.
 func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped int, op llmcmd.Operation) (tea.Model, tea.Cmd) {
-	if !m.operationCurrent(op, true) || m.state == nil {
+	if !m.resultCurrent(op) || m.state == nil {
 		return m, nil
 	}
+	shown := m.presented(op)
 	skipped := skipTally{}
 	if parseSkipped > 0 {
 		skipped[skipMalformed] = parseSkipped
@@ -312,9 +313,10 @@ func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped i
 	}
 
 	m.nextActionID++
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: fresh, Skipped: skipped}
+	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: shown, Proposals: fresh, Skipped: skipped}
 	m.proposalReviewN = 0
-	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(fresh, targets, skipped)}, m.nextActionID, op)
+	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(fresh, targets, skipped)}, m.nextActionID, shown)
+	m.noteEarlierRevision(op)
 	m.focus = FocusResults
 	m.editor.Blur()
 	m.updateLayout()

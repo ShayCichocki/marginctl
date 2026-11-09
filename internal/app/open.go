@@ -133,6 +133,7 @@ func (m *Model) applyLoadedFile(loaded loadResult) {
 	m.editor.SetContent(content)
 	m.parseOutlineNow(content)
 	m.bufferGen++ // new buffer identity — invalidates any in-flight LLM diff
+	m.bufferLoadGen = m.bufferGen
 	if op := m.results.Operation(); op.RequestID != 0 && (op.SourceFile != path || op.BufferRevision != m.bufferGen) {
 		m.results.MarkStale()
 		m.results.InvalidateAction()

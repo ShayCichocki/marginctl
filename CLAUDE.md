@@ -47,7 +47,11 @@ sidecars, sessions, config, auth, and project scaffolding.
 - **`LeftPaneMode`** (`PaneModeOutline`, `PaneModeProject`, `PaneModeState`) selects what the
   left pane shows.
 - `promptKind`, `PendingAction`, recovery state, connection state, and LLM operation envelopes
-  are tagged states. All bottom-line prompts share `internal/input`.
+  are tagged states. All bottom-line prompts share `internal/input`. While a prompt row is
+  showing (including the connect wait rows), the bottom bar shows only that prompt. Feedback the
+  prompt gives about its own input is drawn beside the input. Notices set meanwhile by anything
+  else are queued and shown, one per keystroke, after it closes. `View` reuses the pane frame
+  while a prompt is open; `Update` invalidates it for any message other than a prompt edit.
 - Registered commands receive an immutable `command.Context` snapshot and return typed intents.
   Only the root model executes side effects. LLM calls and slow file work run as `tea.Cmd`s and
   carry immutable project and file generations back to `Update`.
@@ -98,8 +102,22 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   `fsutil.PlainName`; the real name is kept in the entry's `# ` heading.
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
   strong fingerprints. Private sidecars and credential stores use `0600`.
-- Recovery, pending confirmations, and asynchronous results are bound to exact buffer, project,
-  revision, target, and action identities. Never weaken those checks.
+- Crash-recovery swaps never overwrite or delete an unresolved recovery artifact. Only
+  `:discard`, or a save of the file the offer belongs to, removes the offered generation; a
+  save-as to another path leaves it. While an offer is
+  pending, autosave writes to the lowest free generation `.<name>.swp.N` (N = 2..9), every
+  generation is checked with `Lstat` and never followed through a symlink, and quits remove only
+  the buffer's own live swap. The lowest-numbered offerable generation is offered first; because a
+  slot freed by `:discard` is reused, that is not always the oldest version.
+- Recovery offers and pending confirmations are bound to exact buffer, project, revision,
+  target, and action identities. Asynchronous LLM results are bound to their request id,
+  project, and source file, and are discarded if the file is switched or reloaded, the project
+  changes, the request is cancelled, or another request starts. A result that splices into the
+  buffer (the selection edits) is also bound to the exact buffer revision. Streamed reports
+  (`:Summarize`, `:Continuity`), the voice-guide proposal, and state proposals survive edits made
+  while the request ran and are labeled as reflecting an earlier revision; once on screen, they
+  are bound to the revision at which they were shown. Writes they lead to keep every
+  target-fingerprint, containment, and pending-action check. Never weaken those checks.
 - Navigator motion only moves the selection. Files load on `Enter` and must preserve a dirty
   active buffer.
 
