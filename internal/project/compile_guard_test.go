@@ -136,8 +136,8 @@ func TestCompileRefusalTellsTheUserWhatToDo(t *testing.T) {
 		if n := utf8.RuneCountInString(msg); n > 78 {
 			t.Errorf("reason %v message is %d columns, want at most 78: %q", reason, n, msg)
 		}
-		if !strings.HasPrefix(msg, ":Compile!") {
-			t.Errorf("reason %v message %q does not lead with the remedy", reason, msg)
+		if !strings.HasPrefix(msg, "Not compiled:") {
+			t.Errorf("reason %v message %q does not say nothing was compiled", reason, msg)
 		}
 	}
 }

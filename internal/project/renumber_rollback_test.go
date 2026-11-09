@@ -374,6 +374,34 @@ func TestRenumberErrorAdviceMatchesWhereFilesSit(t *testing.T) {
 		t.Fatalf("advice for files on final names = %q, want rename by hand and no reopen", msg)
 	}
 
+	// When one stranded file sits on the original name of a staged one,
+	// reopening cannot restore the staged file until that name is freed.
+	p = sameTitledProject(t)
+	commitSeen, rollbackSeen = 0, 0
+	p.renameFault = func(phase, from, to string) error {
+		switch phase {
+		case "commit":
+			commitSeen++
+			if commitSeen == 3 {
+				return errors.New("injected commit failure")
+			}
+		case "rollback":
+			rollbackSeen++
+			if rollbackSeen == 1 {
+				return errors.New("injected rollback failure")
+			}
+		}
+		return nil
+	}
+	_, err = p.InsertChapter(0, "Prologue")
+	if !errors.As(err, &re) || len(re.Stranded) < 2 {
+		t.Fatalf("err = %v, want *RenumberError with a mixed set of stranded files", err)
+	}
+	want := "rename 002_Interlude.md by hand first, then reopen the project to restore .marginctl-order-2-002_Interlude.md"
+	if msg := err.Error(); !strings.Contains(msg, want) {
+		t.Fatalf("advice for mixed files = %q, want %q", msg, want)
+	}
+
 	// Files left under a staging name are restored by reopening.
 	p = sameTitledProject(t)
 	p.renameFault = func(phase, from, to string) error {

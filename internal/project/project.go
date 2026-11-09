@@ -748,9 +748,9 @@ type CompileRefusedError struct {
 func (e *CompileRefusedError) Error() string {
 	name := filepath.Base(e.Path)
 	if e.Reason == CompileChanged {
-		return ":Compile! replaces " + name + " (keeps .bak) or rename it; edited since"
+		return "Not compiled: " + name + " was edited; rename it or :Compile! (keeps .bak)"
 	}
-	return ":Compile! replaces " + name + " (keeps .bak) or rename it; no compile record"
+	return "Not compiled: " + name + " isn't ours; rename it or :Compile! (keeps .bak)"
 }
 
 type compileRecord struct {

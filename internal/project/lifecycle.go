@@ -233,8 +233,9 @@ func (e *RenumberError) Error() string {
 	var staged, other []string
 	for i, s := range e.Stranded {
 		parts[i] = fmt.Sprintf("%s (originally %s)", filepath.Base(s.Current), filepath.Base(s.Original))
-		// Reopening restores only files still under a staging name.
-		if base := filepath.Base(s.Current); strings.HasPrefix(base, stagingPrefix) || strings.HasPrefix(base, "."+stagingPrefix) {
+		// Reopening restores only files still under a staging name, and only
+		// once their original name is free.
+		if base := filepath.Base(s.Current); isStagingName(base) {
 			staged = append(staged, base)
 		} else {
 			other = append(other, filepath.Base(s.Current))
@@ -245,7 +246,7 @@ func (e *RenumberError) Error() string {
 	case len(staged) > 0 && len(other) == 0:
 		advice = "reopen the project to restore them, or rename them by hand"
 	case len(staged) > 0:
-		advice = fmt.Sprintf("reopen the project to restore %s, and rename %s by hand", strings.Join(staged, ", "), strings.Join(other, ", "))
+		advice = fmt.Sprintf("rename %s by hand first, then reopen the project to restore %s", strings.Join(other, ", "), strings.Join(staged, ", "))
 	}
 	msg := fmt.Sprintf("chapter renumber failed: %v; could not move back %s; their text is intact: %s",
 		e.Cause, strings.Join(parts, ", "), advice)
@@ -268,6 +269,12 @@ func renumberLeftFiles(err error) bool {
 	return errors.As(err, &re) && len(re.Stranded) > 0
 }
 
+// isStagingName reports whether name is one a renumber stages files under,
+// for a chapter or its hidden notes sidecar.
+func isStagingName(name string) bool {
+	return strings.HasPrefix(name, stagingPrefix) || strings.HasPrefix(name, "."+stagingPrefix)
+}
+
 // stagingLeftovers returns, sorted, every name in dir that a renumber staged
 // and never committed or rolled back.
 func stagingLeftovers(dir string) ([]string, error) {
@@ -278,7 +285,7 @@ func stagingLeftovers(dir string) ([]string, error) {
 	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, stagingPrefix) || strings.HasPrefix(name, "."+stagingPrefix) {
+		if isStagingName(name) {
 			out = append(out, name)
 		}
 	}
