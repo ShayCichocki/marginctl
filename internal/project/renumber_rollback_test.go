@@ -236,3 +236,106 @@ func TestMoveChapterRefusesStraySidecarAtDestination(t *testing.T) {
 	}
 	covAssertUnchanged(t, p.Root, before)
 }
+
+func TestDuplicateIncompleteRollbackDeletesNothing(t *testing.T) {
+	p := sameTitledProject(t)
+	before := covSnapshot(t, p.Root)
+	commitSeen, rollbackSeen := 0, 0
+	p.renameFault = func(phase, from, to string) error {
+		switch phase {
+		case "commit":
+			commitSeen++
+			if commitSeen == 3 {
+				return errors.New("injected commit failure")
+			}
+		case "rollback":
+			rollbackSeen++
+			if rollbackSeen == 3 {
+				return errors.New("injected rollback failure")
+			}
+		}
+		return nil
+	}
+	_, err := p.DuplicateChapter(p.ListChapters()[0].Path, "Interlude")
+	var re *RenumberError
+	if !errors.As(err, &re) || len(re.Stranded) == 0 {
+		t.Fatalf("err = %v, want *RenumberError with stranded files", err)
+	}
+	for _, s := range re.Stranded {
+		if _, statErr := os.Lstat(s.Current); statErr != nil {
+			t.Fatalf("stranded file %s is not on disk: %v", s.Current, statErr)
+		}
+	}
+	// Every original byte string is still present in some file.
+	after := covSnapshot(t, p.Root)
+	for rel, v := range before {
+		if strings.HasPrefix(v, "dir") {
+			continue
+		}
+		found := false
+		for _, w := range after {
+			if w == v {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("content of %s is gone: %s", rel, v)
+		}
+	}
+	// The duplicate and its notes copy must not have been deleted while files
+	// were stranded.
+	dup := filepath.Join(p.Root, "chapters", "Interlude.md")
+	if data, readErr := os.ReadFile(dup); readErr != nil || string(data) != "AAA\n" {
+		t.Fatalf("duplicate body was removed or changed after an incomplete rollback: %q, %v", data, readErr)
+	}
+	if data, readErr := os.ReadFile(chapterNotesPath(dup)); readErr != nil || string(data) != `["a"]` {
+		t.Fatalf("duplicate notes were removed or changed after an incomplete rollback: %q, %v", data, readErr)
+	}
+}
+
+// An orphan notes sidecar (its body is gone) belongs to the author. Creating a
+// chapter under that name must refuse before writing anything, whether or not a
+// later step would fail, and whether or not the source has notes of its own.
+func TestNewChapterRefusesOrphanNotesSidecar(t *testing.T) {
+	const orphan = "ORPHAN"
+	for _, create := range []struct {
+		name string
+		src  int // index of the duplicated chapter; -1 means InsertChapter
+	}{
+		{"duplicate with source notes", 0},
+		{"duplicate without source notes", 3},
+		{"insert", -1},
+	} {
+		for _, fault := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/fault=%v", create.name, fault), func(t *testing.T) {
+				p := sameTitledProject(t)
+				orphanPath := filepath.Join(p.Root, "chapters", ".Keep.md.notes.json")
+				covWrite(t, orphanPath, orphan, 0600)
+				before := covSnapshot(t, p.Root)
+				if fault {
+					p.renameFault = func(phase, from, to string) error {
+						if phase == "commit" {
+							return errors.New("boom")
+						}
+						return nil
+					}
+				}
+				var err error
+				if create.src < 0 {
+					_, err = p.InsertChapter(0, "Keep")
+				} else {
+					_, err = p.DuplicateChapter(p.ListChapters()[create.src].Path, "Keep")
+				}
+				if !errors.Is(err, os.ErrExist) {
+					t.Fatalf("err = %v, want os.ErrExist", err)
+				}
+				covAssertUnchanged(t, p.Root, before)
+				if data, readErr := os.ReadFile(orphanPath); readErr != nil || string(data) != orphan {
+					t.Fatalf("orphan sidecar = %q, %v; want it untouched", data, readErr)
+				}
+				covAssertNames(t, p, sameTitledNames)
+			})
+		}
+	}
+}

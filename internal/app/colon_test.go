@@ -33,6 +33,11 @@ func TestMatchColonPrefix(t *testing.T) {
 		t.Fatalf(`matchColonPrefix("Comp") = %v, want [Compile Compile!]`, got)
 	}
 
+	// A unique prefix returns exactly one match.
+	if got := matchColonPrefix("WordC"); len(got) != 1 || got[0] != "WordCount" {
+		t.Fatalf(`matchColonPrefix("WordC") = %v, want [WordCount]`, got)
+	}
+
 	// A shared prefix returns all its matches.
 	got := matchColonPrefix("Show")
 	for _, want := range []string{"ShowChapters", "ShowOutline", "ShowState"} {
@@ -76,10 +81,10 @@ func shiftTab(m Model) Model { return update(m, tea.KeyMsg{Type: tea.KeyShiftTab
 
 func TestTabCompletesUniquePrefix(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m = enterCommand(m, "Comp")
+	m = enterCommand(m, "WordC")
 	m = tab(m)
-	if m.commandBuffer != "Compile" {
-		t.Fatalf("Tab on 'Comp' → %q, want 'Compile'", m.commandBuffer)
+	if m.commandBuffer != "WordCount" {
+		t.Fatalf("Tab on 'WordC' → %q, want 'WordCount'", m.commandBuffer)
 	}
 }
 

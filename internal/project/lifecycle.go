@@ -61,6 +61,21 @@ func (p *Project) RenameChapter(path, name string) (ChapterMove, error) {
 	return p.moveChapter(ch.Path, filepath.Join(filepath.Dir(ch.Path), prefix+title+".md"))
 }
 
+// requireFreeChapterName returns os.ErrExist when the chapter body or its notes
+// sidecar already exists at path. An orphan sidecar (one whose body is gone)
+// would otherwise be adopted by, overwritten for, or deleted with the new
+// chapter.
+func requireFreeChapterName(path string) error {
+	for _, candidate := range []string{path, chapterNotesPath(path)} {
+		if _, err := os.Lstat(candidate); err == nil {
+			return os.ErrExist
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // DuplicateChapter copies a chapter and its notes immediately after the source,
 // then normalizes ordering prefixes transactionally. It returns every rename
 // performed (the duplicate plus any renumbered existing chapters).
@@ -79,10 +94,8 @@ func (p *Project) DuplicateChapter(path, name string) ([]ChapterMove, error) {
 	tmp := filepath.Join(filepath.Dir(ch.Path), title+".md")
 	// Never overwrite an existing file (for example an unprefixed chapter added
 	// by hand): the failure cleanup below would otherwise delete it too.
-	if _, statErr := os.Lstat(tmp); statErr == nil {
-		return nil, os.ErrExist
-	} else if !os.IsNotExist(statErr) {
-		return nil, statErr
+	if err = requireFreeChapterName(tmp); err != nil {
+		return nil, err
 	}
 	data, err := fsutil.ReadFileUnderRoot(p.Root, ch.Path)
 	if err != nil {
@@ -136,10 +149,8 @@ func (p *Project) InsertChapter(index int, name string) ([]ChapterMove, error) {
 		index = len(p.chapters)
 	}
 	tmp := filepath.Join(p.Root, "chapters", title+".md")
-	if _, statErr := os.Lstat(tmp); statErr == nil {
-		return nil, os.ErrExist
-	} else if !os.IsNotExist(statErr) {
-		return nil, statErr
+	if err = requireFreeChapterName(tmp); err != nil {
+		return nil, err
 	}
 	if err = fsutil.WriteFileUnderRoot(p.Root, tmp, []byte("# "+title+"\n\n"), 0644, false); err != nil {
 		return nil, err
