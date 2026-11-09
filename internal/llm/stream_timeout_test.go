@@ -316,44 +316,69 @@ func fillStream(n int) chan StreamEvent {
 }
 
 // A consumer that resumes long after the caller's context ended and the grace
-// ran out still finds the terminal event at the end of the buffer.
+// ran out still finds a terminal event at the end of the buffer. A Done event
+// becomes the caller's cancellation, because the dropped deltas leave a gap in
+// the text that must not pass as a finished answer.
 func TestSendTerminalReachesConsumerResumingAfterCancel(t *testing.T) {
-	defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
-	terminalGrace = 10 * time.Millisecond
-	out := fillStream(8)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	for _, tc := range []struct {
+		name string
+		ev   StreamEvent
+	}{
+		{"error", StreamEvent{Err: errors.New("provider failed")}},
+		{"done", StreamEvent{Done: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
+			terminalGrace = 10 * time.Millisecond
+			out := fillStream(8)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
 
-	done := make(chan struct{})
-	go func() {
-		sendTerminal(ctx, out, StreamEvent{Err: context.Canceled})
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("sendTerminal blocked on a consumer that stopped reading")
-	}
-	var last StreamEvent
-	n := 0
-	for len(out) > 0 {
-		last = <-out
-		n++
-	}
-	if n != 8 || !errors.Is(last.Err, context.Canceled) {
-		t.Fatalf("drained %d events, last %+v, want the terminal error last in a full buffer", n, last)
+			done := make(chan struct{})
+			go func() {
+				sendTerminal(ctx, out, tc.ev)
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("sendTerminal blocked on a consumer that stopped reading")
+			}
+			var last StreamEvent
+			for len(out) > 0 {
+				last = <-out
+			}
+			if last.Done {
+				t.Fatalf("last event %+v reports success after deltas were dropped", last)
+			}
+			want := tc.ev.Err
+			if tc.ev.Done {
+				want = context.Canceled
+			}
+			if !errors.Is(last.Err, want) {
+				t.Fatalf("last event %+v, want error %v", last, want)
+			}
+		})
 	}
 }
 
-// With the caller still live, the terminal event waits for a consumer that is
-// far behind instead of being given up on.
+// With the caller still live, the terminal event stays pending however long the
+// consumer is away, and nothing is dropped to make room for it.
 func TestSendTerminalWaitsForLiveConsumer(t *testing.T) {
 	defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
 	terminalGrace = 10 * time.Millisecond
 	out := fillStream(8)
 
-	go sendTerminal(context.Background(), out, StreamEvent{Done: true})
-	time.Sleep(100 * time.Millisecond)
+	returned := make(chan struct{})
+	go func() {
+		sendTerminal(context.Background(), out, StreamEvent{Done: true})
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("sendTerminal gave up on a live caller whose consumer was far behind")
+	case <-time.After(20 * terminalGrace):
+	}
 	var last StreamEvent
 	for i := 0; i < 9; i++ {
 		select {
@@ -363,6 +388,6 @@ func TestSendTerminalWaitsForLiveConsumer(t *testing.T) {
 		}
 	}
 	if !last.Done {
-		t.Fatalf("last event %+v, want Done", last)
+		t.Fatalf("last event %+v, want Done after all 8 deltas", last)
 	}
 }

@@ -264,7 +264,9 @@ func (c *Client) sendDelta(ctx context.Context, out chan<- StreamEvent, delta st
 // Once the caller has cancelled, a consumer that is still draining gets the event
 // within terminalGrace; after that the oldest queued delta is dropped to make
 // room, so the event is always delivered and a consumer that has stopped reading
-// cannot pin the goroutine.
+// cannot pin the goroutine. A Done event is then reported as the caller's
+// cancellation instead, because the text the consumer holds has a gap and must
+// not pass as a finished answer.
 func sendTerminal(parent context.Context, out chan StreamEvent, ev StreamEvent) {
 	select {
 	case out <- ev:
@@ -282,6 +284,9 @@ func sendTerminal(parent context.Context, out chan StreamEvent, ev StreamEvent) 
 	case out <- ev:
 		return
 	case <-grace.C:
+	}
+	if ev.Done {
+		ev = StreamEvent{Err: parent.Err()}
 	}
 	// Only this goroutine sends, so each dropped delta frees a slot for the event.
 	for {
