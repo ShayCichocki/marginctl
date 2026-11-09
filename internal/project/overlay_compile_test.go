@@ -32,7 +32,7 @@ func TestCompileToFileWithOverlayAndIsChapter(t *testing.T) {
 	if _, err := p.CompileToFile(); err != nil {
 		t.Fatal(err)
 	}
-	out, err := p.CompileToFileWithOverlay(c1, "unsaved prose\n")
+	out, err := p.CompileToFileWithOverlay(c1, "unsaved prose\n", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,9 +28,9 @@ func TestMatchColonPrefix(t *testing.T) {
 		}
 	}
 
-	// A unique prefix returns exactly one match.
-	if got := matchColonPrefix("Comp"); len(got) != 1 || got[0] != "Compile" {
-		t.Fatalf(`matchColonPrefix("Comp") = %v, want [Compile]`, got)
+	// A prefix returns every verb that starts with it, here the plain and force forms.
+	if got := matchColonPrefix("Comp"); len(got) != 2 || got[0] != "Compile" || got[1] != "Compile!" {
+		t.Fatalf(`matchColonPrefix("Comp") = %v, want [Compile Compile!]`, got)
 	}
 
 	// A shared prefix returns all its matches.

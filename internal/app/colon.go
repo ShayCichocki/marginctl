@@ -29,6 +29,7 @@ var colonAliases = map[string]string{
 	"ShowChapters": "chapter.list",
 	"WordCount":    "manuscript.wordcount",
 	"Compile":      "manuscript.compile",
+	"Compile!":     "manuscript.compile-force",
 	"ShowOutline":  "outline.show",
 	"ShowState":    "state.show",
 	"InitState":    "state.init",

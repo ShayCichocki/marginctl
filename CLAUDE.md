@@ -106,7 +106,11 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   leftover staging files whose original name is free and unclaimed, never overwrites or
   deletes, and reports the rest in a notification.
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
-  strong fingerprints. Private sidecars and credential stores use `0600`.
+  strong fingerprints. Private sidecars, the compile record, and credential stores use `0600`.
+- `:Compile` replaces an existing `manuscript.md` only when its SHA-256 matches
+  `.manuscript.md.compile.json` (written `0600` after each compile). A missing, unreadable, or
+  mismatched record refuses with `CompileRefusedError`; `:Compile!`
+  (`CompileIntent{Force: true}`) overwrites and keeps the `.bak`.
 - Recovery, pending confirmations, and asynchronous results are bound to exact buffer, project,
   revision, target, and action identities. Never weaken those checks.
 - Navigator motion only moves the selection. Files load on `Enter` and must preserve a dirty
