@@ -225,3 +225,9 @@ the backend requires streaming, so both entry points consume Responses SSE.
 `openOpenAICompatibleStream` for OAuth headers and the 401 refresh retry. `Complete` and
 `CompleteStream` route `chatgpt` to these functions; `openai` and `vercel` keep the Chat
 Completions body unchanged.
+
+Device-code polling treats HTTP 403 and 404 as pending, mirroring the Codex CLI (unverified
+against the production service), and also accepts an RFC 8628 style HTTP 400
+`authorization_pending` or `slow_down`. It honors the server's `interval` and `slow_down` (never
+polling faster than asked), treats other non-2xx statuses as fatal, and stops after 15 minutes
+or on Esc.

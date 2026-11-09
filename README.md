@@ -388,10 +388,10 @@ timeout_seconds = 60
 a base URL; marginctl sends every request, including your API key, to it verbatim. The one
 exception is the `chatgpt` provider, which accepts only `https://chatgpt.com` or a loopback
 address (see below). Each request times out after `timeout_seconds` (default 60). Non-streaming
-requests retry rate-limit and server errors (429, 500, 502, 503, and 529) up to two times within that timeout. Streamed
-reports (`:Continuity` and `:Summarize`) are not retried after rate-limit, server, or connection
-failures. ChatGPT requests retry once after refreshing credentials when the server returns HTTP
-401.
+requests retry rate-limit and server errors (429, 500, 502, 503, and 529) up to two times
+within that timeout. Streamed reports (`:Continuity` and `:Summarize`) are not retried after
+rate-limit, server, or connection failures. ChatGPT requests retry once after refreshing
+credentials when the server returns HTTP 401.
 
 When `:setup` or `:connect` updates an existing file, it changes only the `[llm]` keys and keeps
 your comments and other settings. If the file's layout can't be updated safely, marginctl
