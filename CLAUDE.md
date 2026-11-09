@@ -106,7 +106,8 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   `:discard`, or a save of that buffer, removes the offered generation. While an offer is
   pending, autosave writes to the lowest free generation `.<name>.swp.N` (N = 2..9), every
   generation is checked with `Lstat` and never followed through a symlink, and quits remove only
-  the buffer's own live swap.
+  the buffer's own live swap. The lowest-numbered offerable generation is offered first; because a
+  slot freed by `:discard` is reused, that is not always the oldest version.
 - Recovery offers and pending confirmations are bound to exact buffer, project, revision,
   target, and action identities. Asynchronous LLM results are bound to their request id,
   project, and source file, and are discarded if the file is switched or reloaded, the project

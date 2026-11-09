@@ -424,3 +424,55 @@ func TestNoFreeGenerationSurfacesError(t *testing.T) {
 		}
 	}
 }
+
+// A slot freed by :discard is reused by the next session, so the version that
+// is offered first is the lowest-numbered one, which is not always the oldest.
+func TestOfferedVersionIsLowestSlotAfterDiscardFreesOne(t *testing.T) {
+	root, ch1, _ := recoveryProject(t)
+	slot2, slot3, slot4 := swapGen(ch1, 2), swapGen(ch1, 3), swapGen(ch1, 4)
+	for p, text := range map[string]string{slot2: "CRASH-A", slot3: "CRASH-B"} {
+		if err := os.WriteFile(p, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Session A is offered CRASH-A, discards it, types, saves a swap, and crashes.
+	a := startRecoverySession(t, root)
+	if a.recovery.swapPath != slot2 || a.recovery.content != "CRASH-A" {
+		t.Fatalf("session A offer = %+v, want CRASH-A in slot 2", a.recovery)
+	}
+	a.executeCommand("discard")
+	a = typeInto(a, "EDITS-A")
+	_ = update(a, autosaveTickMsg{})
+	if !strings.Contains(readFileString(t, slot4), "EDITS-A") {
+		t.Fatalf("session A's edits are not in slot 4")
+	}
+
+	// Session B is offered CRASH-B, its live swap reuses the freed slot 2, and it crashes.
+	b := startRecoverySession(t, root)
+	if b.recovery.swapPath != slot3 || b.recovery.content != "CRASH-B" || b.recovery.others != 1 {
+		t.Fatalf("session B offer = %+v, want CRASH-B in slot 3 with one more", b.recovery)
+	}
+	b = typeInto(b, "NEWEST-B")
+	_ = update(b, autosaveTickMsg{})
+	if !strings.Contains(readFileString(t, slot2), "NEWEST-B") {
+		t.Fatalf("session B's edits did not reuse the freed slot 2")
+	}
+
+	// Session C is offered the lowest slot, which holds the newest edits, and
+	// nothing is lost: the older versions are still waiting behind it.
+	c := startRecoverySession(t, root)
+	if c.recovery.swapPath != slot2 || !strings.Contains(c.recovery.content, "NEWEST-B") || c.recovery.others != 2 {
+		t.Fatalf("session C offer = %+v, want the lowest slot (newest edits) with two more", c.recovery)
+	}
+	if h := headerLine(&c); !strings.Contains(h, "RECOVERY PENDING") || !strings.Contains(h, "(2 more)") {
+		t.Fatalf("header = %q", h)
+	}
+	if readFileString(t, slot3) != "CRASH-B" || !strings.Contains(readFileString(t, slot4), "EDITS-A") {
+		t.Fatal("an older version was lost")
+	}
+	c.executeCommand("discard")
+	if c.recovery.swapPath != slot3 || c.recovery.content != "CRASH-B" || c.recovery.others != 1 {
+		t.Fatalf("after :discard the offer = %+v, want CRASH-B in slot 3", c.recovery)
+	}
+}

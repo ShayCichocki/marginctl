@@ -360,7 +360,9 @@ model. Set `model` in the config file to change the default.
   `:discard`, and the header shows `RECOVERY PENDING` until you choose. Until then the crash copy
   is left exactly as it is, and your new edits are written every two seconds to a separate swap
   (`.<name>.swp.2`, `.swp.3`, and so on), so a second crash loses neither. When several versions
-  are waiting, the oldest is offered first and the header shows how many more there are.
+  are waiting, the one in the lowest-numbered swap file is offered first and the header shows how
+  many more there are. A swap file freed by `:discard` is reused by a later session, so the
+  version offered first is not always the oldest. Every version is still offered in turn.
   `:discard` it, or `:recover` it and save with `:w`, and the next one is offered. If you have
   edited the buffer, `:recover` keeps those edits as another recovery version. Saving the file
   with `:w` resolves the offered version; `:q` and `:q!` keep it. Unnamed buffers are recovered

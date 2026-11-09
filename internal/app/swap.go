@@ -287,10 +287,11 @@ func (m *Model) recoveryAlert() string {
 }
 
 // scanSwaps finds the offerable swap generations of one buffer. The lowest
-// numbered one is offered so the original crash artifact comes first. exclude
-// is the live swap, which is never offered and never counted as free. Every
-// slot is checked with Lstat: a swap must be a regular file we wrote, and a
-// symlink planted at a slot is never followed.
+// numbered one is offered first. A later session reuses the lowest free slot,
+// so that is not necessarily the oldest version. exclude is the live swap,
+// which is never offered and never counted as free. Every slot is checked with
+// Lstat: a swap must be a regular file we wrote, and a symlink planted at a
+// slot is never followed.
 func scanSwaps(canonical, id, base, exclude string) recoveryState {
 	rec := recoveryState{canonicalFile: canonical, bufferID: id, base: base}
 	if base == "" {
