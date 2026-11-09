@@ -8,7 +8,6 @@ import (
 )
 
 type renderLineState struct {
-	src      string // line text the styling was computed from; a mismatch invalidates it
 	clusters []string
 	italic   []bool
 	search   []bool
@@ -219,11 +218,11 @@ func (m *Model) renderState(row int) renderLineState {
 		m.renderLineRevision, m.renderLineQuery = m.revision, m.lastSearch
 		m.renderLines = make(map[int]renderLineState)
 	}
-	if state, ok := m.renderLines[row]; ok && state.src == m.lines[row] {
+	if state, ok := m.renderLines[row]; ok {
 		return state
 	}
 	clusters := m.logicalClusters(row)
-	state := renderLineState{src: m.lines[row], clusters: clusters, italic: make([]bool, len(clusters)), search: make([]bool, len(clusters)), base: m.markdownStyle(m.lines[row])}
+	state := renderLineState{clusters: clusters, italic: make([]bool, len(clusters)), search: make([]bool, len(clusters)), base: m.markdownStyle(m.lines[row])}
 	insideStar, insideUnderscore := false, false
 	for i, cluster := range clusters {
 		state.italic[i] = (insideStar && cluster != "*") || (insideUnderscore && cluster != "_")

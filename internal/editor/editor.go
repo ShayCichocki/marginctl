@@ -117,24 +117,49 @@ type Model struct {
 	// an edit or a reload, relocateNotes re-finds the anchor near its last row, so
 	// a note follows its text rather than tracking raw offsets through every
 	// mutation. See Note.
-	notes                []Note
+	notes         []Note
+	notesRevision uint64 // bumped on every note change, including relocateNotes moving or orphaning one
+
+	// Derived-state caches. Each is a pure function of the fields in its key, so
+	// a hit is never stale: buffer text changes only through the primitives in
+	// buffer.go, which bump revision via commitText.
+	//
+	//   rowCache           Per logical row: source text, sanitized text, one display
+	//                      cluster per raw grapheme, raw cluster count, and wrap
+	//                      segments. Key: the row's source string (entry i is valid
+	//                      iff its src == lines[i]); segments are also keyed by wrap
+	//                      width. realignRowCache keeps the unchanged leading and
+	//                      trailing rows across a line insert or delete; SetContent
+	//                      drops the cache.
+	//   displayCache,      Every display line in order, and each row's [start, end)
+	//   displayRowRanges   span in it. Key: (revision, wrap width).
+	//   renderLines        Per rendered row: clusters, italic and search-match marks,
+	//                      base style. Key: (revision, lastSearch); the whole map is
+	//                      dropped when either changes.
+	//   searchCache        Match positions of lastSearch. Key: (revision, lastSearch).
+	//   wordCountCache     Word count. Key: revision.
+	//   viewCache          The last View() string. Key: editorViewKey, which must list
+	//                      every input View reads: revision, cursor, viewOffset, size,
+	//                      mode, focus, lastSearch, selection anchor, notesRevision.
+	//
+	// runDifferentialSession (incremental_render_test.go) checks after every step
+	// that View, SearchStatus and WordCount equal a freshly built model's.
+	rowCache             []rowWrap
 	displayCache         []displayLine
 	displayRowRanges     []displayRange
 	displayCacheRevision uint64
 	displayCacheWidth    int
-	wordCountRevision    uint64
-	wordCountCache       int
-	searchCacheRevision  uint64
-	searchCacheQuery     string
-	searchCache          []Position
+	renderLines          map[int]renderLineState
 	renderLineRevision   uint64
 	renderLineQuery      string
-	renderLines          map[int]renderLineState
-	rowCache             []rowWrap // per-row clusters + wrap segments; see rowWrap
-	viewCacheKey         editorViewKey
+	searchCache          []Position
+	searchCacheRevision  uint64
+	searchCacheQuery     string
+	wordCountCache       int
+	wordCountRevision    uint64
 	viewCache            string
+	viewCacheKey         editorViewKey
 	viewCacheValid       bool
-	notesRevision        uint64
 }
 
 type editorViewKey struct {

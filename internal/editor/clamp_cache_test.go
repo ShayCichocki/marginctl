@@ -3,10 +3,11 @@ package editor
 import "testing"
 
 // TestClampIndependentOfDisplayCacheWarmth pins that the post-edit cursor clamp
-// does not read a stale display cache. On lines whose sanitized and raw grapheme
-// counts differ (here CR followed by a ZWJ, which merge once the CR is shown as
-// a control picture), the revision bumps only after the key handler returns, so
-// a warm cache used to describe the pre-edit line.
+// reads the raw line, not the display cache. On lines whose sanitized and raw
+// grapheme counts differ (here CR followed by a ZWJ, which merge once the CR is
+// shown as a control picture), the two counts disagree, so a clamp that
+// consulted the display cache would give a different column when the cache is
+// warm than when it is cold.
 func TestClampIndependentOfDisplayCacheWarmth(t *testing.T) {
 	const line = "\r\u200d世c\ufe0fa"
 	for _, keys := range [][]string{{"x"}, {"3x"}, {"dl"}, {"D"}, {"rz"}} {

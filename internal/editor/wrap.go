@@ -119,20 +119,11 @@ func wrapClustersSrc(src string, clusters []string, width int) []displayLine {
 	return result
 }
 
-// rowWrap is the per-logical-row render cache entry.
-//
-// Cache design: a row's clusters and wrap segments are a pure function of its
-// source string and the wrap width. Instead of keying on the global buffer
-// revision (which one keystroke bumps, discarding every row), entries are
-// validated against the row's current source string: m.rowCache[i] is reused
-// iff its src equals m.lines[i] (and its width equals the current wrap width
-// for segs). Unchanged rows therefore survive any edit elsewhere; changed rows
-// miss on string inequality, so a stale entry can never be returned. When the
-// line count changes, realignRowCache shifts the unchanged prefix and suffix
-// entries into place, so inserting/deleting lines does not invalidate the rows
-// below. segs keep startCol/endCol/clusters exactly as wrapClustersSrc produced
-// them (logicalRow is stamped on copy in buildDisplayLines); only the cheap
-// global flattening and row ranges are rebuilt per revision.
+// rowWrap is the per-logical-row cache entry: the row's source text, its
+// sanitized form, one display cluster per raw grapheme, and its wrap segments
+// (startCol/endCol/clusters exactly as wrapClustersSrc produced them;
+// logicalRow is stamped on copy in buildDisplayLines). Keys and invalidation
+// are described in the cache overview on Model.
 type rowWrap struct {
 	src      string
 	ok       bool     // entry is populated; distinguishes a real empty line (src == "") from a zero-value slot

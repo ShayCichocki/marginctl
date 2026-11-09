@@ -398,8 +398,15 @@ func runDifferentialSession(t *testing.T, seed int64, width int) {
 			}
 		case k == 20:
 			q := diffSearchQueries[r.Intn(len(diffSearchQueries))]
+			prevRow, prevCol := m.cursorRow, m.cursorCol
 			m.StartSearch(q, r.Intn(2) == 0)
 			desc, direct = "search "+q, true
+			if r.Intn(2) == 0 {
+				// Put the cursor back so the view key can differ only in the
+				// search query: highlights must still refresh.
+				m.SetCursorPosition(prevRow, prevCol)
+				desc += " restored"
+			}
 		case k == 21:
 			switch r.Intn(6) {
 			case 0:
@@ -510,6 +517,10 @@ func TestDifferentialEditSessionsMatchOracle(t *testing.T) {
 	if testing.Short() {
 		seeds = 4
 	}
+	// Without a color profile lipgloss renders plain text, and a stale cursor,
+	// selection, search highlight, or note marker would be invisible to the
+	// View comparisons.
+	forceTrueColor(t)
 	for seed := int64(1); seed <= int64(seeds); seed++ {
 		for _, w := range widths {
 			runDifferentialSession(t, seed*100+int64(w), w)
