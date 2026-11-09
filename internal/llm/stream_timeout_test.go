@@ -201,8 +201,8 @@ func TestCompleteStreamCapReachesConsumerBehindFullBuffer(t *testing.T) {
 		streamDurationCap, terminalGrace = capOld, graceOld
 	}(streamDurationCap, terminalGrace)
 	streamDurationCap = 150 * time.Millisecond
-	// Shorter than the consumer's delay below, so only terminalHold (not the grace
-	// that follows a caller cancel) can deliver the event.
+	// Shorter than the consumer's delay below, so only the wait for a live caller's
+	// consumer (not the grace that follows a caller cancel) can deliver the event.
 	terminalGrace = 50 * time.Millisecond
 	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
 		write(strings.Repeat(anthropicDeltaFrame("x"), 40))
@@ -304,5 +304,65 @@ func TestCompleteOneShotKeepsSingleDeadline(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Fatalf("one-shot call ran %s, want it cut at its 100ms deadline even though data kept arriving", elapsed)
+	}
+}
+
+func fillStream(n int) chan StreamEvent {
+	out := make(chan StreamEvent, n)
+	for i := 0; i < n; i++ {
+		out <- StreamEvent{Delta: "x"}
+	}
+	return out
+}
+
+// A consumer that resumes long after the caller's context ended and the grace
+// ran out still finds the terminal event at the end of the buffer.
+func TestSendTerminalReachesConsumerResumingAfterCancel(t *testing.T) {
+	defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
+	terminalGrace = 10 * time.Millisecond
+	out := fillStream(8)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		sendTerminal(ctx, out, StreamEvent{Err: context.Canceled})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sendTerminal blocked on a consumer that stopped reading")
+	}
+	var last StreamEvent
+	n := 0
+	for len(out) > 0 {
+		last = <-out
+		n++
+	}
+	if n != 8 || !errors.Is(last.Err, context.Canceled) {
+		t.Fatalf("drained %d events, last %+v, want the terminal error last in a full buffer", n, last)
+	}
+}
+
+// With the caller still live, the terminal event waits for a consumer that is
+// far behind instead of being given up on.
+func TestSendTerminalWaitsForLiveConsumer(t *testing.T) {
+	defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
+	terminalGrace = 10 * time.Millisecond
+	out := fillStream(8)
+
+	go sendTerminal(context.Background(), out, StreamEvent{Done: true})
+	time.Sleep(100 * time.Millisecond)
+	var last StreamEvent
+	for i := 0; i < 9; i++ {
+		select {
+		case last = <-out:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no terminal event after %d reads", i)
+		}
+	}
+	if !last.Done {
+		t.Fatalf("last event %+v, want Done", last)
 	}
 }

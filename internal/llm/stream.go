@@ -74,9 +74,6 @@ var (
 	// idle timeout bounds silence, not total time, so this and the byte caps bound
 	// a stream that keeps trickling data.
 	streamDurationCap = 10 * time.Minute
-	// terminalHold is the longest a finished producer waits for a consumer that is
-	// still live (the caller's context not done) to take the terminal event.
-	terminalHold = time.Minute
 	// terminalGrace is how long, after the caller cancels, the producer still waits
 	// for a draining consumer to take the terminal event.
 	terminalGrace = 500 * time.Millisecond
@@ -262,22 +259,20 @@ func (c *Client) sendDelta(ctx context.Context, out chan<- StreamEvent, delta st
 
 // sendTerminal delivers the single terminal event (Done/Err). parent is the
 // caller's context, never the stream's own: a stream that ended by timeout must
-// still report it. A consumer that keeps reading always gets the event, however
-// far behind it is, for up to terminalHold. Once the caller has cancelled, a
-// consumer that is still draining gets it within terminalGrace, and one that has
-// stopped reading cannot pin the goroutine longer than that.
-func sendTerminal(parent context.Context, out chan<- StreamEvent, ev StreamEvent) {
+// still report it. While the caller is live the event stays pending however far
+// behind the consumer is, so a consumer that resumes late still gets its verdict.
+// Once the caller has cancelled, a consumer that is still draining gets the event
+// within terminalGrace; after that the oldest queued delta is dropped to make
+// room, so the event is always delivered and a consumer that has stopped reading
+// cannot pin the goroutine.
+func sendTerminal(parent context.Context, out chan StreamEvent, ev StreamEvent) {
 	select {
 	case out <- ev:
 		return
 	default:
 	}
-	hold := time.NewTimer(terminalHold)
-	defer hold.Stop()
 	select {
 	case out <- ev:
-		return
-	case <-hold.C:
 		return
 	case <-parent.Done():
 	}
@@ -285,7 +280,20 @@ func sendTerminal(parent context.Context, out chan<- StreamEvent, ev StreamEvent
 	defer grace.Stop()
 	select {
 	case out <- ev:
+		return
 	case <-grace.C:
+	}
+	// Only this goroutine sends, so each dropped delta frees a slot for the event.
+	for {
+		select {
+		case out <- ev:
+			return
+		default:
+		}
+		select {
+		case <-out:
+		default:
+		}
 	}
 }
 
