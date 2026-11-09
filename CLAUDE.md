@@ -96,6 +96,12 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   `fsutil.ContainedPath`. Chapter and category directory names pass through
   `fsutil.SanitizeName`. State entry filenames are `state.Slug` output, checked with
   `fsutil.PlainName`; the real name is kept in the entry's `# ` heading.
+- Chapter renumbering (`normalizeOrder`) stages every chapter and notes sidecar under
+  `.marginctl-order-<i>-<name>` (sidecar `..marginctl-order-<i>-<name>.notes.json`), renames
+  only with `renameNoReplace`, and refuses to start while staging files are left over.
+  Rollback moves committed files back to their staging names before restoring original names;
+  a `RenumberError` names any file it could not restore, and callers never delete files after
+  an incomplete rollback.
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
   strong fingerprints. Private sidecars and credential stores use `0600`.
 - Recovery, pending confirmations, and asynchronous results are bound to exact buffer, project,

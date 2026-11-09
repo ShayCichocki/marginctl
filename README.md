@@ -359,7 +359,9 @@ model. Set `model` in the config file to change the default.
   save cannot leave a truncated file. Saving over an existing file keeps a `.bak` copy of the
   previous version.
 - **Safe chapter changes.** Archive and trash keep chapters inside the project instead of
-  deleting them.
+  deleting them. Reorder, insert, and duplicate rename chapters as one change: if a rename
+  fails, every chapter and notes file goes back to its original name, and marginctl names any
+  file it could not move back.
 
 ## Configuration
 

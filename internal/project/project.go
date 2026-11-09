@@ -37,6 +37,9 @@ type Project struct {
 	entries      []FileEntry
 	chapters     []FileEntry
 	replaceFault func(phase, path string) error
+	// renameFault, when set, can fail a renumber rename; phase is "stage",
+	// "commit", or "rollback". Tests only.
+	renameFault func(phase, from, to string) error
 }
 
 func New() *Project {
@@ -44,7 +47,7 @@ func New() *Project {
 }
 
 func (p *Project) Open(path string) error {
-	candidate := &Project{replaceFault: p.replaceFault}
+	candidate := &Project{replaceFault: p.replaceFault, renameFault: p.renameFault}
 	if err := candidate.open(path); err != nil {
 		return err
 	}
