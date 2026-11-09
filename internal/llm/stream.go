@@ -225,21 +225,6 @@ func (r *streamLimitReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// finishStream applies the same terminal guards as the non-streaming path so a
-// streamed completion can't end as a silent empty/truncated/refused result.
-func finishStream(text string, refused, truncated bool) error {
-	if refused {
-		return ErrRefused
-	}
-	if strings.TrimSpace(text) == "" {
-		return ErrEmptyResponse
-	}
-	if truncated {
-		return ErrTruncated
-	}
-	return nil
-}
-
 func (c *Client) streamAnthropic(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
 	creds, err := c.requestCredentials(ctx)
 	if err != nil {
@@ -337,7 +322,7 @@ func (c *Client) streamAnthropic(ctx context.Context, systemPrompt, userPrompt s
 	if !completed {
 		return usage, protocolError("Anthropic stream ended before message_stop")
 	}
-	return usage, finishStream(full.String(), stopReason == "refusal", stopReason == "max_tokens")
+	return usage, finishCompletion(full.String(), false, stopError(anthropicStops, stopReason))
 }
 
 func (c *Client) streamOpenAI(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
@@ -433,6 +418,5 @@ func (c *Client) streamOpenAI(ctx context.Context, systemPrompt, userPrompt stri
 	if !completed {
 		return usage, protocolError("OpenAI stream ended before [DONE]")
 	}
-	refused := refusal != "" || finish == "content_filter"
-	return usage, finishStream(full.String(), refused, finish == "length")
+	return usage, finishCompletion(full.String(), refusal != "", stopError(chatCompletionsStops, finish))
 }

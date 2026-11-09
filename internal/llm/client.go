@@ -95,9 +95,9 @@ var retryBaseDelay = 500 * time.Millisecond
 // refusal rendered as empty content). Callers must never treat this as prose.
 var ErrEmptyResponse = errors.New("model returned no text")
 
-// ErrTruncated is returned when the model stopped because it hit the token
+// ErrTruncated is returned when the model stopped because it hit its output
 // limit, leaving a partial (often mid-sentence) completion.
-var ErrTruncated = errors.New("model response was truncated (hit max_tokens); shorten the input or raise max_tokens")
+var ErrTruncated = errors.New("model response was cut off at its output limit; try again with less text")
 
 // ErrRefused is returned when the provider declined to answer — an explicit
 // refusal (OpenAI `message.refusal`, Anthropic `stop_reason:"refusal"`) or a
@@ -462,12 +462,6 @@ func (c *Client) completeAnthropic(ctx context.Context, systemPrompt, userPrompt
 		return "", Usage{}, fmt.Errorf("API error: %s", sanitizeErrorText(apiResp.Error.Message))
 	}
 
-	// An explicit refusal (Claude 4+) is signalled via stop_reason, independent
-	// of whatever partial text may be present; treat it as a hard failure.
-	if apiResp.StopReason == "refusal" {
-		return "", Usage{}, ErrRefused
-	}
-
 	var result string
 	for _, block := range apiResp.Content {
 		if block.Type == "text" {
@@ -475,11 +469,10 @@ func (c *Client) completeAnthropic(ctx context.Context, systemPrompt, userPrompt
 		}
 	}
 
-	if strings.TrimSpace(result) == "" {
-		return "", Usage{}, ErrEmptyResponse
-	}
-	if apiResp.StopReason == "max_tokens" {
-		return "", Usage{}, ErrTruncated
+	// A refusal, a cut-off, or any other abnormal stop_reason fails here, ahead of
+	// the emptiness check, whatever partial text came with it.
+	if err := finishCompletion(result, false, stopError(anthropicStops, apiResp.StopReason)); err != nil {
+		return "", Usage{}, err
 	}
 
 	return result, apiResp.Usage, nil
@@ -521,16 +514,12 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, use
 	}
 
 	choice := apiResp.Choices[0]
-	// Refusal / content-filter first: these carry empty or partial content but
-	// mean "declined", not "here is prose".
-	if strings.TrimSpace(choice.Message.Refusal) != "" || choice.FinishReason == "content_filter" {
-		return "", Usage{}, ErrRefused
-	}
-	if strings.TrimSpace(choice.Message.Content) == "" {
-		return "", Usage{}, ErrEmptyResponse
-	}
-	if choice.FinishReason == "length" {
-		return "", Usage{}, ErrTruncated
+	// A refusal or content filter carries empty or partial content but means
+	// "declined", not "here is prose"; a cut-off or unknown finish_reason fails
+	// before the emptiness check.
+	refused := strings.TrimSpace(choice.Message.Refusal) != ""
+	if err := finishCompletion(choice.Message.Content, refused, stopError(chatCompletionsStops, choice.FinishReason)); err != nil {
+		return "", Usage{}, err
 	}
 
 	var usage Usage

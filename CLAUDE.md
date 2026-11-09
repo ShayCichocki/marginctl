@@ -189,6 +189,12 @@ and keep the README table in sync.
   credentials and retry once after a 401. ChatGPT one-shot calls retry opening their
   stream (`openResponsesStreamRetrying`) but never restart a partially consumed one.
 - **API.** `Complete` returns `(text, Usage, error)`.
+- **Finish reasons.** `finishCompletion` (`finish.go`) is the one verdict for every provider
+  path, one-shot and stream: refusal, then any abnormal stop reason from the per-provider tables
+  (`ErrTruncated`, `ErrRefused`, or an error naming the reason, including unknown reasons), then
+  empty text, so a response cut off before any text reports truncation. A missing reason counts
+  as normal when the path's terminal marker arrived. Chat Completions also accepts `eos`,
+  `eos_token`, `end_turn`, and `stop_sequence` as normal completion.
 - **Streaming.** Text-result commands (continuity, summarize) use `Client.CompleteStream`
   (`internal/llm/stream.go`), which returns a `<-chan StreamEvent`. The app subscribes through
   `waitForStream` and renders through `results.StreamText`. The stream path is request-ID-gated
@@ -219,8 +225,8 @@ system `instructions`, a structured `input` message array, `store: false`, and `
 the backend requires streaming, so both entry points consume Responses SSE.
 `completeChatGPT` accumulates the deltas before returning, and `streamChatGPT` forwards them.
 `readResponsesStream` handles `response.output_text.delta`, refusals, `response.completed`,
-`response.incomplete` (reason `content_filter` is a refusal; any other reason, or
-`max_output_tokens` on `response.completed`, is truncated), and
+`response.incomplete` (no reason or `max_output_tokens` is truncated, `content_filter` is a
+refusal, and any other reason, on `response.completed` too, is an error naming it), and
 `response.failed`, including usage (`usage.{input,output}_tokens`). Both use
 `openOpenAICompatibleStream` for OAuth headers and the 401 refresh retry. `Complete` and
 `CompleteStream` route `chatgpt` to these functions; `openai` and `vercel` keep the Chat

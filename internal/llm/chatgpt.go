@@ -116,12 +116,6 @@ func (r responsesResponse) usage() Usage {
 	return Usage{InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens}
 }
 
-// truncated reports whether the model stopped because it hit its output-token
-// limit (the codex backend surfaces this as incomplete_details.reason).
-func (r responsesResponse) truncated() bool {
-	return r.incompleteReason() == "max_output_tokens"
-}
-
 // incompleteReason returns the backend's reason for an incomplete response
 // (e.g. "max_output_tokens", "content_filter"), or "" when absent.
 func (r responsesResponse) incompleteReason() string {
@@ -153,7 +147,7 @@ type responsesResult struct {
 	text      string
 	usage     Usage
 	refused   bool
-	truncated bool
+	stop      error
 	completed bool
 }
 
@@ -243,25 +237,20 @@ func (c *Client) readResponsesStream(resp *http.Response, onDelta func(string) e
 			res.completed = true
 			if ev.Response != nil {
 				res.usage = ev.Response.usage()
-				if ev.Response.truncated() {
-					res.truncated = true
-				}
+				res.stop = stopError(responsesIncompleteStops, ev.Response.incompleteReason())
 			}
 		case "response.incomplete":
 			sawEvent = true
-			// An incomplete response is still a terminal event; classify it by
-			// reason rather than blanket-truncating — content_filter is a refusal,
-			// not an output-cap truncation.
+			// An incomplete response is still a terminal event. No reason means
+			// the output budget ran out; otherwise the reason decides: a content
+			// filter is a refusal and anything else is an error naming it.
 			res.completed = true
+			res.stop = ErrTruncated
 			if ev.Response != nil {
 				res.usage = ev.Response.usage()
-				if ev.Response.incompleteReason() == "content_filter" {
-					res.refused = true
-				} else {
-					res.truncated = true
+				if reason := ev.Response.incompleteReason(); strings.TrimSpace(reason) != "" {
+					res.stop = stopError(responsesIncompleteStops, reason)
 				}
-			} else {
-				res.truncated = true
 			}
 		case "response.failed":
 			msg := "streaming failed"
@@ -284,7 +273,7 @@ func (c *Client) readResponsesStream(resp *http.Response, onDelta func(string) e
 	if !sawEvent {
 		return res, chatGPTContractError(errors.New("stream produced no recognized events"))
 	}
-	if !res.completed && !res.truncated {
+	if !res.completed {
 		return res, protocolError("ChatGPT stream ended before response.completed")
 	}
 	res.text = full.String()
@@ -305,14 +294,8 @@ func (c *Client) completeChatGPT(ctx context.Context, systemPrompt, userPrompt s
 	if err != nil {
 		return "", res.usage, err
 	}
-	if res.refused {
-		return "", res.usage, ErrRefused
-	}
-	if strings.TrimSpace(res.text) == "" {
-		return "", res.usage, ErrEmptyResponse
-	}
-	if res.truncated {
-		return "", res.usage, ErrTruncated
+	if err := finishCompletion(res.text, res.refused, res.stop); err != nil {
+		return "", res.usage, err
 	}
 	return res.text, res.usage, nil
 }
@@ -333,5 +316,5 @@ func (c *Client) streamChatGPT(ctx context.Context, systemPrompt, userPrompt str
 	if err != nil {
 		return res.usage, err
 	}
-	return res.usage, finishStream(res.text, res.refused, res.truncated)
+	return res.usage, finishCompletion(res.text, res.refused, res.stop)
 }
