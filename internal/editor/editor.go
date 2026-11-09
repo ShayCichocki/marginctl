@@ -221,13 +221,7 @@ func (m *Model) SetRecoveredContent(content, orig string) {
 	if orig == "" {
 		m.savedLines = []string{""}
 	}
-	m.dirtyRows = make(map[int]struct{})
-	if len(m.lines) == len(m.savedLines) {
-		for row := range m.lines {
-			m.updateDirtyRow(row)
-		}
-	}
-	m.Dirty = content != orig
+	m.recomputeDirty()
 }
 
 func (m Model) Content() string {
