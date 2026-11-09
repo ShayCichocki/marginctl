@@ -200,7 +200,14 @@ and keep the README table in sync.
   `waitForStream` and renders through `results.StreamText`. The stream path is request-ID-gated
   like the one-shot `ResponseMsg` path, and the producer goroutine gives up every delta send when its context ends, so a cancelled or
   superseded stream cannot leak. Diff and voice-guide commands use one-shot `Complete`, because
-  a diff needs the whole text. `timeout` is an idle timeout for streams (`idleWatchdog`): it
+  a diff needs the whole text. All three providers share one SSE read loop, `readSSE`
+  (`internal/llm/sse.go`), parameterized by a per-provider `sseDecoder` (`anthropicDecoder`,
+  `chatCompletionsDecoder`, `responsesDecoder`) that parses one event into a delta, a last
+  flag, and a verdict (`sseVerdict`: usage, refusal, stop error). `CompleteStream` picks an
+  opener (`openAnthropicStream`, `openChatCompletionsStream`, `openResponsesStream`) and a
+  decoder, and `streamResponse` forwards the deltas and applies `finishCompletion`.
+  Anthropic and Responses streams are read to EOF; the Chat Completions stream stops at
+  `[DONE]`. `timeout` is an idle timeout for streams (`idleWatchdog`): it
   bounds the wait for the response to start and each gap in the body, resets on every byte read,
   and pauses while the producer waits on the consumer; `streamDurationCap` (10 minutes) bounds
   the whole stream. `sendTerminal` always delivers the single terminal event to a consumer that
@@ -229,12 +236,13 @@ So `internal/llm/chatgpt.go` has its own request and response code, separate fro
 `openai`/`vercel` Chat Completions path. `newResponsesRequest` builds a `responsesRequest` with
 system `instructions`, a structured `input` message array, `store: false`, and `stream: true`;
 the backend requires streaming, so both entry points consume Responses SSE.
-`completeChatGPT` accumulates the deltas before returning, and `streamChatGPT` forwards them.
-`readResponsesStream` handles `response.output_text.delta`, refusals, `response.completed`,
+`completeChatGPT` accumulates the deltas through `readSSE` before returning, and the stream path
+(`openResponsesStream` plus `streamResponse`) forwards them. `responsesDecoder` handles
+`response.output_text.delta`, refusals, `response.completed`,
 `response.incomplete` (no reason or `max_output_tokens` is truncated, `content_filter` is a
 refusal, and any other reason, on `response.completed` too, is an error naming it), and
 `response.failed`, including usage (`usage.{input,output}_tokens`). Both use
-`openOpenAICompatibleStream` for OAuth headers and the 401 refresh retry. `Complete` and
+`withChatGPTRefresh` for the endpoint check and the single 401 refresh retry. `Complete` and
 `CompleteStream` route `chatgpt` to these functions; `openai` and `vercel` keep the Chat
 Completions body unchanged.
 

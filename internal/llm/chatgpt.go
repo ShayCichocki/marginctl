@@ -142,15 +142,6 @@ func (c *Client) newResponsesRequest(systemPrompt, userPrompt string) responsesR
 	}
 }
 
-// responsesResult is the outcome of consuming a codex Responses SSE stream.
-type responsesResult struct {
-	text      string
-	usage     Usage
-	refused   bool
-	stop      error
-	completed bool
-}
-
 // openResponsesStream marshals and sends a Responses request, returning the live
 // SSE response for the caller to consume. Both the one-shot and streaming chatgpt
 // paths go through here so they share the OAuth headers + 401→refresh retry.
@@ -163,13 +154,15 @@ func (c *Client) openResponsesStream(ctx context.Context, systemPrompt, userProm
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
-	return c.openOpenAICompatibleStream(ctx, body, creds)
+	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) (*http.Response, error) {
+		return c.openStream(ctx, body, c.openAICompatibleHeaders(creds))
+	})
 }
 
 // openResponsesStreamRetrying opens a codex Responses stream, retrying transient
 // status failures (429/5xx) before any body is consumed. The one-shot Complete
 // path (diff/voice-guide) needs this resilience to match the chat-completions
-// retry; streamChatGPT keeps a single attempt like the other live streams, since
+// retry; CompleteStream keeps a single attempt like the other live streams, since
 // a partially consumed stream can't be safely retried.
 func (c *Client) openResponsesStreamRetrying(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
@@ -187,97 +180,88 @@ func (c *Client) openResponsesStreamRetrying(ctx context.Context, systemPrompt, 
 	}
 }
 
-// readResponsesStream scans a codex Responses SSE body, invoking onDelta for each
-// text delta (return a non-nil error to abort, e.g. a cancelled channel send),
-// and returns the accumulated text plus terminal state. A stream that yields no
+// responsesDecoder decodes a codex Responses SSE stream. A stream that yields no
 // recognized event is treated as a backend contract change.
-func (c *Client) readResponsesStream(resp *http.Response, onDelta func(string) error) (responsesResult, error) {
-	var full strings.Builder
-	var res responsesResult
-	var sawEvent bool
-	sc := sseScanner(&streamLimitReader{r: resp.Body, remaining: maxStreamBytes})
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
+type responsesDecoder struct {
+	usage     Usage
+	refused   bool
+	stop      error
+	completed bool
+	sawEvent  bool
+}
+
+func (d *responsesDecoder) decode(data string) (string, bool, error) {
+	// Responses SSE terminates with `response.completed`; tolerate a stray
+	// `[DONE]` so a lenient gateway can't wedge the read.
+	if data == "[DONE]" {
+		return "", false, nil
+	}
+	var ev struct {
+		Type     string             `json:"type"`
+		Delta    string             `json:"delta"`
+		Response *responsesResponse `json:"response"`
+		Error    *APIError          `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		return "", false, chatGPTContractError(fmt.Errorf("parse stream chunk: %w", err))
+	}
+	// A top-level error object (with or without a type) is terminal.
+	if ev.Error != nil {
+		return "", false, fmt.Errorf("API error: %s", sanitizeErrorText(ev.Error.Message))
+	}
+	switch ev.Type {
+	case "response.output_text.delta":
+		d.sawEvent = true
+		return ev.Delta, false, nil
+	case "response.refusal.delta", "response.refusal.done":
+		d.sawEvent = true
+		d.refused = true
+	case "response.completed":
+		d.sawEvent = true
+		d.completed = true
+		if ev.Response != nil {
+			d.usage = ev.Response.usage()
+			d.stop = stopError(responsesIncompleteStops, ev.Response.incompleteReason())
 		}
-		data := strings.TrimSpace(line[len("data:"):])
-		// Responses SSE terminates with `response.completed`; tolerate a stray
-		// `[DONE]`/blank so a lenient gateway can't wedge the read.
-		if data == "" || data == "[DONE]" {
-			continue
+	case "response.incomplete":
+		d.sawEvent = true
+		// An incomplete response is still a terminal event. No reason means
+		// the output budget ran out; otherwise the reason decides: a content
+		// filter is a refusal and anything else is an error naming it.
+		d.completed = true
+		d.stop = ErrTruncated
+		if ev.Response != nil {
+			d.usage = ev.Response.usage()
+			if reason := ev.Response.incompleteReason(); strings.TrimSpace(reason) != "" {
+				d.stop = stopError(responsesIncompleteStops, reason)
+			}
 		}
-		var ev struct {
-			Type     string             `json:"type"`
-			Delta    string             `json:"delta"`
-			Response *responsesResponse `json:"response"`
-			Error    *APIError          `json:"error"`
+	case "response.failed":
+		msg := "streaming failed"
+		if ev.Response != nil && ev.Response.Error != nil {
+			msg = sanitizeErrorText(ev.Response.Error.Message)
 		}
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			return res, chatGPTContractError(fmt.Errorf("parse stream chunk: %w", err))
-		}
-		// A top-level error object (with or without a type) is terminal.
-		if ev.Error != nil {
-			return res, fmt.Errorf("API error: %s", sanitizeErrorText(ev.Error.Message))
-		}
-		switch ev.Type {
-		case "response.output_text.delta":
-			sawEvent = true
-			if ev.Delta != "" {
-				full.WriteString(ev.Delta)
-				if err := onDelta(ev.Delta); err != nil {
-					return res, err
-				}
-			}
-		case "response.refusal.delta", "response.refusal.done":
-			sawEvent = true
-			res.refused = true
-		case "response.completed":
-			sawEvent = true
-			res.completed = true
-			if ev.Response != nil {
-				res.usage = ev.Response.usage()
-				res.stop = stopError(responsesIncompleteStops, ev.Response.incompleteReason())
-			}
-		case "response.incomplete":
-			sawEvent = true
-			// An incomplete response is still a terminal event. No reason means
-			// the output budget ran out; otherwise the reason decides: a content
-			// filter is a refusal and anything else is an error naming it.
-			res.completed = true
-			res.stop = ErrTruncated
-			if ev.Response != nil {
-				res.usage = ev.Response.usage()
-				if reason := ev.Response.incompleteReason(); strings.TrimSpace(reason) != "" {
-					res.stop = stopError(responsesIncompleteStops, reason)
-				}
-			}
-		case "response.failed":
-			msg := "streaming failed"
-			if ev.Response != nil && ev.Response.Error != nil {
-				msg = sanitizeErrorText(ev.Response.Error.Message)
-			}
-			return res, providerError("API error: %s", msg)
-		default:
-			if ev.Type == "" {
-				return res, chatGPTContractError(errors.New("stream event has no type"))
-			}
+		return "", false, providerError("API error: %s", msg)
+	default:
+		if ev.Type == "" {
+			return "", false, chatGPTContractError(errors.New("stream event has no type"))
 		}
 	}
-	if err := sc.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return res, context.Canceled
-		}
-		return res, fmt.Errorf("stream read failed: %w", err)
+	return "", false, nil
+}
+
+func (d *responsesDecoder) verdict() sseVerdict {
+	return sseVerdict{usage: d.usage, refused: d.refused, stop: d.stop}
+}
+
+func (d *responsesDecoder) ended() error {
+	if !d.sawEvent {
+		return chatGPTContractError(errors.New("stream produced no recognized events"))
 	}
-	if !sawEvent {
-		return res, chatGPTContractError(errors.New("stream produced no recognized events"))
+	if !d.completed {
+		return protocolError("ChatGPT stream ended before response.completed")
 	}
-	if !res.completed {
-		return res, protocolError("ChatGPT stream ended before response.completed")
-	}
-	res.text = full.String()
-	return res, nil
+	return nil
 }
 
 // completeChatGPT runs a one-shot completion over the streaming backend: it
@@ -290,28 +274,12 @@ func (c *Client) completeChatGPT(ctx context.Context, systemPrompt, userPrompt s
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	res, err := c.readResponsesStream(resp, func(string) error { return nil })
+	text, v, err := readSSE(resp.Body, &responsesDecoder{}, nil)
 	if err != nil {
-		return "", res.usage, err
+		return "", v.usage, err
 	}
-	if err := finishCompletion(res.text, res.refused, res.stop); err != nil {
-		return "", res.usage, err
+	if err := finishCompletion(text, v.refused, v.stop); err != nil {
+		return "", v.usage, err
 	}
-	return res.text, res.usage, nil
-}
-
-func (c *Client) streamChatGPT(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
-	resp, err := c.openResponsesStream(ctx, systemPrompt, userPrompt)
-	if err != nil {
-		return Usage{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	res, err := c.readResponsesStream(resp, func(delta string) error {
-		return c.sendDelta(ctx, out, delta)
-	})
-	if err != nil {
-		return res.usage, err
-	}
-	return res.usage, finishCompletion(res.text, res.refused, res.stop)
+	return text, v.usage, nil
 }

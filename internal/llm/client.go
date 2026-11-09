@@ -533,30 +533,37 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, use
 }
 
 func (c *Client) sendOpenAICompatible(ctx context.Context, body []byte, creds requestCredentials) ([]byte, error) {
-	if c.provider == config.ProviderChatGPT {
-		// Checked before the first attempt and so also before the 401 refresh retry,
-		// which reuses c.endpoint.
-		if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
-			return nil, err
-		}
+	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) ([]byte, error) {
+		return c.send(ctx, body, c.openAICompatibleHeaders(creds))
+	})
+}
+
+// withChatGPTRefresh runs attempt with creds. For the chatgpt provider it first
+// enforces CheckChatGPTEndpoint, so no attempt (and no refresh retry, which reuses
+// the endpoint) can send the sign-in to a foreign host, and after a 401 it
+// refreshes the credentials once and runs attempt again. Every other provider gets
+// exactly one attempt: an API key rejected with 401 is not retried.
+func withChatGPTRefresh[T any](ctx context.Context, c *Client, creds requestCredentials, attempt func(requestCredentials) (T, error)) (T, error) {
+	var zero T
+	if c.provider != config.ProviderChatGPT {
+		return attempt(creds)
 	}
-	respBody, err := c.sendWithCredentials(ctx, body, creds)
-	if err == nil || c.provider != config.ProviderChatGPT {
-		return respBody, err
+	if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
+		return zero, err
+	}
+	result, err := attempt(creds)
+	if err == nil {
+		return result, nil
 	}
 	var statusErr apiStatusError
 	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusUnauthorized {
-		return nil, err
+		return zero, err
 	}
 	refreshed, refreshErr := c.refreshCredentials(ctx, creds)
 	if refreshErr != nil {
-		return nil, refreshErr
+		return zero, refreshErr
 	}
-	return c.sendWithCredentials(ctx, body, refreshed)
-}
-
-func (c *Client) sendWithCredentials(ctx context.Context, body []byte, creds requestCredentials) ([]byte, error) {
-	return c.send(ctx, body, c.openAICompatibleHeaders(creds))
+	return attempt(refreshed)
 }
 
 func (c *Client) openAICompatibleHeaders(creds requestCredentials) map[string]string {

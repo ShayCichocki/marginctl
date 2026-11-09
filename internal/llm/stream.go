@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/ShayCichocki/marginctl/internal/config"
@@ -183,18 +181,7 @@ func (c *Client) CompleteStream(ctx context.Context, systemPrompt, userPrompt st
 		c.idle = newIdleWatchdog(c.timeout, func() { cancel(errStreamIdle) })
 		capTimer := time.AfterFunc(streamDurationCap, func() { cancel(errStreamDurationCap) })
 
-		var usage Usage
-		var err error
-		switch c.provider {
-		case config.ProviderAnthropic:
-			usage, err = c.streamAnthropic(streamCtx, systemPrompt, userPrompt, out)
-		case config.ProviderChatGPT:
-			usage, err = c.streamChatGPT(streamCtx, systemPrompt, userPrompt, out)
-		case config.ProviderOpenAI, config.ProviderVercel:
-			usage, err = c.streamOpenAI(streamCtx, systemPrompt, userPrompt, out)
-		default:
-			err = fmt.Errorf("unsupported LLM provider %q", c.provider)
-		}
+		usage, err := c.runStream(streamCtx, systemPrompt, userPrompt, out)
 		if err != nil {
 			err = c.streamStopError(ctx, streamCtx, err)
 		}
@@ -208,6 +195,27 @@ func (c *Client) CompleteStream(ctx context.Context, systemPrompt, userPrompt st
 		sendTerminal(ctx, out, StreamEvent{Done: true, Usage: usage})
 	}()
 	return out
+}
+
+// runStream opens the provider's stream and reads it to its verdict.
+func (c *Client) runStream(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
+	var open func(context.Context, string, string) (*http.Response, error)
+	var dec sseDecoder
+	switch c.provider {
+	case config.ProviderAnthropic:
+		open, dec = c.openAnthropicStream, &anthropicDecoder{}
+	case config.ProviderChatGPT:
+		open, dec = c.openResponsesStream, &responsesDecoder{}
+	case config.ProviderOpenAI, config.ProviderVercel:
+		open, dec = c.openChatCompletionsStream, &chatCompletionsDecoder{}
+	default:
+		return Usage{}, fmt.Errorf("unsupported LLM provider %q", c.provider)
+	}
+	resp, err := open(ctx, systemPrompt, userPrompt)
+	if err != nil {
+		return Usage{}, err
+	}
+	return c.streamResponse(ctx, resp, dec, out)
 }
 
 // streamStopError names why a stream failed. The caller's own cancellation or
@@ -320,60 +328,11 @@ func (c *Client) openStream(ctx context.Context, body []byte, headers map[string
 	return resp, nil
 }
 
-func (c *Client) openOpenAICompatibleStream(ctx context.Context, body []byte, creds requestCredentials) (*http.Response, error) {
-	if c.provider == config.ProviderChatGPT {
-		// Checked before the first attempt and so also before the 401 refresh retry,
-		// which reuses c.endpoint.
-		if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
-			return nil, err
-		}
-	}
-	resp, err := c.openStream(ctx, body, c.openAICompatibleHeaders(creds))
-	if err == nil || c.provider != config.ProviderChatGPT {
-		return resp, err
-	}
-	var statusErr apiStatusError
-	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusUnauthorized {
-		return nil, err
-	}
-	refreshed, refreshErr := c.refreshCredentials(ctx, creds)
-	if refreshErr != nil {
-		return nil, refreshErr
-	}
-	return c.openStream(ctx, body, c.openAICompatibleHeaders(refreshed))
-}
-
-// sseScanner returns a line scanner sized for SSE (data lines can be large).
-func sseScanner(r io.Reader) *bufio.Scanner {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	return sc
-}
-
-type streamLimitReader struct {
-	r         io.Reader
-	remaining int64
-}
-
-func (r *streamLimitReader) Read(p []byte) (int, error) {
-	if r.remaining <= 0 {
-		return 0, errors.New("provider stream exceeds size limit")
-	}
-	if int64(len(p)) > r.remaining+1 {
-		p = p[:r.remaining+1]
-	}
-	n, err := r.r.Read(p)
-	r.remaining -= int64(n)
-	if r.remaining < 0 {
-		return n, errors.New("provider stream exceeds size limit")
-	}
-	return n, err
-}
-
-func (c *Client) streamAnthropic(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
+// openAnthropicStream builds and sends the Anthropic streaming request.
+func (c *Client) openAnthropicStream(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
 	creds, err := c.requestCredentials(ctx)
 	if err != nil {
-		return Usage{}, err
+		return nil, err
 	}
 	req := anthropicRequest{
 		Model:     c.model,
@@ -384,96 +343,21 @@ func (c *Client) streamAnthropic(ctx context.Context, systemPrompt, userPrompt s
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return Usage{}, fmt.Errorf("failed to marshal request: %w", err)
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
-	resp, err := c.openStream(ctx, body, map[string]string{
+	return c.openStream(ctx, body, map[string]string{
 		"Content-Type":      "application/json",
 		"x-api-key":         creds.APIKey,
 		"anthropic-version": apiVersion,
 	})
-	if err != nil {
-		return Usage{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	var full strings.Builder
-	var stopReason string
-	var usage Usage
-	var completed bool
-	sc := sseScanner(&streamLimitReader{r: resp.Body, remaining: maxStreamBytes})
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(line[len("data:"):])
-		if data == "" {
-			continue
-		}
-		var ev struct {
-			Type    string `json:"type"`
-			Message struct {
-				Usage Usage `json:"usage"`
-			} `json:"message"`
-			Delta struct {
-				Type       string `json:"type"`
-				Text       string `json:"text"`
-				StopReason string `json:"stop_reason"`
-			} `json:"delta"`
-			Usage Usage     `json:"usage"`
-			Error *APIError `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			return usage, protocolError("invalid Anthropic SSE frame: %v", err)
-		}
-		switch ev.Type {
-		case "message_start":
-			if ev.Message.Usage.InputTokens > 0 {
-				usage.InputTokens = ev.Message.Usage.InputTokens
-			}
-		case "content_block_delta":
-			if ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
-				full.WriteString(ev.Delta.Text)
-				if err := c.sendDelta(ctx, out, ev.Delta.Text); err != nil {
-					return usage, err
-				}
-			}
-		case "message_delta":
-			if ev.Delta.StopReason != "" {
-				stopReason = ev.Delta.StopReason
-			}
-			if ev.Usage.OutputTokens > 0 {
-				usage.OutputTokens = ev.Usage.OutputTokens
-			}
-		case "error":
-			if ev.Error != nil {
-				return usage, providerError("API error: %s", sanitizeErrorText(ev.Error.Message))
-			}
-			return usage, providerError("streaming error")
-		case "message_stop":
-			completed = true
-		default:
-			if ev.Type == "" {
-				return usage, protocolError("unrecognized Anthropic SSE frame")
-			}
-		}
-	}
-	if err := sc.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return usage, context.Canceled
-		}
-		return usage, fmt.Errorf("stream read failed: %w", err)
-	}
-	if !completed {
-		return usage, protocolError("Anthropic stream ended before message_stop")
-	}
-	return usage, finishCompletion(full.String(), false, stopError(anthropicStops, stopReason))
 }
 
-func (c *Client) streamOpenAI(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
+// openChatCompletionsStream builds and sends the OpenAI-compatible streaming
+// request (openai and vercel).
+func (c *Client) openChatCompletionsStream(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
 	creds, err := c.requestCredentials(ctx)
 	if err != nil {
-		return Usage{}, err
+		return nil, err
 	}
 	req := openAIRequest{
 		Model:    c.model,
@@ -485,83 +369,22 @@ func (c *Client) streamOpenAI(ctx context.Context, systemPrompt, userPrompt stri
 	req.setMaxTokens(c.model, maxResponseTokens)
 	body, err := json.Marshal(req)
 	if err != nil {
-		return Usage{}, fmt.Errorf("failed to marshal request: %w", err)
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
-	resp, err := c.openOpenAICompatibleStream(ctx, body, creds)
-	if err != nil {
-		return Usage{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
+	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) (*http.Response, error) {
+		return c.openStream(ctx, body, c.openAICompatibleHeaders(creds))
+	})
+}
 
-	var full strings.Builder
-	var finish, refusal string
-	var usage Usage
-	var completed bool
-	sc := sseScanner(&streamLimitReader{r: resp.Body, remaining: maxStreamBytes})
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(line[len("data:"):])
-		if data == "" {
-			continue
-		}
-		if data == "[DONE]" {
-			completed = true
-			break
-		}
-		var chunk struct {
-			Choices []struct {
-				Delta struct {
-					Content string `json:"content"`
-					Refusal string `json:"refusal"`
-				} `json:"delta"`
-				FinishReason string `json:"finish_reason"`
-			} `json:"choices"`
-			Usage *openAIUsage `json:"usage"`
-			Error *APIError    `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			return usage, protocolError("invalid OpenAI SSE frame: %v", err)
-		}
-		if chunk.Error != nil {
-			return usage, providerError("API error: %s", sanitizeErrorText(chunk.Error.Message))
-		}
-		// Tolerate empty keep-alive/role-only frames (no choices, no usage) that some
-		// OpenAI-compatible gateways emit: they carry no text, so skipping one can't
-		// turn a partial result into a "complete" one — the [DONE] guard still gates.
-		if len(chunk.Choices) == 0 && chunk.Usage == nil {
-			continue
-		}
-		if chunk.Usage != nil {
-			usage = Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens}
-		}
-		if len(chunk.Choices) == 0 {
-			continue
-		}
-		ch := chunk.Choices[0]
-		if ch.Delta.Refusal != "" {
-			refusal = ch.Delta.Refusal
-		}
-		if ch.FinishReason != "" {
-			finish = ch.FinishReason
-		}
-		if ch.Delta.Content != "" {
-			full.WriteString(ch.Delta.Content)
-			if err := c.sendDelta(ctx, out, ch.Delta.Content); err != nil {
-				return usage, err
-			}
-		}
+// streamResponse reads an opened stream with dec, forwarding each delta to out,
+// and returns the usage and the verdict on the finished response.
+func (c *Client) streamResponse(ctx context.Context, resp *http.Response, dec sseDecoder, out chan<- StreamEvent) (Usage, error) {
+	defer func() { _ = resp.Body.Close() }()
+	text, v, err := readSSE(resp.Body, dec, func(delta string) error {
+		return c.sendDelta(ctx, out, delta)
+	})
+	if err != nil {
+		return v.usage, err
 	}
-	if err := sc.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return usage, context.Canceled
-		}
-		return usage, fmt.Errorf("stream read failed: %w", err)
-	}
-	if !completed {
-		return usage, protocolError("OpenAI stream ended before [DONE]")
-	}
-	return usage, finishCompletion(full.String(), refusal != "", stopError(chatCompletionsStops, finish))
+	return v.usage, finishCompletion(text, v.refused, v.stop)
 }
