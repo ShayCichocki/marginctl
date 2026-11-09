@@ -345,8 +345,14 @@ func TestSendTerminalReachesConsumerResumingAfterCancel(t *testing.T) {
 				t.Fatal("sendTerminal blocked on a consumer that stopped reading")
 			}
 			var last StreamEvent
+			n := 0
 			for len(out) > 0 {
 				last = <-out
+				n++
+			}
+			// Only the oldest delta is dropped to make room: 7 deltas plus the terminal.
+			if n != 8 {
+				t.Fatalf("drained %d events, want 8 (7 surviving deltas plus the terminal event)", n)
 			}
 			if last.Done {
 				t.Fatalf("last event %+v reports success after deltas were dropped", last)
