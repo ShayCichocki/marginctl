@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ShayCichocki/marginctl/internal/auth"
@@ -369,31 +370,36 @@ func TestSendTerminalReachesConsumerResumingAfterCancel(t *testing.T) {
 }
 
 // With the caller still live, the terminal event stays pending however long the
-// consumer is away, and nothing is dropped to make room for it.
+// consumer is away, and nothing is dropped to make room for it. The clock is
+// virtual, so the consumer stays away for ten minutes, well past the one-minute
+// hold an earlier implementation gave up after.
 func TestSendTerminalWaitsForLiveConsumer(t *testing.T) {
-	defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
-	terminalGrace = 10 * time.Millisecond
-	out := fillStream(8)
-
-	returned := make(chan struct{})
-	go func() {
-		sendTerminal(context.Background(), out, StreamEvent{Done: true})
-		close(returned)
-	}()
-	select {
-	case <-returned:
-		t.Fatal("sendTerminal gave up on a live caller whose consumer was far behind")
-	case <-time.After(20 * terminalGrace):
-	}
-	var last StreamEvent
-	for i := 0; i < 9; i++ {
+	synctest.Test(t, func(t *testing.T) {
+		out := fillStream(8)
+		returned := make(chan struct{})
+		go func() {
+			sendTerminal(context.Background(), out, StreamEvent{Done: true})
+			close(returned)
+		}()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
 		select {
-		case last = <-out:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no terminal event after %d reads", i)
+		case <-returned:
+			t.Fatal("sendTerminal gave up on a live caller whose consumer was far behind")
+		default:
 		}
-	}
-	if !last.Done {
-		t.Fatalf("last event %+v, want Done after all 8 deltas", last)
-	}
+		var last StreamEvent
+		for i := 0; i < 9; i++ {
+			select {
+			case last = <-out:
+			default:
+				t.Fatalf("no terminal event after %d reads", i)
+			}
+			synctest.Wait()
+		}
+		if !last.Done {
+			t.Fatalf("last event %+v, want Done after all 8 deltas", last)
+		}
+		<-returned
+	})
 }
