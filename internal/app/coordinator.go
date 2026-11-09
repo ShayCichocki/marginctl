@@ -199,6 +199,11 @@ func (m *Model) saveBufferTo(path string, force bool) error {
 			return errSaveAsExists
 		}
 	}
+	if !current && m.recovery.canonicalFile != "" {
+		// Saving a copy elsewhere does not save the file the offer belongs to, so its
+		// crash artifact stays until that file is saved, recovered, or discarded.
+		offered = ""
+	}
 	if current {
 		// Write the loaded pathname, not a symlink/hardlink alias supplied to :w.
 		path = m.loadedFingerprint.CanonicalPath

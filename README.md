@@ -365,8 +365,9 @@ model. Set `model` in the config file to change the default.
   version offered first is not always the oldest. Every version is still offered in turn.
   `:discard` it, or `:recover` it and save with `:w`, and the next one is offered. If you have
   edited the buffer, `:recover` keeps those edits as another recovery version. Saving the file
-  with `:w` resolves the offered version; `:q` and `:q!` keep it. Unnamed buffers are recovered
-  too: start marginctl without a path, run `:recover`, and save with `:w <path>`.
+  with `:w` resolves the offered version; `:w <path>` to a different file, `:q`, and `:q!` keep
+  it. Unnamed buffers are recovered too: start marginctl without a path, run `:recover`, and
+  save with `:w <path>`.
 - **External-change detection.** If the file changed on disk since you opened it, `:w` refuses
   to overwrite it. Use `:w!` to overwrite anyway. `:w <path>` also refuses to replace an
   existing file unless you use `:w! <path>`.

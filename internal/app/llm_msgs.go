@@ -273,6 +273,13 @@ func (m *Model) handleStreamEnd(msg streamEndMsg) (tea.Model, tea.Cmd) {
 	if msg.operation.RequestID != m.llmReqID {
 		return m, nil
 	}
+	if !m.resultCurrent(msg.operation) {
+		// The terminal event is held to the same source-file checks as the deltas, so a
+		// report is never completed beside a different chapter.
+		m.cancelLLM()
+		m.setErrorNotice("Stale LLM result — source context changed")
+		return m, nil
+	}
 	if !m.results.Streaming() {
 		m.abandonReplacedStream()
 		return m, nil

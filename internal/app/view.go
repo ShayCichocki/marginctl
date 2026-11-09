@@ -252,10 +252,10 @@ func (m *Model) promptRowWithHint(row func() string) string {
 	}
 	promptCols := m.width - hintCols
 
-	saved := m.width
-	m.width = promptCols
-	seg := row()
-	m.width = saved
+	// Render the narrower prompt on a copy so m.width is never touched.
+	narrow := *m
+	narrow.width = promptCols
+	seg := narrow.promptRow()()
 	seg = lipgloss.NewStyle().Width(promptCols).MaxWidth(promptCols).MaxHeight(1).Render(seg)
 
 	hintSeg := style.Width(hintCols).MaxWidth(hintCols).MaxHeight(1).Render(theme.Truncate(hint, hintCols-frame))

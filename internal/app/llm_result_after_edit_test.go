@@ -246,3 +246,53 @@ func TestEditAfterProposalShownStillInvalidates(t *testing.T) {
 		t.Fatalf("stale accept wrote voice.md: %q", after)
 	}
 }
+
+// A stream that replaces an earlier result must not inherit that result's operation, or an
+// edit would stamp the earlier result's stale marker into the new report.
+func TestStreamedReportDoesNotInheritEarlierResultState(t *testing.T) {
+	m, _, _ := afterEditModel(t)
+	m.results.ShowAction(command.Result{Type: command.ResultText, Content: "earlier report"}, 0,
+		llmcmd.Operation{RequestID: 777, Kind: "llm.voice-guide", SourceFile: "earlier.md"})
+	_ = m.startLLM("Working", "llm.summarize", noopLLM)
+	op := m.llmOperation
+	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+	m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
+	m.focus = FocusEditor
+	m.editor.Focus()
+	m = typeIntoBuffer(m)
+	m = update(m, streamDeltaMsg{operation: op, text: "second delta\n"})
+	m = update(m, streamEndMsg{operation: op})
+
+	view := m.View()
+	for _, want := range []string{"first delta", "second delta", noteStart} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Stale") || strings.Contains(view, "STALE") {
+		t.Fatalf("streamed report shows a stale marker:\n%s", view)
+	}
+}
+
+// The terminal stream event is held to the same source-file checks as the deltas.
+func TestStreamEndAfterFileSwitchIsDiscarded(t *testing.T) {
+	for _, kind := range []string{"llm.summarize", "llm.continuity"} {
+		t.Run(kind, func(t *testing.T) {
+			m, _, ch2 := afterEditModel(t)
+			_ = m.startLLM("Working", kind, noopLLM)
+			op := m.llmOperation
+			m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+			m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
+			if err := m.loadIntoEditor(ch2); err != nil {
+				t.Fatal(err)
+			}
+			m = update(m, streamEndMsg{operation: op, text: "LATE TAIL"})
+			if strings.Contains(m.View(), "LATE TAIL") {
+				t.Fatalf("terminal event appended a report beside another chapter:\n%s", m.View())
+			}
+			if m.notice != staleNotice || m.llmLoading {
+				t.Fatalf("notice=%q loading=%v", m.notice, m.llmLoading)
+			}
+		})
+	}
+}

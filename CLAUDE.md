@@ -103,7 +103,8 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
   strong fingerprints. Private sidecars and credential stores use `0600`.
 - Crash-recovery swaps never overwrite or delete an unresolved recovery artifact. Only
-  `:discard`, or a save of that buffer, removes the offered generation. While an offer is
+  `:discard`, or a save of the file the offer belongs to, removes the offered generation; a
+  save-as to another path leaves it. While an offer is
   pending, autosave writes to the lowest free generation `.<name>.swp.N` (N = 2..9), every
   generation is checked with `Lstat` and never followed through a symlink, and quits remove only
   the buffer's own live swap. The lowest-numbered offerable generation is offered first; because a

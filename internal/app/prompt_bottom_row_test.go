@@ -260,3 +260,25 @@ func TestBottomRowNeverWraps(t *testing.T) {
 	m.setErrorNotice(long)
 	check("long hint beside prompt")
 }
+
+// An asynchronous notice that arrives while a prompt shows its own feedback is queued; it
+// must not erase that feedback.
+func TestAsyncNoticeKeepsPromptFeedback(t *testing.T) {
+	m := sizedModel(t)
+	_ = m.startLLM("Working", "llm.summarize", noopLLM)
+	op := m.llmOperation
+	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+	m.setPrompt(promptSetup)
+	m = update(m, tea.KeyMsg{Type: tea.KeyEnter}) // empty provider choice
+	if got := lastRow(m.View()); !strings.Contains(got, "Choose a provider") {
+		t.Fatalf("precondition: hint missing, got %q", got)
+	}
+	m = update(m, streamEndMsg{operation: op, usage: llm.Usage{InputTokens: 10, OutputTokens: 20}})
+	got := lastRow(m.View())
+	if !strings.Contains(got, "LLM provider") || !strings.Contains(got, "Choose a provider") {
+		t.Fatalf("async notice erased the prompt feedback, got %q", got)
+	}
+	if len(m.deferredNotices) != 1 {
+		t.Fatalf("usage notice should be queued, have %d", len(m.deferredNotices))
+	}
+}

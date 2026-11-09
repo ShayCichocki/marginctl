@@ -476,3 +476,26 @@ func TestOfferedVersionIsLowestSlotAfterDiscardFreesOne(t *testing.T) {
 		t.Fatalf("after :discard the offer = %+v, want CRASH-B in slot 3", c.recovery)
 	}
 }
+
+func TestSaveAsElsewhereKeepsOfferedArtifact(t *testing.T) {
+	root, ch1, _ := recoveryProject(t)
+	gen1 := plantSwap(t, ch1, "OLD CRASH")
+	m := startRecoverySession(t, root)
+	m = typeInto(m, "SAVED")
+	m = update(m, autosaveTickMsg{})
+	typed := m.editor.Content()
+	copyPath := filepath.Join(root, "chapters", "003_copy.md")
+
+	m.executeCommand("w " + copyPath)
+	if got := readFileString(t, copyPath); got != typed {
+		t.Fatalf("copy = %q, want %q", got, typed)
+	}
+	if !fileExists(gen1) || readFileString(t, gen1) != "OLD CRASH" {
+		t.Fatal("save-as to another path deleted the other file's crash artifact")
+	}
+	// Reopening the original chapter still offers it.
+	m2 := startRecoverySession(t, root)
+	if !m2.recovery.present || m2.recovery.content != "OLD CRASH" {
+		t.Fatalf("reopened chapter lost its offer: %+v", m2.recovery)
+	}
+}

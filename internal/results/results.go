@@ -190,7 +190,11 @@ func (m *Model) StreamText(content string) {
 	}
 	wasBottom := m.atBottom()
 	hadContent := m.result.Content != ""
-	m.earlierRevision = false
+	// A new stream owns the pane. It must not inherit the action, operation, or stale
+	// state of whatever result was shown before, or an edit would stamp that result's
+	// stale marker into the report.
+	m.earlierRevision, m.stale = false, false
+	m.actionID, m.operation = 0, llmcmd.Operation{}
 	m.result = command.Result{Type: command.ResultText, Content: content}
 	m.visible = true
 	m.streaming = true
