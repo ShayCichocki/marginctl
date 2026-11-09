@@ -750,7 +750,7 @@ func (e *CompileRefusedError) Error() string {
 	if e.Reason == CompileChanged {
 		return "Not compiled: " + name + " was edited; rename it or :Compile! (keeps .bak)"
 	}
-	return "Not compiled: " + name + " isn't ours; rename it or :Compile! (keeps .bak)"
+	return "Not compiled: no record for " + name + "; rename it or :Compile! (keeps .bak)"
 }
 
 type compileRecord struct {

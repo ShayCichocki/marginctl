@@ -43,7 +43,7 @@ func TestColonCompileRefusesAuthorManuscript(t *testing.T) {
 		t.Fatalf("refusal wrote a .bak: %v", err)
 	}
 	row := lastViewRow(m)
-	if !strings.Contains(row, "isn't ours") || !strings.Contains(row, "rename it") || !strings.Contains(row, ":Compile!") {
+	if !strings.Contains(row, "no record for manuscript.md") || !strings.Contains(row, "rename it") || !strings.Contains(row, ":Compile!") {
 		t.Fatalf("last row = %q, want the whole refusal and the :Compile! remedy at width 80", row)
 	}
 }
