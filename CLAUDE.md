@@ -172,7 +172,8 @@ With no config file and no environment key, startup hints at `:setup`. `--versio
 
 Providers: `anthropic` (`/v1/messages`), `openai` and `vercel` (OpenAI-compatible
 `/v1/chat/completions`), and `chatgpt` (OAuth, Responses API). `endpoint` is the full POST URL,
-used verbatim. Default models are in `internal/llm/client.go` (`claude-sonnet-5`,
+used verbatim, except that `chatgpt` accepts only `https://chatgpt.com` or a loopback host
+(`CheckChatGPTEndpoint`). Default models are in `internal/llm/client.go` (`claude-sonnet-5`,
 `gpt-5.6-sol`, `openai/gpt-5.6-sol`); re-check that they are current when you touch that file,
 and keep the README table in sync.
 
@@ -201,6 +202,9 @@ and keep the README table in sync.
 tokens in marginctl's own auth store (paths in `README.md`) and writes only non-secret
 `provider = "chatgpt"` metadata through `SaveProviderMetadataResult`. Environment provider
 precedence still applies, so `MARGINCTL_LLM_PROVIDER` can block activation until it is unset.
+`CheckChatGPTEndpoint` limits where OAuth credentials go: any other endpoint is a configuration
+error (`configErr`, shown through `UnconfiguredMessage`), the send path and its 401 retry check
+it again, and `:connect` refuses to start while such an endpoint is set.
 
 This path uses the private Codex-style contract at
 `https://chatgpt.com/backend-api/codex/responses`. Never document it as stable public OpenAI

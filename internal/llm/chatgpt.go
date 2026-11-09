@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+
+	"github.com/ShayCichocki/marginctl/internal/config"
 )
 
 var errChatGPTContractChanged = errors.New("ChatGPT backend contract changed")
@@ -16,6 +19,44 @@ func chatGPTContractError(err error) error {
 		return fmt.Errorf("%w: %w", ErrStreamProtocol, errChatGPTContractChanged)
 	}
 	return fmt.Errorf("%w: %w: %s", ErrStreamProtocol, errChatGPTContractChanged, sanitizeErrorText(err.Error()))
+}
+
+const chatGPTEndpointRule = "ChatGPT sign-in sends credentials only to https://chatgpt.com or a loopback address"
+
+// CheckChatGPTEndpoint reports whether endpoint may receive ChatGPT sign-in
+// credentials: only https://chatgpt.com (port 443) or a loopback host (tests and
+// local development). An empty endpoint means the default and is allowed. source
+// names the setting the message tells the user to remove; the endpoint itself is
+// never echoed because it may carry a key in its query string.
+func CheckChatGPTEndpoint(endpoint string, source config.Source) error {
+	if endpoint == "" {
+		return nil
+	}
+	u, err := url.Parse(endpoint)
+	if err == nil && u.Host != "" {
+		host := u.Hostname()
+		switch u.Scheme {
+		case "https":
+			if strings.EqualFold(host, "chatgpt.com") && effectivePort(u) == "443" {
+				return nil
+			}
+			if isLoopbackHost(host) {
+				return nil
+			}
+		case "http":
+			if isLoopbackHost(host) {
+				return nil
+			}
+		}
+	}
+	switch source {
+	case config.SourceEnv:
+		return errors.New("unset MARGINCTL_LLM_ENDPOINT: " + chatGPTEndpointRule)
+	case config.SourceFile:
+		return errors.New("remove endpoint from the [llm] section of config.toml: " + chatGPTEndpointRule)
+	default:
+		return errors.New("remove the endpoint setting (MARGINCTL_LLM_ENDPOINT or endpoint in config.toml): " + chatGPTEndpointRule)
+	}
 }
 
 // The ChatGPT codex backend (chatgpt.com/backend-api/codex/responses) speaks the

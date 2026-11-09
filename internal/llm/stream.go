@@ -176,6 +176,13 @@ func (c *Client) openStream(ctx context.Context, body []byte, headers map[string
 }
 
 func (c *Client) openOpenAICompatibleStream(ctx context.Context, body []byte, creds requestCredentials) (*http.Response, error) {
+	if c.provider == config.ProviderChatGPT {
+		// Checked before the first attempt and so also before the 401 refresh retry,
+		// which reuses c.endpoint.
+		if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
+			return nil, err
+		}
+	}
 	resp, err := c.openStream(ctx, body, c.openAICompatibleHeaders(creds))
 	if err == nil || c.provider != config.ProviderChatGPT {
 		return resp, err

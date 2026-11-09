@@ -299,6 +299,9 @@ func (c *Client) configureLocked(cfg config.LLMConfig) {
 	c.model = model
 	c.endpoint = endpoint
 	c.configErr = validateEndpoint(endpoint)
+	if c.configErr == nil && provider == config.ProviderChatGPT {
+		c.configErr = CheckChatGPTEndpoint(cfg.Endpoint, cfg.EndpointSource)
+	}
 	c.timeout = timeout
 	c.credentials = newCredentialSource(provider, cfg.APIKey, func() (string, error) {
 		return c.authStorePath()
@@ -536,6 +539,13 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, use
 }
 
 func (c *Client) sendOpenAICompatible(ctx context.Context, body []byte, creds requestCredentials) ([]byte, error) {
+	if c.provider == config.ProviderChatGPT {
+		// Checked before the first attempt and so also before the 401 refresh retry,
+		// which reuses c.endpoint.
+		if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
+			return nil, err
+		}
+	}
 	respBody, err := c.sendWithCredentials(ctx, body, creds)
 	if err == nil || c.provider != config.ProviderChatGPT {
 		return respBody, err
@@ -666,11 +676,19 @@ func validateEndpoint(endpoint string) error {
 	if u.Scheme == "https" {
 		return nil
 	}
-	host := u.Hostname()
-	if u.Scheme == "http" && (host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()) {
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("LLM endpoint must use HTTPS (HTTP is allowed only for loopback development endpoints)")
+}
+
+// isLoopbackHost reports whether host is "localhost" or a loopback IP literal.
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func secureRedirect(req *http.Request, via []*http.Request) error {
