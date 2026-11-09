@@ -414,12 +414,17 @@ timeout_seconds = 60
 | `vercel` (Vercel AI Gateway) | `openai/gpt-5.6-sol` |
 
 `model`, `endpoint`, and `timeout_seconds` are optional. `endpoint` is the full request URL, not
-a base URL; marginctl sends every request, including your API key, to it verbatim. Each request
-times out after `timeout_seconds` (default 60). Non-streaming requests retry rate-limit and
-server errors (429, 500, 502, 503, and 529) up to two times within that timeout. Streamed
-reports (`:Continuity` and `:Summarize`) are not retried after rate-limit, server, or connection
-failures. ChatGPT requests retry once after refreshing credentials when the server returns HTTP
-401.
+a base URL; marginctl sends every request, including your API key, to it verbatim. The one
+exception is the `chatgpt` provider, which accepts only `https://chatgpt.com` or a loopback
+address (see below). Selection commands, `:VoiceGuide`, and `:ExtractState` get their answer
+in one piece and must finish within `timeout_seconds` (default 60). Streamed reports
+(`:Continuity` and `:Summarize`) instead stop when the provider sends nothing for
+`timeout_seconds`, either before the report starts or between parts of it, so a long report that
+keeps arriving is not cut off; a single report can run for at most ten minutes. Non-streaming
+requests retry rate-limit and server errors (429, 500, 502, 503, and 529) up to two times
+within that timeout. Streamed reports are not retried after rate-limit, server, or connection
+failures. ChatGPT requests retry once after refreshing
+credentials when the server returns HTTP 401.
 
 When `:setup` or `:connect` updates an existing file, it changes only the `[llm]` keys and keeps
 your comments and other settings. If the file's layout can't be updated safely, marginctl
@@ -439,6 +444,10 @@ Environment variables override the config file:
 
 Provider-specific keys also work: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AI_GATEWAY_API_KEY`,
 and `VERCEL_AI_GATEWAY_API_KEY`. When a provider is set, marginctl uses only that provider's key.
+
+With the `chatgpt` provider, marginctl sends your ChatGPT sign-in only to `https://chatgpt.com`
+or to a loopback address (`localhost`, `127.0.0.1`, `::1`). If `MARGINCTL_LLM_ENDPOINT` or
+`endpoint` points anywhere else, LLM commands send nothing and tell you which setting to remove.
 
 ### ChatGPT account
 
@@ -463,7 +472,10 @@ owner-only permissions:
 ChatGPT sign-in uses the same private interface as the Codex CLI, not a public OpenAI API, so it
 can break if that interface changes. If it does, reconnect with `:connect openai` or use an
 OpenAI API key through `:setup`. If `MARGINCTL_LLM_PROVIDER` is set, it overrides the config
-file, so unset it to use ChatGPT sign-in.
+file, so unset it to use ChatGPT sign-in. `:connect openai` also refuses to start while
+`MARGINCTL_LLM_ENDPOINT`, or an `endpoint` in the config file when the provider is already
+`chatgpt`, points anywhere other than `https://chatgpt.com` or a loopback address, because that
+endpoint would receive your sign-in.
 
 ### Theme
 

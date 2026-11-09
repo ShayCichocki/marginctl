@@ -9,11 +9,35 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/auth"
+	"github.com/ShayCichocki/marginctl/internal/config"
+	"github.com/ShayCichocki/marginctl/internal/llm"
 )
+
+// chatGPTEndpointProblem reports an endpoint setting that would receive ChatGPT
+// credentials after activation but is not allowed to. It mirrors which endpoint
+// handleConnectResult keeps: the environment's, and the file's only when the file
+// already selects chatgpt (a provider switch drops the file endpoint).
+func (m *Model) chatGPTEndpointProblem() error {
+	if endpoint := os.Getenv("MARGINCTL_LLM_ENDPOINT"); strings.TrimSpace(endpoint) != "" {
+		return llm.CheckChatGPTEndpoint(endpoint, config.SourceEnv)
+	}
+	cfg := m.config.LLM
+	if cfg.ProviderSource == config.SourceFile && cfg.Provider == config.ProviderChatGPT &&
+		cfg.EndpointSource == config.SourceFile {
+		return llm.CheckChatGPTEndpoint(cfg.Endpoint, config.SourceFile)
+	}
+	return nil
+}
 
 func (m *Model) startConnect(arg string) tea.Cmd {
 	m.cancelConnect()
 	m.prompt.Reset()
+	if err := m.chatGPTEndpointProblem(); err != nil {
+		m.connect = connectState{}
+		m.setErrorNotice("Cannot connect: " + err.Error())
+		m.updateStatusBar()
+		return nil
+	}
 	m.connect = connectState{step: connectStepProvider}
 	fields := strings.Fields(strings.ToLower(strings.TrimSpace(arg)))
 	if len(fields) == 0 {

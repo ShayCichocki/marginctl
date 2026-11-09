@@ -69,6 +69,15 @@ type TokenSet struct {
 	AccountID    string `json:"account_id,omitempty"`
 }
 
+// ExpiresAt is when the access token expires, or the zero time when the response
+// gave no positive expires_in (such a token is then refreshed only after a 401).
+func (t TokenSet) ExpiresAt(now time.Time) time.Time {
+	if t.ExpiresIn <= 0 {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(t.ExpiresIn) * time.Second)
+}
+
 func NewOAuthClient(config OAuthConfig) (*OAuthClient, error) {
 	issuer := strings.TrimRight(config.Issuer, "/")
 	if issuer == "" {

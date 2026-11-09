@@ -95,9 +95,9 @@ var retryBaseDelay = 500 * time.Millisecond
 // refusal rendered as empty content). Callers must never treat this as prose.
 var ErrEmptyResponse = errors.New("model returned no text")
 
-// ErrTruncated is returned when the model stopped because it hit the token
+// ErrTruncated is returned when the model stopped because it hit its output
 // limit, leaving a partial (often mid-sentence) completion.
-var ErrTruncated = errors.New("model response was truncated (hit max_tokens); shorten the input or raise max_tokens")
+var ErrTruncated = errors.New("model response was cut off at its output limit; try again with less text")
 
 // ErrRefused is returned when the provider declined to answer — an explicit
 // refusal (OpenAI `message.refusal`, Anthropic `stop_reason:"refusal"`) or a
@@ -117,6 +117,9 @@ type Client struct {
 	authStorePath func() (string, error)
 	chatGPTNow    func() time.Time
 	configErr     error
+	// idle is set only on the private snapshot inside one CompleteStream call; it
+	// is nil for one-shot calls, which keep their single deadline.
+	idle *idleWatchdog
 }
 
 type anthropicRequest struct {
@@ -299,6 +302,9 @@ func (c *Client) configureLocked(cfg config.LLMConfig) {
 	c.model = model
 	c.endpoint = endpoint
 	c.configErr = validateEndpoint(endpoint)
+	if c.configErr == nil && provider == config.ProviderChatGPT {
+		c.configErr = CheckChatGPTEndpoint(cfg.Endpoint, cfg.EndpointSource)
+	}
 	c.timeout = timeout
 	c.credentials = newCredentialSource(provider, cfg.APIKey, func() (string, error) {
 		return c.authStorePath()
@@ -349,14 +355,16 @@ func (c *Client) requestCredentials(ctx context.Context) (requestCredentials, er
 	return source.Credentials(ctx)
 }
 
-func (c *Client) refreshCredentials(ctx context.Context) (requestCredentials, error) {
+// refreshCredentials returns credentials to retry with after the provider
+// rejected rejected.
+func (c *Client) refreshCredentials(ctx context.Context, rejected requestCredentials) (requestCredentials, error) {
 	if c.provider != config.ProviderChatGPT {
 		return c.requestCredentials(ctx)
 	}
 	if c.credentials == nil {
 		return requestCredentials{}, errAPIKeyNotConfigured
 	}
-	return c.credentials.Refresh(ctx)
+	return c.credentials.Refresh(ctx, rejected)
 }
 
 func (c *Client) newOAuthRefreshClient(config auth.OAuthConfig) (oauthRefresher, error) {
@@ -457,12 +465,6 @@ func (c *Client) completeAnthropic(ctx context.Context, systemPrompt, userPrompt
 		return "", Usage{}, fmt.Errorf("API error: %s", sanitizeErrorText(apiResp.Error.Message))
 	}
 
-	// An explicit refusal (Claude 4+) is signalled via stop_reason, independent
-	// of whatever partial text may be present; treat it as a hard failure.
-	if apiResp.StopReason == "refusal" {
-		return "", Usage{}, ErrRefused
-	}
-
 	var result string
 	for _, block := range apiResp.Content {
 		if block.Type == "text" {
@@ -470,11 +472,10 @@ func (c *Client) completeAnthropic(ctx context.Context, systemPrompt, userPrompt
 		}
 	}
 
-	if strings.TrimSpace(result) == "" {
-		return "", Usage{}, ErrEmptyResponse
-	}
-	if apiResp.StopReason == "max_tokens" {
-		return "", Usage{}, ErrTruncated
+	// A refusal, a cut-off, or any other abnormal stop_reason fails here, ahead of
+	// the emptiness check, whatever partial text came with it.
+	if err := finishCompletion(result, false, stopError(anthropicStops, apiResp.StopReason)); err != nil {
+		return "", Usage{}, err
 	}
 
 	return result, apiResp.Usage, nil
@@ -516,16 +517,12 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, use
 	}
 
 	choice := apiResp.Choices[0]
-	// Refusal / content-filter first: these carry empty or partial content but
-	// mean "declined", not "here is prose".
-	if strings.TrimSpace(choice.Message.Refusal) != "" || choice.FinishReason == "content_filter" {
-		return "", Usage{}, ErrRefused
-	}
-	if strings.TrimSpace(choice.Message.Content) == "" {
-		return "", Usage{}, ErrEmptyResponse
-	}
-	if choice.FinishReason == "length" {
-		return "", Usage{}, ErrTruncated
+	// A refusal or content filter carries empty or partial content but means
+	// "declined", not "here is prose"; a cut-off or unknown finish_reason fails
+	// before the emptiness check.
+	refused := strings.TrimSpace(choice.Message.Refusal) != ""
+	if err := finishCompletion(choice.Message.Content, refused, stopError(chatCompletionsStops, choice.FinishReason)); err != nil {
+		return "", Usage{}, err
 	}
 
 	var usage Usage
@@ -536,23 +533,37 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, use
 }
 
 func (c *Client) sendOpenAICompatible(ctx context.Context, body []byte, creds requestCredentials) ([]byte, error) {
-	respBody, err := c.sendWithCredentials(ctx, body, creds)
-	if err == nil || c.provider != config.ProviderChatGPT {
-		return respBody, err
+	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) ([]byte, error) {
+		return c.send(ctx, body, c.openAICompatibleHeaders(creds))
+	})
+}
+
+// withChatGPTRefresh runs attempt with creds. For the chatgpt provider it first
+// enforces CheckChatGPTEndpoint, so no attempt (and no refresh retry, which reuses
+// the endpoint) can send the sign-in to a foreign host, and after a 401 it
+// refreshes the credentials once and runs attempt again. Every other provider gets
+// exactly one attempt: an API key rejected with 401 is not retried.
+func withChatGPTRefresh[T any](ctx context.Context, c *Client, creds requestCredentials, attempt func(requestCredentials) (T, error)) (T, error) {
+	var zero T
+	if c.provider != config.ProviderChatGPT {
+		return attempt(creds)
+	}
+	if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
+		return zero, err
+	}
+	result, err := attempt(creds)
+	if err == nil {
+		return result, nil
 	}
 	var statusErr apiStatusError
 	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusUnauthorized {
-		return nil, err
+		return zero, err
 	}
-	refreshed, refreshErr := c.refreshCredentials(ctx)
+	refreshed, refreshErr := c.refreshCredentials(ctx, creds)
 	if refreshErr != nil {
-		return nil, refreshErr
+		return zero, refreshErr
 	}
-	return c.sendWithCredentials(ctx, body, refreshed)
-}
-
-func (c *Client) sendWithCredentials(ctx context.Context, body []byte, creds requestCredentials) ([]byte, error) {
-	return c.send(ctx, body, c.openAICompatibleHeaders(creds))
+	return attempt(refreshed)
 }
 
 func (c *Client) openAICompatibleHeaders(creds requestCredentials) map[string]string {
@@ -666,11 +677,19 @@ func validateEndpoint(endpoint string) error {
 	if u.Scheme == "https" {
 		return nil
 	}
-	host := u.Hostname()
-	if u.Scheme == "http" && (host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()) {
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("LLM endpoint must use HTTPS (HTTP is allowed only for loopback development endpoints)")
+}
+
+// isLoopbackHost reports whether host is "localhost" or a loopback IP literal.
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func secureRedirect(req *http.Request, via []*http.Request) error {

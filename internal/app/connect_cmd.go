@@ -111,7 +111,7 @@ func finishConnectAuth(ctx context.Context, deps connectDeps, attemptID int, tok
 		Issuer:       connectIssuer(deps.oauthConfig),
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
-		ExpiresAt:    now.Add(time.Duration(tokens.ExpiresIn) * time.Second),
+		ExpiresAt:    tokens.ExpiresAt(now),
 		LastRefresh:  now,
 		AccountID:    tokens.AccountID,
 	}

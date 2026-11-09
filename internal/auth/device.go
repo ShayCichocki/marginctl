@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
 const (
 	defaultDevicePollInterval          = 5 * time.Second
 	defaultDevicePollSlowDownIncrement = 5 * time.Second
-	defaultDevicePollTimeout           = 10 * time.Minute
+	defaultDevicePollTimeout           = 15 * time.Minute
 
 	devicePollStatusAuthorized = "authorized"
 	devicePollStatusPending    = "pending"
@@ -23,6 +27,71 @@ type DeviceStart struct {
 	DeviceAuthID    string
 	UserCode        string
 	VerificationURI string
+	// Interval is the polling interval the server asked for, or zero when it
+	// named none. Polling never goes faster than this.
+	Interval time.Duration
+}
+
+// deviceInterval decodes the server's polling interval: a JSON number or a
+// numeric string of seconds. It never fails the decode; anything absent,
+// non-numeric, or not positive means zero (use the client default). Values above
+// defaultDevicePollTimeout are clamped to it so the conversion cannot overflow.
+type deviceInterval time.Duration
+
+func (d *deviceInterval) UnmarshalJSON(data []byte) error {
+	*d = 0
+	text := strings.TrimSpace(string(data))
+	if unquoted, err := strconv.Unquote(text); err == nil {
+		text = strings.TrimSpace(unquoted)
+	}
+	seconds, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsNaN(seconds) || seconds <= 0 {
+		return nil
+	}
+	limit := defaultDevicePollTimeout.Seconds()
+	if seconds > limit {
+		seconds = limit
+	}
+	*d = deviceInterval(time.Duration(seconds * float64(time.Second)))
+	return nil
+}
+
+// deviceStatusError is a non-2xx answer from a device endpoint. Error keeps the
+// redacted text a fatal failure shows the user.
+type deviceStatusError struct {
+	action string
+	status int
+	body   []byte
+}
+
+func (e *deviceStatusError) Error() string {
+	return fmt.Sprintf("%s failed: HTTP %d: %s", e.action, e.status, sanitizeOAuthErrorText(string(e.body)))
+}
+
+// deviceBodyCode extracts the status or error code a device endpoint put in a
+// JSON body: "status", a string "error", or "error": {"code": ...}. It returns
+// the empty string for anything else, including non-JSON bodies.
+func deviceBodyCode(body []byte) string {
+	var parsed struct {
+		Status string          `json:"status"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	if len(parsed.Error) > 0 {
+		var text string
+		if json.Unmarshal(parsed.Error, &text) == nil && text != "" {
+			return text
+		}
+		var detail struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(parsed.Error, &detail) == nil && detail.Code != "" {
+			return detail.Code
+		}
+	}
+	return parsed.Status
 }
 
 type DeviceAuthorization struct {
@@ -46,8 +115,9 @@ type deviceJSONRequest struct {
 
 func (c *OAuthClient) StartDevice(ctx context.Context) (DeviceStart, error) {
 	var response struct {
-		DeviceAuthID string `json:"device_auth_id"`
-		UserCode     string `json:"user_code"`
+		DeviceAuthID string         `json:"device_auth_id"`
+		UserCode     string         `json:"user_code"`
+		Interval     deviceInterval `json:"interval"`
 	}
 	responseBody, err := c.postDeviceJSON(ctx, deviceJSONRequest{
 		Path:    deviceUserCodePath,
@@ -60,10 +130,14 @@ func (c *OAuthClient) StartDevice(ctx context.Context) (DeviceStart, error) {
 	if err := json.Unmarshal(responseBody, &response); err != nil {
 		return DeviceStart{}, fmt.Errorf("decode device user code response: %w", err)
 	}
+	if strings.TrimSpace(response.DeviceAuthID) == "" || strings.TrimSpace(response.UserCode) == "" {
+		return DeviceStart{}, errors.New("device user code response missing device_auth_id or user_code; restart :connect openai")
+	}
 	return DeviceStart{
 		DeviceAuthID:    response.DeviceAuthID,
 		UserCode:        response.UserCode,
 		VerificationURI: c.endpointString("/codex/device"),
+		Interval:        time.Duration(response.Interval),
 	}, nil
 }
 
@@ -76,6 +150,9 @@ func (c *OAuthClient) PollDeviceWithOptions(ctx context.Context, start DeviceSta
 	pollCtx, cancel := context.WithTimeout(ctx, options.Timeout)
 	defer cancel()
 	interval := options.InitialInterval
+	if start.Interval > interval {
+		interval = start.Interval // never poll faster than the server asked
+	}
 	for {
 		if err := pollCtx.Err(); err != nil {
 			return DeviceAuthorization{}, fmt.Errorf("device authorization polling stopped: %w", err)
@@ -142,6 +219,12 @@ func (c *OAuthClient) pollDeviceOnce(ctx context.Context, start DeviceStart) (De
 		Payload: map[string]string{"device_auth_id": start.DeviceAuthID, "user_code": start.UserCode},
 	})
 	if err != nil {
+		var statusErr *deviceStatusError
+		if errors.As(err, &statusErr) {
+			if status, pending := devicePollPendingStatus(statusErr); pending {
+				return DeviceAuthorization{}, status, nil
+			}
+		}
 		return DeviceAuthorization{}, "", err
 	}
 	if err := json.Unmarshal(responseBody, &response); err != nil {
@@ -169,6 +252,34 @@ func (c *OAuthClient) pollDeviceOnce(ctx context.Context, start DeviceStart) (De
 	default:
 		return DeviceAuthorization{}, "", fmt.Errorf("device authorization returned status %q; restart :connect openai", sanitizeOAuthErrorText(response.Status))
 	}
+}
+
+// devicePollPendingStatus reports whether a non-2xx poll answer means "the user
+// has not authorized yet", and whether the server also asked to slow down.
+//
+// The Codex CLI device flow treats HTTP 403 and 404 from the token poll as "the
+// user has not authorized yet" and keeps polling. marginctl mirrors that
+// behavior; it has not been verified against the production service. An RFC 8628
+// style answer (HTTP 400 with error authorization_pending or slow_down) is
+// accepted too because the production contract is unverified. Every other
+// status stays fatal.
+func devicePollPendingStatus(err *deviceStatusError) (string, bool) {
+	code := deviceBodyCode(err.body)
+	switch err.status {
+	case http.StatusForbidden, http.StatusNotFound:
+		if code == devicePollStatusSlowDown {
+			return devicePollStatusSlowDown, true
+		}
+		return devicePollStatusPending, true
+	case http.StatusBadRequest:
+		switch code {
+		case devicePollStatusSlowDown:
+			return devicePollStatusSlowDown, true
+		case "authorization_pending":
+			return devicePollStatusPending, true
+		}
+	}
+	return "", false
 }
 
 func (c *OAuthClient) CompleteDevice(ctx context.Context, authorization DeviceAuthorization) (TokenSet, error) {
@@ -200,7 +311,7 @@ func (c *OAuthClient) postDeviceJSON(ctx context.Context, request deviceJSONRequ
 		return nil, fmt.Errorf("read %s response: %w", request.Action, err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("%s failed: HTTP %d: %s", request.Action, resp.StatusCode, sanitizeOAuthErrorText(string(responseBody)))
+		return nil, &deviceStatusError{action: request.Action, status: resp.StatusCode, body: responseBody}
 	}
 	return responseBody, nil
 }

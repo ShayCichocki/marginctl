@@ -205,7 +205,8 @@ With no config file and no environment key, startup hints at `:setup`. `--versio
 
 Providers: `anthropic` (`/v1/messages`), `openai` and `vercel` (OpenAI-compatible
 `/v1/chat/completions`), and `chatgpt` (OAuth, Responses API). `endpoint` is the full POST URL,
-used verbatim. Default models are in `internal/llm/client.go` (`claude-sonnet-5`,
+used verbatim, except that `chatgpt` accepts only `https://chatgpt.com` or a loopback host
+(`CheckChatGPTEndpoint`). Default models are in `internal/llm/client.go` (`claude-sonnet-5`,
 `gpt-5.6-sol`, `openai/gpt-5.6-sol`); re-check that they are current when you touch that file,
 and keep the README table in sync.
 
@@ -215,18 +216,37 @@ and keep the README table in sync.
   heuristic misses needs a one-line update.
 - **Retries.** `Client.send` retries 429, 500, 502, 503, 529, and connection errors up to
   `maxRetries` times with exponential backoff, honoring `Retry-After` (seconds or HTTP date),
-  all within the single per-call timeout. A cancel or timeout during backoff is reported as
+  all within the one-shot call's single `timeout` deadline. A cancel or timeout during backoff is reported as
   such through `ctxError`, never as the last HTTP status. Streaming requests make a single
   attempt and do not retry rate-limit, server, or connection failures; ChatGPT requests refresh
   credentials and retry once after a 401. ChatGPT one-shot calls retry opening their
   stream (`openResponsesStreamRetrying`) but never restart a partially consumed one.
 - **API.** `Complete` returns `(text, Usage, error)`.
+- **Finish reasons.** `finishCompletion` (`finish.go`) is the one verdict for every provider
+  path, one-shot and stream: refusal, then any abnormal stop reason from the per-provider tables
+  (`ErrTruncated`, `ErrRefused`, or an error naming the reason, including unknown reasons), then
+  empty text, so a response cut off before any text reports truncation. A missing reason counts
+  as normal when the path's terminal marker arrived. Chat Completions also accepts `eos`,
+  `eos_token`, `end_turn`, and `stop_sequence` as normal completion.
 - **Streaming.** Text-result commands (continuity, summarize) use `Client.CompleteStream`
   (`internal/llm/stream.go`), which returns a `<-chan StreamEvent`. The app subscribes through
   `waitForStream` and renders through `results.StreamText`. The stream path is request-ID-gated
-  like the one-shot `ResponseMsg` path, and the producer goroutine selects on `ctx.Done` for
-  every send so a cancelled or superseded stream cannot leak. Diff and voice-guide commands
-  use one-shot `Complete`, because a diff needs the whole text.
+  like the one-shot `ResponseMsg` path, and the producer goroutine gives up every delta send when its context ends, so a cancelled or
+  superseded stream cannot leak. Diff and voice-guide commands use one-shot `Complete`, because
+  a diff needs the whole text. All three providers share one SSE read loop, `readSSE`
+  (`internal/llm/sse.go`), parameterized by a per-provider `sseDecoder` (`anthropicDecoder`,
+  `chatCompletionsDecoder`, `responsesDecoder`) that parses one event into a delta, a last
+  flag, and a verdict (`sseVerdict`: usage, refusal, stop error). `CompleteStream` picks an
+  opener (`openAnthropicStream`, `openChatCompletionsStream`, `openResponsesStream`) and a
+  decoder, and `streamResponse` forwards the deltas and applies `finishCompletion`.
+  Anthropic and Responses streams are read to EOF; the Chat Completions stream stops at
+  `[DONE]`. `timeout` is an idle timeout for streams (`idleWatchdog`): it
+  bounds the wait for the response to start and each gap in the body, resets on every byte read,
+  and pauses while the producer waits on the consumer; `streamDurationCap` (10 minutes) bounds
+  the whole stream. `sendTerminal` always delivers the single terminal event to a consumer that
+  keeps reading; after the caller cancels it waits at most `terminalGrace`. Idle and cap
+  failures are `streamTimeoutError`s (`context.DeadlineExceeded`, label "Timed out"), distinct
+  from a user cancel.
 
 ### ChatGPT OAuth
 
@@ -234,6 +254,9 @@ and keep the README table in sync.
 tokens in marginctl's own auth store (paths in `README.md`) and writes only non-secret
 `provider = "chatgpt"` metadata through `SaveProviderMetadataResult`. Environment provider
 precedence still applies, so `MARGINCTL_LLM_PROVIDER` can block activation until it is unset.
+`CheckChatGPTEndpoint` limits where OAuth credentials go: any other endpoint is a configuration
+error (`configErr`, shown through `UnconfiguredMessage`), the send path and its 401 retry check
+it again, and `:connect` refuses to start while such an endpoint is set.
 
 This path uses the private Codex-style contract at
 `https://chatgpt.com/backend-api/codex/responses`. Never document it as stable public OpenAI
@@ -246,11 +269,27 @@ So `internal/llm/chatgpt.go` has its own request and response code, separate fro
 `openai`/`vercel` Chat Completions path. `newResponsesRequest` builds a `responsesRequest` with
 system `instructions`, a structured `input` message array, `store: false`, and `stream: true`;
 the backend requires streaming, so both entry points consume Responses SSE.
-`completeChatGPT` accumulates the deltas before returning, and `streamChatGPT` forwards them.
-`readResponsesStream` handles `response.output_text.delta`, refusals, `response.completed`,
-`response.incomplete` (reason `content_filter` is a refusal; any other reason, or
-`max_output_tokens` on `response.completed`, is truncated), and
+`completeChatGPT` accumulates the deltas through `readSSE` before returning, and the stream path
+(`openResponsesStream` plus `streamResponse`) forwards them. `responsesDecoder` handles
+`response.output_text.delta`, refusals, `response.completed`,
+`response.incomplete` (no reason or `max_output_tokens` is truncated, `content_filter` is a
+refusal, and any other reason, on `response.completed` too, is an error naming it), and
 `response.failed`, including usage (`usage.{input,output}_tokens`). Both use
-`openOpenAICompatibleStream` for OAuth headers and the 401 refresh retry. `Complete` and
+`withChatGPTRefresh` for the endpoint check and the single 401 refresh retry. `Complete` and
 `CompleteStream` route `chatgpt` to these functions; `openai` and `vercel` keep the Chat
 Completions body unchanged.
+
+Device-code polling treats HTTP 403 and 404 as pending, mirroring the Codex CLI (unverified
+against the production service), and also accepts an RFC 8628 style HTTP 400
+`authorization_pending` or `slow_down`. It honors the server's `interval` and `slow_down` (never
+polling faster than asked), treats other non-2xx statuses as fatal, and stops after 15 minutes
+or on Esc.
+
+Token refresh is single-flight per credential source: it re-reads the store inside the flight,
+runs on its own 30-second context (never the request's), lets each waiter give up on its own
+context, and persists a completed refresh even if the request that triggered it was cancelled. It
+leaves the store alone, and uses what the store holds, when a re-read shows a different refresh
+token than the one it presented (a newer sign-in or refresh replaced it). On `invalid_grant` it
+deletes the store only if a re-read still shows the refresh token it presented. A token response
+without `expires_in` stores no expiry (`TokenSet.ExpiresAt` returns the zero time); such a token
+is refreshed only after a 401.
