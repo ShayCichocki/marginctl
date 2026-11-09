@@ -176,11 +176,8 @@ func (m *Model) saveCommand(arg string, quit, force bool) tea.Cmd {
 // so the buffer/CurrentFile invariant holds and a later :w targets the same
 // file. Used by :w, :wq, and the save-as prompt.
 func (m *Model) saveBufferTo(path string, force bool) error {
-	_, _, previousSwap := m.currentRecoveryIdentity()
-	recoverySwap := ""
-	if m.recovery.present && m.recoveryMatchesCurrent() {
-		recoverySwap = m.recovery.swapPath
-	}
+	oldLive := m.liveSwapPath()
+	offered := m.offeredSwapForCurrent()
 	// Preserve the project's no-symlink policy by validating the path exactly as
 	// entered before canonical identity classification can resolve an alias.
 	if m.project.IsProject {
@@ -234,17 +231,10 @@ func (m *Model) saveBufferTo(path string, force bool) error {
 	m.projectnav.SetCurrentFile(path)
 	m.editor.MarkClean()
 	m.loadedFingerprint = writtenFingerprint
-	// The buffer is now safely on disk — drop the crash-recovery swap so it
-	// can't trigger a spurious recovery prompt next time.
-	if previousSwap != "" {
-		_ = os.Remove(previousSwap)
-	}
-	if recoverySwap != "" && recoverySwap != previousSwap {
-		_ = os.Remove(recoverySwap)
-	}
-	m.lastSwapContent = ""
-	m.lastSwapWritten = false
-	m.recovery = recoveryState{}
+	// The buffer is now safely on disk — drop the live swap and the offered
+	// generation so they can't trigger a spurious recovery prompt next time,
+	// then look for any other pending generation.
+	m.finishSwapsAfterSave(oldLive, offered)
 	// Persist notes with the file so their (possibly shifted) anchors are saved.
 	m.saveNotes()
 	m.setNotice("Saved " + m.project.RelativePath(path))

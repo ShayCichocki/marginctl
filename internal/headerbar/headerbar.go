@@ -13,6 +13,9 @@ type Model struct {
 	Project   string
 	File      string
 	Operation string
+	// Alert is persistent attention text (for example an unresolved recovery
+	// offer). It leads the bar so truncation keeps it.
+	Alert string
 }
 
 func New() Model {
@@ -37,7 +40,11 @@ func (m Model) View() string {
 		Width(m.width).
 		Align(lipgloss.Center)
 
-	parts := []string{m.Title}
+	var parts []string
+	if m.Alert != "" {
+		parts = append(parts, m.Alert)
+	}
+	parts = append(parts, m.Title)
 	if m.Project != "" {
 		parts = append(parts, m.Project)
 	}

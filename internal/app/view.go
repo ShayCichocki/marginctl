@@ -121,7 +121,9 @@ func (m *Model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 	}
 
-	// Header bar
+	// Header bar. The recovery alert is set here, not in updateStatusBar, because
+	// the command-prompt paths return without updating the status bar.
+	m.headerbar.Alert = m.recoveryAlert()
 	header := m.headerbar.View()
 
 	// Prompt edits only change the bottom row. Reuse the expensive pane frame.

@@ -3,8 +3,11 @@ package app
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -23,9 +26,65 @@ type recoveryState struct {
 	canonicalFile string
 	bufferID      string
 	content       string
-	swapPath      string
+	swapPath      string // the offered generation
 	timestamp     time.Time
 	applied       bool
+	base          string // generation-1 path of the buffer this lineage belongs to
+	live          string // path autosave writes; "" when every slot is taken
+	others        int    // offerable generations besides the offered one
+	fullReported  bool   // the "no free slot" error was raised for this lineage
+}
+
+// maxSwapGenerations bounds the numbered swap files kept next to one buffer.
+const maxSwapGenerations = 9
+
+// errSwapSlotsFull is raised once per buffer lineage when an unresolved offer
+// and its pending generations leave autosave nowhere to write.
+var errSwapSlotsFull = errors.New("crash protection paused: too many unresolved recovery versions for this buffer — :recover or :discard them")
+
+// swapGeneration names generation n of the swap at base. Generation 1 is the
+// base path itself; later ones append ".N". A swap for file F is ".F.swp", so
+// no real swap name can end in ".N".
+func swapGeneration(base string, n int) string {
+	if n <= 1 {
+		return base
+	}
+	return base + "." + strconv.Itoa(n)
+}
+
+// isSwapGeneration reports whether p is the base swap or one of its numbered
+// generations.
+func isSwapGeneration(p, base string) bool {
+	if base == "" || p == "" {
+		return false
+	}
+	for n := 1; n <= maxSwapGenerations; n++ {
+		if p == swapGeneration(base, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// firstFreeGeneration returns the lowest generation (2 to max) at base whose
+// path does not exist and is not one of skip. "" means every slot is taken.
+func firstFreeGeneration(base string, skip ...string) string {
+	for n := 2; n <= maxSwapGenerations; n++ {
+		p := swapGeneration(base, n)
+		taken := false
+		for _, s := range skip {
+			if s != "" && p == s {
+				taken = true
+			}
+		}
+		if taken {
+			continue
+		}
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			return p
+		}
+	}
+	return ""
 }
 
 func autosaveTick() tea.Cmd {
@@ -94,28 +153,62 @@ func (m *Model) currentRecoveryIdentity() (file, id, path string) {
 	return "", m.unnamedBufferID, unnamedSwapPath(m.unnamedBufferID)
 }
 
+// liveSwapPath is the file autosave writes for the current buffer. It is never
+// the offered generation. "" means there is nowhere safe to write or delete.
+func (m *Model) liveSwapPath() string {
+	_, _, base := m.currentRecoveryIdentity()
+	if base == "" {
+		return ""
+	}
+	if m.recovery.base == base {
+		return m.recovery.live
+	}
+	// The lineage is unknown (state reset or injected). With no offer the base
+	// swap is the live one, as it always was; with an offer, touch nothing.
+	if !m.recovery.present {
+		return base
+	}
+	return ""
+}
+
 func (m *Model) writeSwap() {
 	if m.project == nil || !m.editor.Dirty {
 		return
 	}
-	// Never overwrite an unresolved crash artifact with edits made while the
-	// recovery prompt is still awaiting an explicit decision.
-	if m.recovery.present && !m.recovery.applied {
+	file, id, base := m.currentRecoveryIdentity()
+	if base == "" {
+		return
+	}
+	if m.recovery.base != base {
+		if m.recovery.present && m.recoveryMatchesCurrent() {
+			// An offer for this very buffer without lineage bookkeeping: adopt it.
+			m.recovery.base = base
+			m.recovery.live = firstFreeGeneration(base, m.recovery.swapPath)
+			m.recovery.others = 0
+		} else {
+			m.recovery = scanSwaps(file, id, base, "")
+		}
+		m.lastSwapContent, m.lastSwapWritten = "", false
+	}
+	// An unresolved crash artifact is never overwritten: while an offer is
+	// pending, autosave writes to its own numbered generation instead.
+	live := m.recovery.live
+	if live == "" {
+		if !m.recovery.fullReported {
+			m.recovery.fullReported = true
+			m.err = errSwapSlotsFull
+		}
 		return
 	}
 	content := m.editor.Content()
 	if m.lastSwapWritten && content == m.lastSwapContent {
 		return
 	}
-	_, _, sp := m.currentRecoveryIdentity()
-	if sp == "" {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(sp), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(live), 0700); err != nil {
 		m.err = err
 		return
 	}
-	if err := fsutil.WriteFilePrivate(sp, []byte(content)); err != nil {
+	if err := fsutil.WriteFilePrivate(live, []byte(content)); err != nil {
 		m.err = err
 		return
 	}
@@ -123,18 +216,127 @@ func (m *Model) writeSwap() {
 	m.lastSwapWritten = true
 }
 
+// removeSwap runs when the buffer's content has reached disk through a save.
+// It removes the buffer's live swap and the offered generation when it belongs
+// to this buffer, then looks for the next pending generation.
 func (m *Model) removeSwap() {
-	_, _, sp := m.currentRecoveryIdentity()
-	if sp != "" {
-		_ = os.Remove(sp)
+	m.finishSwapsAfterSave(m.liveSwapPath(), m.offeredSwapForCurrent())
+}
+
+// offeredSwapForCurrent returns the offered generation when it belongs to the
+// current buffer.
+func (m *Model) offeredSwapForCurrent() string {
+	if m.recovery.present && m.recoveryMatchesCurrent() {
+		return m.recovery.swapPath
 	}
-	m.lastSwapContent = ""
-	m.lastSwapWritten = false
-	m.recovery = recoveryState{}
+	return ""
+}
+
+// finishSwapsAfterSave deletes the swaps a save has made obsolete and rescans
+// for the buffer's current identity, which after a save-as is the new path.
+func (m *Model) finishSwapsAfterSave(oldLive, offered string) {
+	if oldLive != "" {
+		_ = os.Remove(oldLive)
+	}
+	if offered != "" && offered != oldLive {
+		_ = os.Remove(offered)
+	}
+	m.lastSwapContent, m.lastSwapWritten = "", false
+	m.rescanRecovery()
+}
+
+// removeLiveSwap is the quit path: it removes only this session's own swap and
+// never an unresolved generation.
+func (m *Model) removeLiveSwap() {
+	live := m.liveSwapPath()
+	if live != "" && live != m.recovery.swapPath {
+		_ = os.Remove(live)
+	}
+	m.lastSwapContent, m.lastSwapWritten = "", false
+}
+
+// rescanRecovery refreshes the offer for the current buffer, keeping the live
+// swap path fixed and out of the offerable set.
+func (m *Model) rescanRecovery() {
+	file, id, base := m.currentRecoveryIdentity()
+	if base == "" {
+		m.recovery = recoveryState{}
+		return
+	}
+	keep := ""
+	if m.recovery.base == base {
+		keep = m.recovery.live
+	}
+	next := scanSwaps(file, id, base, keep)
+	if keep != "" {
+		next.live = keep
+	}
+	m.recovery = next
+}
+
+// recoveryAlert is the persistent header text for an unresolved offer.
+func (m *Model) recoveryAlert() string {
+	if !m.recovery.present || m.recovery.applied || !m.recoveryMatchesCurrent() {
+		return ""
+	}
+	alert := "RECOVERY PENDING — :recover or :discard"
+	if m.recovery.others > 0 {
+		alert += fmt.Sprintf(" (%d more)", m.recovery.others)
+	}
+	return alert
+}
+
+// scanSwaps finds the offerable swap generations of one buffer. The lowest
+// numbered one is offered so the original crash artifact comes first. exclude
+// is the live swap, which is never offered and never counted as free. Every
+// slot is checked with Lstat: a swap must be a regular file we wrote, and a
+// symlink planted at a slot is never followed.
+func scanSwaps(canonical, id, base, exclude string) recoveryState {
+	rec := recoveryState{canonicalFile: canonical, bufferID: id, base: base}
+	if base == "" {
+		return rec
+	}
+	free := ""
+	for n := 1; n <= maxSwapGenerations; n++ {
+		p := swapGeneration(base, n)
+		info, err := os.Lstat(p)
+		if err != nil {
+			if os.IsNotExist(err) && n >= 2 && p != exclude && free == "" {
+				free = p
+			}
+			continue
+		}
+		if p == exclude || !info.Mode().IsRegular() {
+			continue
+		}
+		// Generation 1 older than the manuscript was superseded by a save.
+		// Later generations only exist beside an unresolved offer, and their
+		// mtime says nothing about whether they are still needed.
+		if n == 1 && canonical != "" {
+			if fileInfo, err := os.Stat(canonical); err == nil && info.ModTime().Before(fileInfo.ModTime()) {
+				continue
+			}
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if rec.present {
+			rec.others++
+			continue
+		}
+		rec.present, rec.content, rec.swapPath, rec.timestamp = true, string(data), p, info.ModTime()
+	}
+	if rec.present {
+		rec.live = free
+	} else {
+		rec.live = base
+	}
+	return rec
 }
 
 func detectRecovery(file, id string) recoveryState {
-	var sp string
+	var base string
 	canonical := ""
 	if file != "" {
 		fp, err := fsutil.FileFingerprint(file)
@@ -142,35 +344,19 @@ func detectRecovery(file, id string) recoveryState {
 			return recoveryState{}
 		}
 		canonical = fp.CanonicalPath
-		sp = swapPath(canonical)
+		base = swapPath(canonical)
 	} else {
-		sp = unnamedSwapPath(id)
+		base = unnamedSwapPath(id)
 	}
-	if sp == "" {
+	if base == "" {
 		return recoveryState{}
 	}
-	// Lstat (not Stat): a swap sidecar must be a regular file we wrote. A symlink
-	// planted at the swap path (e.g. in a cloned project) must never be followed
-	// into an arbitrary file and loaded as "recovered" manuscript content.
-	info, err := os.Lstat(sp)
-	if err != nil || !info.Mode().IsRegular() {
-		return recoveryState{}
-	}
-	if canonical != "" {
-		if fileInfo, err := os.Stat(canonical); err == nil && info.ModTime().Before(fileInfo.ModTime()) {
-			return recoveryState{}
-		}
-	}
-	data, err := os.ReadFile(sp)
-	if err != nil {
-		return recoveryState{}
-	}
-	return recoveryState{present: true, canonicalFile: canonical, bufferID: id, content: string(data), swapPath: sp, timestamp: info.ModTime()}
+	return scanSwaps(canonical, id, base, "")
 }
 
 func (m *Model) recoveryMatchesCurrent() bool {
 	file, id, sp := m.currentRecoveryIdentity()
-	return m.recovery.present && m.recovery.canonicalFile == file && m.recovery.bufferID == id && m.recovery.swapPath == sp
+	return m.recovery.present && m.recovery.canonicalFile == file && m.recovery.bufferID == id && isSwapGeneration(m.recovery.swapPath, sp)
 }
 
 // recoverSwap restores crash-recovered swap contents into the buffer, leaving it
@@ -188,6 +374,27 @@ func (m *Model) recoverSwap() tea.Cmd {
 		m.setErrorNotice("Recovery already applied — :w to save or :discard to delete")
 		return nil
 	}
+	retained := false
+	if m.editor.Dirty {
+		// Applying the offer replaces the buffer, and the live swap would be
+		// overwritten with the recovered text on the next tick. Flush the
+		// current edits first and keep that file as another recovery version.
+		const refused = "Recovery refused: could not keep your current unsaved edits in a swap file"
+		m.writeSwap()
+		if !m.lastSwapWritten || m.lastSwapContent != m.editor.Content() {
+			m.setErrorNotice(refused)
+			return nil
+		}
+		next := firstFreeGeneration(m.recovery.base, m.recovery.live, m.recovery.swapPath)
+		if next == "" {
+			m.setErrorNotice(refused + " (no free recovery slot)")
+			return nil
+		}
+		m.recovery.others++
+		m.recovery.live = next
+		m.lastSwapContent, m.lastSwapWritten = "", false
+		retained = true
+	}
 	orig, _ := m.project.ReadFile(m.project.CurrentFile)
 	if m.project.CurrentFile == "" {
 		orig = ""
@@ -196,11 +403,15 @@ func (m *Model) recoverSwap() tea.Cmd {
 	m.parseOutlineNow(m.editor.Content())
 	m.bufferGen++
 	m.recovery.applied = true
-	m.setNotice("Recovered unsaved changes — :w to save, u to undo")
+	notice := "Recovered unsaved changes — :w to save, u to undo"
+	if retained {
+		notice += "; your earlier unsaved edits are kept as another recovery version"
+	}
+	m.setNotice(notice)
 	return nil
 }
 
-// discardRecovery deletes the recovered swap file and dismisses the offer.
+// discardRecovery deletes the offered swap generation and moves on to the next.
 func (m *Model) discardRecovery() tea.Cmd {
 	if !m.recovery.present {
 		m.setErrorNotice("No recovery available")
@@ -210,7 +421,17 @@ func (m *Model) discardRecovery() tea.Cmd {
 		m.setErrorNotice("Recovery belongs to a different buffer; refusing to discard")
 		return nil
 	}
-	m.removeSwap()
-	m.setNotice("Discarded recovery")
+	// Only the offered generation goes. The live swap holds this session's own
+	// edits and stays until a save or quit.
+	if err := os.Remove(m.recovery.swapPath); err != nil && !os.IsNotExist(err) {
+		m.err = err
+		return nil
+	}
+	m.rescanRecovery()
+	if m.recovery.present {
+		m.setNotice("Discarded recovery — another recovery version is pending: :recover or :discard")
+	} else {
+		m.setNotice("Discarded recovery")
+	}
 	return nil
 }

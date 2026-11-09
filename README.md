@@ -350,8 +350,14 @@ model. Set `model` in the config file to change the default.
 
 - **Crash recovery.** While a file has unsaved changes, marginctl writes them to a hidden swap
   file (`.<name>.swp`) every two seconds. After a crash, reopening the file offers `:recover` or
-  `:discard`. Unnamed buffers are recovered too: start marginctl without a path, run `:recover`,
-  and save with `:w <path>`.
+  `:discard`, and the header shows `RECOVERY PENDING` until you choose. Until then the crash copy
+  is left exactly as it is, and your new edits are written every two seconds to a separate swap
+  (`.<name>.swp.2`, `.swp.3`, and so on), so a second crash loses neither. When several versions
+  are waiting, the oldest is offered first and the header shows how many more there are.
+  `:discard` it, or `:recover` it and save with `:w`, and the next one is offered. If you have
+  edited the buffer, `:recover` keeps those edits as another recovery version. Saving the file
+  with `:w` resolves the offered version; `:q` and `:q!` keep it. Unnamed buffers are recovered
+  too: start marginctl without a path, run `:recover`, and save with `:w <path>`.
 - **External-change detection.** If the file changed on disk since you opened it, `:w` refuses
   to overwrite it. Use `:w!` to overwrite anyway. `:w <path>` also refuses to replace an
   existing file unless you use `:w! <path>`.

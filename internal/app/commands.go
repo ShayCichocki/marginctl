@@ -95,11 +95,9 @@ func (m *Model) quitCmd() tea.Cmd {
 		return nil
 	}
 	m.saveSession()
-	// An unresolved recovery offer survives an ordinary quit. Only an
-	// explicit discard/force-quit or a successful save removes it.
-	if !m.recovery.present {
-		m.removeSwap()
-	}
+	// An unresolved recovery offer survives every quit. Only :discard or a
+	// save removes it; a quit removes just this session's own swap.
+	m.removeLiveSwap()
 	return tea.Quit
 }
 
@@ -114,10 +112,11 @@ func (m *Model) chapterOverlay() (path, content string) {
 	return m.project.CurrentFile, m.editor.Content()
 }
 
-// cmdForceQuit is an intentional discard, so it drops the swap too.
+// cmdForceQuit discards this session's edits, so it drops the session's own
+// swap. It never touches an unresolved crash artifact.
 func (m *Model) cmdForceQuit(_, _ string) tea.Cmd {
 	m.saveSession()
-	m.removeSwap()
+	m.removeLiveSwap()
 	return tea.Quit
 }
 
@@ -298,7 +297,7 @@ func (m *Model) executeRegisteredCommand(id string) (tea.Model, tea.Cmd) {
 	// Handle special results
 	if result.Type == command.ResultText && result.Content == "__QUIT__" {
 		m.saveSession()
-		m.removeSwap()
+		m.removeLiveSwap()
 		return m, tea.Quit
 	}
 

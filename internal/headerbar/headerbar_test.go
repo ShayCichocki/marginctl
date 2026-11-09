@@ -13,3 +13,14 @@ func TestViewSanitizesTitle(t *testing.T) {
 		t.Fatalf("view retained terminal controls: %q", view)
 	}
 }
+
+func TestViewAlertLeadsAndSurvivesTruncation(t *testing.T) {
+	m := New()
+	m.Alert = "RECOVERY PENDING"
+	m.Project = strings.Repeat("project", 10)
+	m.File = strings.Repeat("chapter", 10)
+	m.SetWidth(30)
+	if view := m.View(); !strings.HasPrefix(strings.TrimSpace(view), "RECOVERY PENDING") {
+		t.Fatalf("alert is not leading the truncated header: %q", view)
+	}
+}
