@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
@@ -60,6 +61,21 @@ func (p *Project) RenameChapter(path, name string) (ChapterMove, error) {
 	return p.moveChapter(ch.Path, filepath.Join(filepath.Dir(ch.Path), prefix+title+".md"))
 }
 
+// requireFreeChapterName returns os.ErrExist when the chapter body or its notes
+// sidecar already exists at path. An orphan sidecar (one whose body is gone)
+// would otherwise be adopted by, overwritten for, or deleted with the new
+// chapter.
+func requireFreeChapterName(path string) error {
+	for _, candidate := range []string{path, chapterNotesPath(path)} {
+		if _, err := os.Lstat(candidate); err == nil {
+			return os.ErrExist
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // DuplicateChapter copies a chapter and its notes immediately after the source,
 // then normalizes ordering prefixes transactionally. It returns every rename
 // performed (the duplicate plus any renumbered existing chapters).
@@ -78,10 +94,8 @@ func (p *Project) DuplicateChapter(path, name string) ([]ChapterMove, error) {
 	tmp := filepath.Join(filepath.Dir(ch.Path), title+".md")
 	// Never overwrite an existing file (for example an unprefixed chapter added
 	// by hand): the failure cleanup below would otherwise delete it too.
-	if _, statErr := os.Lstat(tmp); statErr == nil {
-		return nil, os.ErrExist
-	} else if !os.IsNotExist(statErr) {
-		return nil, statErr
+	if err = requireFreeChapterName(tmp); err != nil {
+		return nil, err
 	}
 	data, err := fsutil.ReadFileUnderRoot(p.Root, ch.Path)
 	if err != nil {
@@ -106,8 +120,10 @@ func (p *Project) DuplicateChapter(path, name string) ([]ChapterMove, error) {
 	p.chapters[idx+1] = FileEntry{Name: filepath.Base(tmp), Path: tmp}
 	moves, err := p.normalizeOrder()
 	if err != nil {
-		_ = os.Remove(tmp)
-		_ = os.Remove(chapterNotesPath(tmp))
+		if !renumberLeftFiles(err) {
+			_ = os.Remove(tmp)
+			_ = os.Remove(chapterNotesPath(tmp))
+		}
 		p.resyncChapters()
 		return nil, err
 	}
@@ -133,10 +149,8 @@ func (p *Project) InsertChapter(index int, name string) ([]ChapterMove, error) {
 		index = len(p.chapters)
 	}
 	tmp := filepath.Join(p.Root, "chapters", title+".md")
-	if _, statErr := os.Lstat(tmp); statErr == nil {
-		return nil, os.ErrExist
-	} else if !os.IsNotExist(statErr) {
-		return nil, statErr
+	if err = requireFreeChapterName(tmp); err != nil {
+		return nil, err
 	}
 	if err = fsutil.WriteFileUnderRoot(p.Root, tmp, []byte("# "+title+"\n\n"), 0644, false); err != nil {
 		return nil, err
@@ -146,7 +160,9 @@ func (p *Project) InsertChapter(index int, name string) ([]ChapterMove, error) {
 	p.chapters[index] = FileEntry{Name: filepath.Base(tmp), Path: tmp}
 	moves, err := p.normalizeOrder()
 	if err != nil {
-		_ = os.Remove(tmp)
+		if !renumberLeftFiles(err) {
+			_ = os.Remove(tmp)
+		}
 		p.resyncChapters()
 		return nil, err
 	}
@@ -191,62 +207,237 @@ func (p *Project) ReorderChapter(path string, index int) ([]ChapterMove, error) 
 // reported to the caller.
 func (p *Project) resyncChapters() { _ = p.refreshChapters() }
 
+// stagingPrefix starts the temporary names a renumber gives chapter bodies.
+// A notes sidecar staged with a body gets the extra leading dot that
+// chapterNotesPath adds.
+const stagingPrefix = ".marginctl-order-"
+
+// RenumberError reports a failed renumber. Stranded lists files the rollback
+// could not return to their original names; when it is empty, every file is
+// back where it started.
+type RenumberError struct {
+	Cause        error
+	Stranded     []StrandedFile
+	RollbackErrs []error
+}
+
+// StrandedFile is a file left under a name other than its original one. Both
+// fields are full paths; Error prints base names.
+type StrandedFile struct{ Current, Original string }
+
+func (e *RenumberError) Error() string {
+	if len(e.Stranded) == 0 {
+		return "chapter renumber failed and was undone: " + e.Cause.Error()
+	}
+	parts := make([]string, len(e.Stranded))
+	var staged, other []string
+	for i, s := range e.Stranded {
+		parts[i] = fmt.Sprintf("%s (originally %s)", filepath.Base(s.Current), filepath.Base(s.Original))
+		// Reopening restores only files still under a staging name, and only
+		// once their original name is free.
+		if base := filepath.Base(s.Current); isStagingName(base) {
+			staged = append(staged, base)
+		} else {
+			other = append(other, filepath.Base(s.Current))
+		}
+	}
+	advice := "rename them by hand"
+	switch {
+	case len(staged) > 0 && len(other) == 0:
+		advice = "reopen the project to restore them, or rename them by hand"
+	case len(staged) > 0:
+		advice = fmt.Sprintf("rename %s by hand first, then reopen the project to restore %s", strings.Join(other, ", "), strings.Join(staged, ", "))
+	}
+	msg := fmt.Sprintf("chapter renumber failed: %v; could not move back %s; their text is intact: %s",
+		e.Cause, strings.Join(parts, ", "), advice)
+	if len(e.RollbackErrs) > 0 {
+		errs := make([]string, len(e.RollbackErrs))
+		for i, re := range e.RollbackErrs {
+			errs[i] = re.Error()
+		}
+		msg += "; rollback errors: " + strings.Join(errs, "; ")
+	}
+	return strings.ReplaceAll(msg, "\n", " ")
+}
+
+func (e *RenumberError) Unwrap() error { return e.Cause }
+
+// renumberLeftFiles reports whether err says a rollback left files under
+// staging names. Callers must not delete anything in that case.
+func renumberLeftFiles(err error) bool {
+	var re *RenumberError
+	return errors.As(err, &re) && len(re.Stranded) > 0
+}
+
+// isStagingName reports whether name is one a renumber stages files under,
+// for a chapter or its hidden notes sidecar.
+func isStagingName(name string) bool {
+	return strings.HasPrefix(name, stagingPrefix) || strings.HasPrefix(name, "."+stagingPrefix)
+}
+
+// stagingLeftovers returns, sorted, every name in dir that a renumber staged
+// and never committed or rolled back.
+func stagingLeftovers(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		name := e.Name()
+		if isStagingName(name) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// renameNoReplace renames from to to and refuses when to already exists. The
+// check and the rename are not atomic: this stops marginctl from renaming onto
+// its own files, not another process racing in the same directory.
+func renameNoReplace(from, to string) error {
+	if _, err := os.Lstat(to); err == nil {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: os.ErrExist}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(from, to)
+}
+
+func (p *Project) renumberRename(phase, from, to string) error {
+	if p.renameFault != nil {
+		if err := p.renameFault(phase, from, to); err != nil {
+			return err
+		}
+	}
+	return renameNoReplace(from, to)
+}
+
+// renumberFile is one file in a renumber: a chapter body or its notes sidecar.
+// at is where the file is now (old, tmp, or final).
+type renumberFile struct{ old, tmp, final, at string }
+
+// normalizeOrder renames every chapter (and its notes sidecar) to the
+// %03d_title.md name for its position. Each file is staged under a temporary
+// name first, then committed to its final name. Every rename refuses to replace
+// an existing path, and a failure moves committed files back to their staging
+// names before returning everything to the original names, so no step can land
+// on a path that holds another file.
 func (p *Project) normalizeOrder() ([]ChapterMove, error) {
-	type staged struct{ old, tmp, final string }
-	items := make([]staged, len(p.chapters))
+	dir := filepath.Join(p.Root, "chapters")
+	left, err := stagingLeftovers(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(left) > 0 {
+		return nil, fmt.Errorf("chapters/ still holds files from an interrupted renumber (%s); reopen the project to restore them, or rename them by hand", strings.Join(left, ", "))
+	}
+	var files []renumberFile
+	moves := make([]ChapterMove, len(p.chapters))
 	for i, ch := range p.chapters {
 		title := chapterPrefixRe.ReplaceAllString(strings.TrimSuffix(ch.Name, ".md"), "")
-		items[i] = staged{ch.Path, filepath.Join(filepath.Dir(ch.Path), fmt.Sprintf(".marginctl-order-%d-%s", i, ch.Name)), filepath.Join(filepath.Dir(ch.Path), fmt.Sprintf("%03d_%s.md", i+1, title))}
-		if _, err := os.Stat(items[i].final); err == nil && !samePath(items[i].final, ch.Path) {
-			// Existing chapter targets are safe because every chapter is staged first.
-			found := false
-			for _, x := range p.chapters {
-				found = found || samePath(x.Path, items[i].final)
-			}
-			if !found {
-				return nil, os.ErrExist
-			}
+		d := filepath.Dir(ch.Path)
+		tmp := filepath.Join(d, fmt.Sprintf("%s%d-%s", stagingPrefix, i, ch.Name))
+		final := filepath.Join(d, fmt.Sprintf("%03d_%s.md", i+1, title))
+		moves[i] = ChapterMove{ch.Path, final}
+		// A final name that is not one of our chapters is somebody else's file.
+		if _, err := os.Lstat(final); err == nil && !p.isChapterPath(final) {
+			return nil, fmt.Errorf("%w: %s", os.ErrExist, filepath.Base(final))
+		}
+		finalNotes := chapterNotesPath(final)
+		if _, err := os.Lstat(finalNotes); err == nil && !p.isChapterNotesPath(finalNotes) {
+			return nil, fmt.Errorf("%w: %s", os.ErrExist, filepath.Base(finalNotes))
+		}
+		files = append(files, renumberFile{ch.Path, tmp, final, ch.Path})
+		if _, err := os.Lstat(chapterNotesPath(ch.Path)); err == nil {
+			files = append(files, renumberFile{chapterNotesPath(ch.Path), chapterNotesPath(tmp), finalNotes, chapterNotesPath(ch.Path)})
 		}
 	}
-	stagedCount := 0
-	for i := range items {
-		if err := renamePair(items[i].old, items[i].tmp); err != nil {
-			for j := stagedCount - 1; j >= 0; j-- {
-				_ = renamePair(items[j].tmp, items[j].old)
+	rollback := func(cause error) error {
+		var errs []error
+		// Phase A: committed files go back to their staging names, which were
+		// vacated at commit and cannot equal any final name.
+		for k := len(files) - 1; k >= 0; k-- {
+			f := &files[k]
+			if f.at != f.final {
+				continue
 			}
-			return nil, err
+			if err := p.renumberRename("rollback", f.final, f.tmp); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			f.at = f.tmp
 		}
-		stagedCount++
-	}
-	committed := 0
-	for i := range items {
-		if err := renamePair(items[i].tmp, items[i].final); err != nil {
-			for j := committed - 1; j >= 0; j-- {
-				_ = renamePair(items[j].final, items[j].old)
+		// Phase B: every original name was vacated at staging, and no file of
+		// ours sits on a final name any more.
+		for k := len(files) - 1; k >= 0; k-- {
+			f := &files[k]
+			if f.at != f.tmp {
+				continue
 			}
-			for j := i; j < len(items); j++ {
-				_ = renamePair(items[j].tmp, items[j].old)
+			if err := p.renumberRename("rollback", f.tmp, f.old); err != nil {
+				errs = append(errs, err)
+				continue
 			}
-			return nil, err
+			f.at = f.old
 		}
-		committed++
+		re := &RenumberError{Cause: cause, RollbackErrs: errs}
+		for _, f := range files {
+			if f.at != f.old {
+				re.Stranded = append(re.Stranded, StrandedFile{Current: f.at, Original: f.old})
+			}
+		}
+		return re
 	}
-	moves := make([]ChapterMove, len(items))
-	for i, x := range items {
-		moves[i] = ChapterMove{x.old, x.final}
+	for k := range files {
+		f := &files[k]
+		if err := p.renumberRename("stage", f.old, f.tmp); err != nil {
+			return nil, rollback(err)
+		}
+		f.at = f.tmp
+	}
+	for k := range files {
+		f := &files[k]
+		if err := p.renumberRename("commit", f.tmp, f.final); err != nil {
+			return nil, rollback(err)
+		}
+		f.at = f.final
 	}
 	_ = p.refreshChapters()
 	return moves, nil
 }
 
+func (p *Project) isChapterPath(path string) bool {
+	for _, x := range p.chapters {
+		if samePath(x.Path, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Project) isChapterNotesPath(path string) bool {
+	for _, x := range p.chapters {
+		if samePath(chapterNotesPath(x.Path), path) {
+			return true
+		}
+	}
+	return false
+}
+
 func renamePair(old, next string) error {
-	if err := os.Rename(old, next); err != nil {
+	if err := renameNoReplace(old, next); err != nil {
 		return err
 	}
 	oldNotes, nextNotes := chapterNotesPath(old), chapterNotesPath(next)
-	if _, err := os.Stat(oldNotes); err == nil {
-		if err = os.Rename(oldNotes, nextNotes); err != nil {
-			if rbErr := os.Rename(next, old); rbErr != nil {
+	if _, err := os.Lstat(oldNotes); err == nil {
+		if err = renameNoReplace(oldNotes, nextNotes); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				// Name the hidden file: the navigator does not show it.
+				err = fmt.Errorf("%w: hidden notes file %s", os.ErrExist, filepath.Base(nextNotes))
+			}
+			if rbErr := renameNoReplace(next, old); rbErr != nil {
 				// The chapter body is now split from its sidecar; say so.
 				return errors.Join(err, fmt.Errorf("rollback of %s failed: %w", filepath.Base(next), rbErr))
 			}

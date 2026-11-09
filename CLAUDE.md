@@ -100,8 +100,23 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   `fsutil.ContainedPath`. Chapter and category directory names pass through
   `fsutil.SanitizeName`. State entry filenames are `state.Slug` output, checked with
   `fsutil.PlainName`; the real name is kept in the entry's `# ` heading.
+- Chapter renumbering (`normalizeOrder`) stages every chapter and notes sidecar under
+  `.marginctl-order-<i>-<name>` (sidecar `..marginctl-order-<i>-<name>.notes.json`), renames
+  only with `renameNoReplace`, and refuses to start while staging files are left over.
+  Rollback moves committed files back to their staging names before restoring original names;
+  a `RenumberError` names any file it could not restore, and callers never delete files after
+  an incomplete rollback. Opening or refreshing a project (`RecoverInterruptedRenumber`,
+  called only from `OpenPath` and `tryRefreshProjectNav`, never from `Project.Open`) restores
+  leftover staging files whose original name is free and unclaimed, never overwrites or
+  deletes, and reports the rest in a notification. Chapter moves (archive, trash, restore,
+  rename) share `renamePair`, so they also refuse, naming the hidden notes file, when a stray
+  `.<name>.notes.json` already sits at the destination.
 - Saves preserve existing file modes, use an atomic rename plus a directory sync, and compare
-  strong fingerprints. Private sidecars and credential stores use `0600`.
+  strong fingerprints. Private sidecars, the compile record, and credential stores use `0600`.
+- `:Compile` replaces an existing `manuscript.md` only when its SHA-256 matches
+  `.manuscript.md.compile.json` (written `0600` after each compile). A missing, unreadable, or
+  mismatched record refuses with `CompileRefusedError`; `:Compile!`
+  (`CompileIntent{Force: true}`) overwrites and keeps the `.bak`.
 - Crash-recovery swaps never overwrite or delete an unresolved recovery artifact. Only
   `:discard`, or a save of the file the offer belongs to, removes the offered generation; a
   save-as to another path leaves it. While an offer is

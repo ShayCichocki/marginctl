@@ -233,7 +233,8 @@ from the filename.
 | `:ChapterTrash` | Move the current chapter to `.trash/chapters/` |
 | `:ChapterRestore <path>` | Restore a chapter by its project-relative path, such as `.trash/chapters/003_Draft.md` |
 | `:WordCount` | Show total and per-chapter word counts |
-| `:Compile` | Join all chapters, in order, into `manuscript.md` |
+| `:Compile` | Join all chapters, in order, into `manuscript.md`; refuses to replace a `manuscript.md` it did not write |
+| `:Compile!` | Compile and replace `manuscript.md` even if you wrote or edited it (keeps `manuscript.md.bak`) |
 | `:search <text>` | Search all chapters and list matches as `chapter:line` |
 | `:replace old/new` | Replace text across all chapters |
 
@@ -241,8 +242,13 @@ Commands that create, move, or rename chapters require saved changes, and they m
 chapter's notes with it. Trash is used instead of permanent deletion.
 
 Word count and compile include unsaved changes in the current chapter, and compile keeps a
-`.bak` of the previous `manuscript.md`. Search and replace read the chapter files on disk, so
-save first (`:w`) to include your latest changes.
+`.bak` of the previous `manuscript.md`. marginctl records a hash of each compiled
+`manuscript.md` in the hidden file `.manuscript.md.compile.json`, and `:Compile` replaces only
+that unchanged output. If `manuscript.md` is your own file or you edited it, `:Compile` stops
+and says so: rename your file, or run `:Compile!` to replace it. A `manuscript.md` compiled by
+marginctl 1.0.0 has no record, so the first `:Compile` after upgrading asks for `:Compile!`
+once. Search and replace read the chapter files on disk, so save first (`:w`) to include your
+latest changes.
 
 `:search` ignores case. `:replace` matches exact, case-sensitive text and requires saved
 changes. It shows the match count and waits for `y` before changing any file. It does not create
@@ -375,7 +381,14 @@ model. Set `model` in the config file to change the default.
   save cannot leave a truncated file. Saving over an existing file keeps a `.bak` copy of the
   previous version.
 - **Safe chapter changes.** Archive and trash keep chapters inside the project instead of
-  deleting them.
+  deleting them. Reorder, insert, and duplicate rename chapters as one change: if a rename
+  fails, every chapter and notes file goes back to its original name, and marginctl names any
+  file it could not move back. If marginctl stops in the middle of one, the next time the
+  project opens it puts chapters back under their original names when those names are free,
+  and lists any file it left under a hidden `.marginctl-order-` name.
+- **Your `manuscript.md` is safe.** `:Compile` replaces `manuscript.md` only when it is exactly
+  what the last `:Compile` wrote. Use `:Compile!` to replace it anyway; the old file is kept as
+  `manuscript.md.bak`.
 
 ## Configuration
 

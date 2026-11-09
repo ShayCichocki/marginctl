@@ -362,12 +362,13 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 		pg, fg := m.nextFSGeneration()
 		root := m.project.Root
 		op, oc := m.chapterOverlay()
+		force := v.Force
 		return m, fsCommand(pg, fg, "compile", func() (any, error) {
 			p := project.New()
 			if err := p.Open(root); err != nil {
 				return nil, err
 			}
-			return p.CompileToFileWithOverlay(op, oc)
+			return p.CompileToFileWithOverlay(op, oc, force)
 		})
 	case command.HelpIntent:
 		m.showResult(command.Result{Type: command.ResultText, Content: m.helpText()})

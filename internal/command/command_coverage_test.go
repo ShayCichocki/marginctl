@@ -57,7 +57,7 @@ func TestRegistryExecuteNeverPanicsAcrossContexts(t *testing.T) {
 
 func TestProjectOnlyCommandsGuardIsProject(t *testing.T) {
 	r := defaultRegistry()
-	for _, id := range []string{"chapter.new", "chapter.list", "manuscript.wordcount", "manuscript.compile", "state.init", "state.show"} {
+	for _, id := range []string{"chapter.new", "chapter.list", "manuscript.wordcount", "manuscript.compile", "manuscript.compile-force", "state.init", "state.show"} {
 		res := r.Get(id).Execute(&Context{HasState: true})
 		if res.Type != ResultError || !strings.Contains(res.Content, "project") {
 			t.Errorf("%s outside project = %+v", id, res)

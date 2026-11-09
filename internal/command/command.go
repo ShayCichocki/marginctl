@@ -93,7 +93,7 @@ type (
 	PromptIntent          struct{ Kind string }
 	PaneIntent            struct{ Mode string }
 	QuitIntent            struct{ Force bool }
-	CompileIntent         struct{}
+	CompileIntent         struct{ Force bool }
 	WordCountIntent       struct{}
 	HelpIntent            struct{}
 	SetupIntent           struct{}
@@ -381,6 +381,20 @@ func (r *Registry) RegisterDefaults() {
 				return Result{Type: ResultError, Content: "Not in a project"}
 			}
 			return Result{Type: ResultNone, Intent: CompileIntent{}}
+		},
+	})
+
+	r.Register(Command{
+		ID:          "manuscript.compile-force",
+		Name:        "Compile Manuscript (overwrite)",
+		Description: "Compile and replace a manuscript.md that :Compile did not write (keeps a .bak)",
+		Category:    "Manuscript",
+		Modes:       []int{ModeNormal},
+		Execute: func(ctx *Context) Result {
+			if !ctx.IsProject {
+				return Result{Type: ResultError, Content: "Not in a project"}
+			}
+			return Result{Type: ResultNone, Intent: CompileIntent{Force: true}}
 		},
 	})
 

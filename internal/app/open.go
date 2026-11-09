@@ -44,6 +44,7 @@ func (m *Model) OpenPath(path string) error {
 	if err := staged.project.Open(path); err != nil {
 		return err
 	}
+	staged.recoverInterruptedRenumber()
 
 	// Set up project navigator if this is a project
 	if staged.project.IsProject {
@@ -161,6 +162,7 @@ func (m *Model) refreshProjectNav() {
 // tryRefreshProjectNav is refreshProjectNav that returns the error instead of
 // recording it, for callers where a refresh failure must not read as their own.
 func (m *Model) tryRefreshProjectNav() error {
+	m.recoverInterruptedRenumber()
 	if err := m.project.Refresh(); err != nil {
 		return err
 	}
