@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -335,28 +336,31 @@ func TestLLMCommandStartsFromItsDefinition(t *testing.T) {
 			_ = m.executeCommand(d.Verb) // the returned request is deliberately not run
 			defer m.cancelLLM()
 
-			if !m.llmLoading {
+			if !m.llmReq.loading {
 				t.Fatalf(":%s did not start a request; notice=%q", d.Verb, m.notice)
 			}
 			if got := lastRow(m.View()); !strings.Contains(got, d.Status) {
 				t.Errorf("status row = %q, want it to contain %q", got, d.Status)
 			}
-			if m.llmOperation.Binding != d.Binding {
-				t.Errorf("binding = %v, want %v", m.llmOperation.Binding, d.Binding)
+			if m.llmReq.operation.Binding != d.Binding {
+				t.Errorf("binding = %v, want %v", m.llmReq.operation.Binding, d.Binding)
 			}
 			if d.Target == "" {
-				if m.llmOperation.Target != "" {
-					t.Errorf("target = %q, want none", m.llmOperation.Target)
+				if m.llmReq.operation.Target != "" {
+					t.Errorf("target = %q, want none", m.llmReq.operation.Target)
+				}
+				if !reflect.DeepEqual(m.llmReq.targetFingerprint, fsutil.Fingerprint{}) {
+					t.Errorf("target fingerprint = %+v, want none", m.llmReq.targetFingerprint)
 				}
 				return
 			}
 			want := filepath.Join(m.project.Root, filepath.FromSlash(d.Target))
-			if m.llmOperation.Target != want {
-				t.Fatalf("target = %q, want %q", m.llmOperation.Target, want)
+			if m.llmReq.operation.Target != want {
+				t.Fatalf("target = %q, want %q", m.llmReq.operation.Target, want)
 			}
 			fp, _ := fsutil.FileFingerprint(want)
-			if !m.llmOperation.TargetFingerprint.Equal(fp) {
-				t.Errorf("target fingerprint = %+v, want %+v", m.llmOperation.TargetFingerprint, fp)
+			if !m.llmReq.targetFingerprint.Equal(fp) {
+				t.Errorf("target fingerprint = %+v, want %+v", m.llmReq.targetFingerprint, fp)
 			}
 		})
 	}

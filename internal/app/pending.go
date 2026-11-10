@@ -8,7 +8,6 @@ import (
 
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 // replaceRequest is a pending cross-file replace awaiting confirmation.
@@ -29,7 +28,7 @@ const (
 type PendingAction struct {
 	ID        uint64
 	Kind      pendingActionKind
-	Operation llmcmd.Operation
+	Operation command.Operation
 	Replace   replaceRequest
 	Proposals []command.StateProposal
 	Skipped   skipTally // proposals dropped before confirmation, by reason
@@ -51,54 +50,79 @@ func (m *Model) clearPendingAction() {
 	}
 }
 
-func (m *Model) setPendingAction(kind pendingActionKind, op llmcmd.Operation, result command.Result) {
+func (m *Model) setPendingAction(kind pendingActionKind, op command.Operation, result command.Result) {
 	m.nextActionID++
 	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: kind, Operation: op, Result: result}
 	m.results.ShowAction(result, m.nextActionID, op)
 }
 
-func (m *Model) pendingMatches(id uint64, op llmcmd.Operation) bool {
+func (m *Model) pendingMatches(id uint64, op command.Operation) bool {
 	return m.pendingAction != nil && id != 0 && id == m.pendingAction.ID && op == m.pendingAction.Operation
 }
 
-func (m *Model) operationCurrent(op llmcmd.Operation, actionable bool) bool {
-	if op.RequestID == 0 || op.RequestID != m.llmReqID || op.ProjectRoot != m.project.Root ||
-		op.SourceFile != m.project.CurrentFile || op.BufferRevision != m.bufferGen {
+// checkStage says what an operation identity is being checked for.
+type checkStage uint8
+
+const (
+	arriving checkStage = iota // a response, stream start, delta, or end from its request
+	deciding                   // an accept or apply of a proposal already on screen
+)
+
+// stillCurrent is the only staleness rule for asynchronous LLM work (CLAUDE.md
+// "Integrity invariants"). Everything is bound to its request id, project, and source
+// file. An arriving BindRevision result needs the exact buffer revision; an arriving
+// BindSource result survives edits made while it ran but not a reload. A decision needs
+// the exact revision the proposal was shown at (presented rebinds BindSource) and an
+// unchanged target fingerprint.
+func (m *Model) stillCurrent(op command.Operation, stage checkStage) bool {
+	if op.RequestID == 0 || op.RequestID != m.llmReq.id || op.ProjectRoot != m.project.Root ||
+		op.SourceFile != m.project.CurrentFile {
 		return false
 	}
-	return !actionable || m.targetUnchanged(op)
+	switch {
+	case stage == deciding:
+		return op.BufferRevision == m.bufferGen && m.targetUnchanged(op)
+	case op.Binding == command.BindSource:
+		return op.BufferRevision >= m.bufferLoadGen
+	default:
+		return op.BufferRevision == m.bufferGen
+	}
 }
 
-// resultCurrent decides whether an arriving LLM result may still be shown. Results that
-// splice into the buffer (BindRevision, the zero value) keep the exact-revision rule of
-// operationCurrent. BindSource results never splice, so they survive edits made while the
-// request ran: they stay bound to the request id, project, and source file, and are
-// discarded if the file was reloaded since dispatch.
-func (m *Model) resultCurrent(op llmcmd.Operation) bool {
-	if op.Binding != command.BindSource {
-		return m.operationCurrent(op, false)
+// admitArrival applies stillCurrent to an arriving result. When op is the in-flight
+// request but its source changed, it retires the request with the stale notice so the
+// spinner stops, single-flight reopens, and the producer is cancelled. An older request
+// is dropped silently.
+func (m *Model) admitArrival(op command.Operation) bool {
+	if m.stillCurrent(op, arriving) {
+		return true
 	}
-	return op.RequestID != 0 && op.RequestID == m.llmReqID &&
-		op.ProjectRoot == m.project.Root && op.SourceFile == m.project.CurrentFile &&
-		op.BufferRevision >= m.bufferLoadGen
+	if op.RequestID == m.llmReq.id {
+		m.cancelLLM()
+		m.setErrorNotice("Stale LLM result — source context changed")
+	}
+	return false
 }
 
 // presented rebinds a revision-tolerant result to the buffer revision at which it goes on
 // screen as an actionable proposal, so every accept-time check stays exact: an edit made
-// after the proposal is visible still invalidates it. TargetFingerprint is untouched.
-func (m *Model) presented(op llmcmd.Operation) llmcmd.Operation {
+// after the proposal is visible still invalidates it.
+func (m *Model) presented(op command.Operation) command.Operation {
 	if op.Binding == command.BindSource {
 		op.BufferRevision = m.bufferGen
 	}
 	return op
 }
 
-func (m *Model) targetUnchanged(op llmcmd.Operation) bool {
+// targetUnchanged reports whether op's target still matches the fingerprint taken when
+// the request was dispatched. It compares against the current request's fingerprint, so
+// it must only run after stillCurrent's request-id check.
+func (m *Model) targetUnchanged(op command.Operation) bool {
 	if op.Target == "" {
 		return true
 	}
 	fp, err := fsutil.FileFingerprint(op.Target)
-	return err == nil && fp.Equal(op.TargetFingerprint)
+	return err == nil && fp.Equal(m.llmReq.targetFingerprint)
 }
 
 // replaceCommand previews a project-wide replace (":replace old/new") and asks
@@ -133,7 +157,7 @@ func (m *Model) replaceCommand(arg string) tea.Cmd {
 		count, old, replacement)
 	m.nextActionID++
 	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingReplace, Replace: replaceRequest{old: old, replacement: replacement}}
-	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: preview}, m.nextActionID, llmcmd.Operation{})
+	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: preview}, m.nextActionID, command.Operation{})
 	m.focus = FocusResults
 	m.editor.Blur()
 	m.updateLayout()

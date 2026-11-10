@@ -13,7 +13,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/headerbar"
 	"github.com/ShayCichocki/marginctl/internal/llm"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/outline"
 	"github.com/ShayCichocki/marginctl/internal/project"
@@ -93,25 +92,8 @@ type Model struct {
 	pendingAction *PendingAction
 	nextActionID  uint64
 
-	llmLoading bool
-	// llmStatus is the short base label for the in-flight request (e.g.
-	// "Checking continuity"); the animated spinner + elapsed time + cancel hint
-	// are composed around it in llmStatusLine().
-	llmStatus  string
-	llmStart   time.Time
-	llmSpinner int
-	// streamBuf accumulates a streaming text result (continuity/summarize) as
-	// deltas arrive; the results pane re-renders it on each token. streamCh is the
-	// live event channel the delta handler re-subscribes to (nil when idle).
-	streamBuf string
-	streamCh  <-chan llm.StreamEvent
-	// llmCancel aborts the in-flight LLM request (nil when none is running).
-	// llmReqID is a monotonic dispatch counter: it stamps each request's
-	// ResponseMsg and is bumped on cancellation so a late/aborted response can
-	// be identified and dropped.
-	llmCancel    context.CancelFunc
-	llmReqID     int
-	llmOperation llmcmd.Operation
+	// llmReq is the state of the one in-flight (or last) LLM request.
+	llmReq llmRequest
 
 	// pendingResultsFocus / pendingPaneFocus record that a pane holds content the
 	// user should act on but the terminal was too narrow to render it, so focus was

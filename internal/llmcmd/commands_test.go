@@ -58,7 +58,7 @@ func TestExecuteTightenSurfacesGuardError(t *testing.T) {
 	msg := ExecuteSelectionEdit(client, &command.Context{
 		HasSelection: true,
 		SelectedText: "some selected prose",
-	}, context.Background(), "llm.tighten", llm.TightenParagraphPrompt)()
+	}, context.Background(), llm.TightenParagraphPrompt)()
 
 	resp, ok := msg.(ResponseMsg)
 	if !ok {
@@ -149,27 +149,23 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 	})
 
 	// No selection → guarded error, no request.
-	noSel := ExecuteSelectionEdit(client, &command.Context{HasSelection: false}, context.Background(), "llm.expand", llm.ExpandProsePrompt)()
+	noSel := ExecuteSelectionEdit(client, &command.Context{HasSelection: false}, context.Background(), llm.ExpandProsePrompt)()
 	if r := noSel.(ResponseMsg).Result; r.Type != command.ResultError {
 		t.Fatalf("no-selection result = %v, want ResultError", r.Type)
 	}
 
-	// With a selection → a diff carrying the offsets and buffer identity.
+	// With a selection → a diff carrying the offsets.
 	sel := &command.Context{
 		HasSelection: true,
 		SelectedText: "She was sad.",
 		CurrentFile:  "ch1.md",
-		BufferGen:    7,
 	}
-	msg := ExecuteSelectionEdit(client, sel, context.Background(), "llm.show-dont-tell", llm.ShowDontTellPrompt)().(ResponseMsg)
+	msg := ExecuteSelectionEdit(client, sel, context.Background(), llm.ShowDontTellPrompt)().(ResponseMsg)
 	if msg.Result.Type != command.ResultDiff {
 		t.Fatalf("result type = %v, want ResultDiff", msg.Result.Type)
 	}
 	if msg.Result.ProposedText != "rewritten prose" {
 		t.Fatalf("proposed = %q", msg.Result.ProposedText)
-	}
-	if msg.File != "ch1.md" || msg.BufferGen != 7 {
-		t.Fatalf("diff identity = %q/%d, want ch1.md/7", msg.File, msg.BufferGen)
 	}
 }
 

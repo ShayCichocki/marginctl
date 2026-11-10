@@ -18,14 +18,14 @@ func key(m Model, s string) Model { return update(m, keyRunes(s)) }
 
 // streamingModel starts a real report stream (as handleStreamStart does) and
 // returns the model, its operation, and the stream channel.
-func streamingModel(t *testing.T) (Model, llmcmd.Operation) {
+func streamingModel(t *testing.T) (Model, command.Operation) {
 	t.Helper()
 	isolateAppEnv(t)
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
-	m.llmLoading, m.llmReqID = true, 1
-	op := llmcmd.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
-	m = update(m, llmcmd.StreamStartMsg{ReqID: 1, Operation: op, Ch: make(chan llm.StreamEvent)})
+	m.llmReq.loading, m.llmReq.id = true, 1
+	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	for i := 0; i < 200; i++ {
 		m = update(m, streamDeltaMsg{operation: op, text: fmt.Sprintf("line %d\n", i)})
 	}
@@ -51,8 +51,8 @@ func TestStreamDeltaAfterPaneReplacedDoesNotPanicOrGarble(t *testing.T) {
 	if after != before || strings.Contains(after, "late token") {
 		t.Fatalf("foreign content was modified:\n%s", after)
 	}
-	if m.llmLoading || m.llmReqID == 1 || m.llmCancel != nil {
-		t.Fatalf("stream not cancelled: loading=%v req=%d", m.llmLoading, m.llmReqID)
+	if m.llmReq.loading || m.llmReq.id == 1 || m.llmReq.cancel != nil {
+		t.Fatalf("stream not cancelled: loading=%v req=%d", m.llmReq.loading, m.llmReq.id)
 	}
 	if !strings.Contains(m.notice, "results pane was replaced") {
 		t.Fatalf("notice = %q", m.notice)
@@ -72,7 +72,7 @@ func TestStreamEndAfterPaneReplacedDoesNotTouchPane(t *testing.T) {
 	if m.results.View() != before {
 		t.Fatalf("stream end overwrote foreign content:\n%s", m.results.View())
 	}
-	if m.llmLoading || m.llmReqID == 1 {
+	if m.llmReq.loading || m.llmReq.id == 1 {
 		t.Fatal("stream not cancelled")
 	}
 	if !strings.Contains(m.notice, "results pane was replaced") {

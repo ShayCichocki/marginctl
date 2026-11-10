@@ -66,11 +66,7 @@ type Result struct {
 	DiffLabel  string
 	ReviewOnly bool
 
-	// Identity of the buffer this result was produced against. Used to discard
-	// a diff that would splice into a file/buffer that has since changed.
-	File      string
-	BufferGen int
-	Intent    Intent
+	Intent Intent
 }
 
 // Intent is a closed set of side-effect requests. Commands only validate an
@@ -122,7 +118,6 @@ type Context struct {
 	EditorContent string
 	EditorDirty   bool
 	CurrentFile   string
-	BufferGen     int
 	IsProject     bool
 	HasState      bool
 
@@ -175,6 +170,22 @@ const (
 	// bound to its request, project, and source file, and dies on a reload.
 	BindSource
 )
+
+// Operation identifies the immutable context in which asynchronous output was
+// requested. The app creates it at dispatch, and it travels with the request, its
+// result, and the accept message; the app validates it before both display and
+// acceptance. It is plain comparable data: request-side state that needs another
+// package (the target's file fingerprint) stays with the app's request state.
+type Operation struct {
+	RequestID      int
+	Binding        Binding
+	ProjectRoot    string
+	SourceFile     string
+	BufferRevision int
+	Target         string
+	Provider       string
+	Model          string
+}
 
 // Registry holds all registered commands
 type Registry struct {

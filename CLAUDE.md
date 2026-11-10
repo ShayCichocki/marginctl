@@ -62,7 +62,10 @@ sidecars, sessions, config, auth, and project scaffolding.
   project-relative `Target`, and a runner that receives the live client at dispatch).
   `internal/app` indexes all three once, in `colon.go` (`verbIndex`), for dispatch, completion,
   and `:help`. Only the root model executes side effects. LLM calls and slow file work run as
-  `tea.Cmd`s and carry immutable project and file generations back to `Update`.
+  `tea.Cmd`s and carry immutable project and file generations back to `Update`. An LLM request,
+  its result, and its accept message carry one `command.Operation` (request id, project, source
+  file, buffer revision); the target's fingerprint stays in the app's `llmRequest` state, which
+  also holds the loading flag, status, spinner, stream buffer and channel, and cancel function.
 
 **Sub-models.** Each pane package exposes a Bubbletea-style `Model` with
 `Update(tea.Msg) (Model, tea.Cmd)`, `View() string`, `Focus()`/`Blur()`, and `SetSize(w, h)`.
@@ -72,10 +75,10 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
 | Package | Role |
 |---|---|
 | `editor` | Modal buffer (Normal/Insert/Visual), soft wrap, Markdown-tinted rendering, cursor and scroll, clipboard. |
-| `command` | Leaf package (standard library only): the `Registry` of synchronous named commands (`Info`: ID, verb, hidden aliases, help name, text, and category; plus `Execute`), the `Context` snapshot, typed intents and results, and the plain-data `Binding`. `RegisterDefaults` registers the non-LLM commands. |
+| `command` | Leaf package (standard library only): the `Registry` of synchronous named commands (`Info`: ID, verb, hidden aliases, help name, text, and category; plus `Execute`), the `Context` snapshot, typed intents and results, and the plain-data `Binding` and `Operation` (the request identity). `RegisterDefaults` registers the non-LLM commands. |
 | `results` | Review pane with a fixed header and footer, streaming reports, confirmations, and word-aware diffs. |
 | `llm` | Hand-rolled HTTP client for `anthropic`, `openai`, `vercel`, and `chatgpt`; prompts; streaming. No vendor SDK. Never imports `command`. |
-| `llmcmd` | Owns the LLM commands: `Commands()` returns each definition (`command.Info`, status text, `Binding`, `Target`, runner); `command.Result` builders, `ResponseMsg`/`StreamStartMsg`/`Operation`, state-proposal parsing, async runners. Imports `llm` and `command`. |
+| `llmcmd` | Owns the LLM commands: `Commands()` returns each definition (`command.Info`, status text, `Binding`, `Target`, runner); `command.Result` builders, `ResponseMsg`/`StreamStartMsg`, state-proposal parsing, async runners. Imports `llm` and `command`. |
 | `auth` | ChatGPT OAuth (browser and device-code flows), token store, and provider activation. |
 | `config` | Loads `config.toml` plus environment overrides; surgical `[llm]` saves (`tomledit.go`). |
 | `session` | Per-project last file, cursor, and layout in `sessions.json` next to the config file. Restored on `OpenPath`, saved on an intentional quit. |
@@ -142,6 +145,8 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   while the request ran and are labeled as reflecting an earlier revision; once on screen, they
   are bound to the revision at which they were shown. Writes they lead to keep every
   target-fingerprint, containment, and pending-action check. Never weaken those checks.
+  `stillCurrent` (`pending.go`) is the one function that applies these rules, to arriving
+  results and to accepts.
 - Navigator motion only moves the selection. Files load on `Enter` and must preserve a dirty
   active buffer.
 

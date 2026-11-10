@@ -16,10 +16,10 @@ func TestPromptFrameShowsStreamErrorWhilePromptOpen(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 30})
 	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
-	op := m.llmOperation
+	op := m.llmReq.operation
 	m = update(m, keyRunes(":"))
 	_ = m.View()
-	m = update(m, llmcmd.StreamStartMsg{CommandID: "llm.summarize", ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	_ = m.View()
 	m = update(m, streamEndMsg{operation: op, err: errors.New("EXPLODED")})
 	v := m.View()

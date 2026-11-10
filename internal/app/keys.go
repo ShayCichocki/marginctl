@@ -44,9 +44,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// While an LLM request is in flight, Esc aborts it. Handled before the
 	// overlay/prompt/editor routing so a long call is always cancelable.
 	// "q" on a focused streaming report pane is the same cancel.
-	if m.llmLoading && (msg.String() == "esc" ||
+	if m.llmReq.loading && (msg.String() == "esc" ||
 		(msg.String() == "q" && m.focus == FocusResults && m.results.Streaming() && m.activePrompt() == promptNone)) {
-		m.results.StreamFailed(m.streamBuf, "Cancelled by user")
+		m.results.StreamFailed(m.llmReq.streamBuf, "Cancelled by user")
 		m.cancelLLM()
 		m.setNotice("LLM request cancelled")
 		m.updateStatusBar()

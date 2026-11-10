@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
@@ -25,18 +24,13 @@ type OpenMatchMsg struct {
 // DiffAcceptedMsg is sent when the user accepts a diff
 type DiffAcceptedMsg struct {
 	ActionID     uint64
-	Operation    llmcmd.Operation
+	Operation    command.Operation
 	OriginalText string
 	ProposedText string
 	StartLine    int
 	EndLine      int
 	StartCol     int
 	EndCol       int
-
-	// Identity of the buffer the diff was produced against, so the app can
-	// discard it if the file/buffer changed while it was pending review.
-	File      string
-	BufferGen int
 }
 
 // DiffRejectedMsg is sent when the user rejects a diff
@@ -50,7 +44,7 @@ type ConfirmAcceptedMsg struct{ ActionID uint64 }
 // The app writes it (atomically, keeping a .bak) on the live model.
 type VoiceGuideAcceptedMsg struct {
 	ActionID  uint64
-	Operation llmcmd.Operation
+	Operation command.Operation
 	Content   string
 }
 
@@ -68,7 +62,7 @@ type Model struct {
 	visible   bool
 	focused   bool
 	actionID  uint64
-	operation llmcmd.Operation
+	operation command.Operation
 	stale     bool
 	streaming bool
 	cancelled bool
@@ -123,11 +117,11 @@ func (m *Model) wrap(logical []string) []string {
 
 // Show displays results from a command
 func (m *Model) Show(result command.Result) {
-	m.ShowAction(result, 0, llmcmd.Operation{})
+	m.ShowAction(result, 0, command.Operation{})
 }
 
 // ShowAction displays a result bound to the action and operation that produced it.
-func (m *Model) ShowAction(result command.Result, actionID uint64, operation llmcmd.Operation) {
+func (m *Model) ShowAction(result command.Result, actionID uint64, operation command.Operation) {
 	m.result = result
 	m.actionID = actionID
 	m.operation = operation
@@ -194,7 +188,7 @@ func (m *Model) StreamText(content string) {
 	// state of whatever result was shown before, or an edit would stamp that result's
 	// stale marker into the report.
 	m.earlierRevision, m.stale = false, false
-	m.actionID, m.operation = 0, llmcmd.Operation{}
+	m.actionID, m.operation = 0, command.Operation{}
 	m.result = command.Result{Type: command.ResultText, Content: content}
 	m.visible = true
 	m.streaming = true
@@ -260,7 +254,7 @@ func (m Model) Streaming() bool { return m.visible && m.streaming }
 func (m Model) ReviewOnly() bool { return m.visible && m.result.ReviewOnly }
 
 // Operation returns the immutable source context associated with the display.
-func (m Model) Operation() llmcmd.Operation { return m.operation }
+func (m Model) Operation() command.Operation { return m.operation }
 
 // MarkStale keeps a completed report visible but labels it non-current.
 func (m *Model) MarkStale() {
@@ -300,7 +294,7 @@ func (m *Model) Hide() {
 	m.focused = false
 	m.result = command.Result{}
 	m.actionID = 0
-	m.operation = llmcmd.Operation{}
+	m.operation = command.Operation{}
 	m.lines = nil
 	m.displayTargets = nil
 	m.selectable = false
@@ -514,8 +508,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 					EndLine:      m.result.EndLine,
 					StartCol:     m.result.StartCol,
 					EndCol:       m.result.EndCol,
-					File:         m.result.File,
-					BufferGen:    m.result.BufferGen,
 				}
 				m.Hide()
 				return m, func() tea.Msg { return msg }
@@ -673,9 +665,6 @@ func (m Model) headerLine() string {
 		state = "stale"
 	}
 	source := m.operation.SourceFile
-	if source == "" {
-		source = m.result.File
-	}
 	meta := strings.TrimSpace(m.operation.Provider + "/" + m.operation.Model)
 	line := fmt.Sprintf("> %s | %s | %s | %s", typeName, source, meta, state)
 	line = theme.Truncate(line, m.width)

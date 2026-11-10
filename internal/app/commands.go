@@ -211,7 +211,6 @@ func (m *Model) commandContext() *command.Context {
 		EditorContent:     m.editor.Content(),
 		EditorDirty:       m.editor.Dirty,
 		CurrentFile:       m.project.CurrentFile,
-		BufferGen:         m.bufferGen,
 		IsProject:         m.project.IsProject,
 		HasState:          m.state != nil && m.state.Exists(),
 		HasSelection:      m.editor.HasSelection(),
@@ -257,7 +256,7 @@ func (m *Model) runLLMCommand(d *llmcmd.Command) tea.Cmd {
 	// Single-flight: never stack two LLM calls, and never start a new one while a
 	// diff/voice-guide proposal is still awaiting the user's accept/reject —
 	// otherwise a second result could replace an undecided one.
-	if m.llmLoading {
+	if m.llmReq.loading {
 		m.setErrorNotice("LLM request already in progress")
 		m.updateStatusBar()
 		return nil

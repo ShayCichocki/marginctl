@@ -96,8 +96,8 @@ func (m *Model) updateStatusBar() {
 	m.statusbar.ActivePane = map[Focus]string{FocusEditor: "EDIT", FocusLeftPane: "NAV", FocusResults: "RESULT"}[m.focus]
 	m.headerbar.Project = filepath.Base(m.project.Root)
 	m.headerbar.File = m.project.RelativePath(m.project.CurrentFile)
-	if m.llmLoading {
-		m.headerbar.Operation = m.llmStatus
+	if m.llmReq.loading {
+		m.headerbar.Operation = m.llmReq.status
 	} else {
 		m.headerbar.Operation = ""
 	}
@@ -169,7 +169,7 @@ func (m *Model) View() string {
 			style = m.styles.StatusBarError
 		}
 		bottomBar = style.Width(m.width).Render(theme.Sanitize(notice))
-	} else if m.llmLoading {
+	} else if m.llmReq.loading {
 		// Ranked below every active text prompt: a spinner must never mask a prompt
 		// the user is typing into while a request runs in the background.
 		bottomBar = m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.llmStatusLine()))

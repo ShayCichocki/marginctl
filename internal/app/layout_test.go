@@ -108,7 +108,7 @@ func TestBottomBarPromptOutranksSpinner(t *testing.T) {
 	m.width, m.height = 80, 24
 	m.updateLayout()
 	m.notice = ""
-	m.llmLoading = true
+	m.llmReq.loading = true
 	m.setPrompt(promptPath)
 	m.prompt.path = pathPrompt{purpose: pathSaveAs}
 	m.prompt.input.SetValue("draft.md")

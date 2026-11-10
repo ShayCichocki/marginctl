@@ -91,10 +91,10 @@ func TestPromptRowShownOverUnacknowledgedNotification(t *testing.T) {
 func TestAsyncNoticeDeferredWhilePromptOpen(t *testing.T) {
 	m := sizedModel(t)
 	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
-	op := m.llmOperation
+	op := m.llmReq.operation
 	m = update(m, keyRunes(":"))
 	m = update(m, keyRunes("w"))
-	m = update(m, llmcmd.ResponseMsg{CommandID: "llm.voice-guide", ReqID: op.RequestID, Operation: op,
+	m = update(m, llmcmd.ResponseMsg{Operation: op,
 		Usage:  llm.Usage{InputTokens: 1200, OutputTokens: 300},
 		Result: command.Result{Type: command.ResultVoiceGuide, ProposedText: "guide"}})
 	if got := lastRow(m.View()); !strings.HasPrefix(got, ":w") || strings.Contains(got, "1.2k in") {
@@ -279,8 +279,8 @@ func TestBottomRowNeverWraps(t *testing.T) {
 func TestAsyncNoticeKeepsPromptFeedback(t *testing.T) {
 	m := sizedModel(t)
 	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
-	op := m.llmOperation
-	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+	op := m.llmReq.operation
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	m.setPrompt(promptSetup)
 	m = update(m, tea.KeyMsg{Type: tea.KeyEnter}) // empty provider choice
 	if got := lastRow(m.View()); !strings.Contains(got, "Choose a provider") {

@@ -7,7 +7,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 func sizedModel() Model {
@@ -34,7 +33,7 @@ func TestMarkEarlierRevisionResetByShowAndHide(t *testing.T) {
 	m := sizedModel()
 	m.Show(command.Result{Type: command.ResultText, Content: "one"})
 	m.MarkEarlierRevision()
-	m.ShowAction(command.Result{Type: command.ResultText, Content: "two"}, 0, llmcmd.Operation{})
+	m.ShowAction(command.Result{Type: command.ResultText, Content: "two"}, 0, command.Operation{})
 	if strings.Contains(m.View(), "Note: you edited") {
 		t.Fatal("ShowAction kept the note")
 	}
@@ -48,7 +47,7 @@ func TestMarkEarlierRevisionResetByShowAndHide(t *testing.T) {
 
 func TestMarkEarlierRevisionVoiceGuideAcceptContentUnchanged(t *testing.T) {
 	m := sizedModel()
-	op := llmcmd.Operation{RequestID: 1}
+	op := command.Operation{RequestID: 1}
 	m.ShowAction(command.Result{Type: command.ResultVoiceGuide, ProposedText: "GUIDE"}, 7, op)
 	m.MarkEarlierRevision()
 	if !strings.Contains(m.View(), "Note: you edited") {
