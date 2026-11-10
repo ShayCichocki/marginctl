@@ -593,3 +593,61 @@ func TestReplaceInChaptersRevalidatesContainment(t *testing.T) {
 	}
 	assertFileContent(t, outside, "dragon outside")
 }
+
+func TestListRefreshAndPathHelpers(t *testing.T) {
+	p := workflowProject(t)
+	root := p.Root
+	covWrite(t, filepath.Join(root, "notes.md"), "n", 0644)
+	covWrite(t, filepath.Join(root, "skip.txt"), "n", 0644)
+	covWrite(t, filepath.Join(root, ".hidden.md"), "n", 0644)
+	if err := os.Mkdir(filepath.Join(root, "zdir"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(root, filepath.Join(root, "link")) // must be skipped when supported
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range p.ListFiles() {
+		names = append(names, e.Name)
+	}
+	if got := strings.Join(names, ","); got != "chapters,zdir,notes.md" {
+		t.Fatalf("ListFiles = %s (dirs first; no hidden/symlink/non-md)", got)
+	}
+	// An externally added chapter appears only after Refresh.
+	covWrite(t, filepath.Join(root, "chapters", "003_Three.md"), "3", 0644)
+	if len(p.ListChapters()) != 2 {
+		t.Fatal("chapters changed without Refresh")
+	}
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.ListChapters()) != 3 {
+		t.Fatalf("chapters after Refresh = %v", covNames(p))
+	}
+
+	ch := filepath.Join(root, "chapters", "001_One.md")
+	if got := p.RelativePath(ch); got != filepath.Join("chapters", "001_One.md") {
+		t.Fatalf("RelativePath = %s", got)
+	}
+	if got := p.ChapterRelativePath(ch); got != "001_One.md" {
+		t.Fatalf("ChapterRelativePath = %s", got)
+	}
+	p.SetCurrentFile(ch)
+	if p.CurrentFile != ch {
+		t.Fatalf("CurrentFile = %s", p.CurrentFile)
+	}
+	if got := (&Project{}).RelativePath("/x/y"); got != "/x/y" {
+		t.Fatalf("empty-root RelativePath = %s", got)
+	}
+}
+
+func TestRefreshDetectsRemovedChaptersDir(t *testing.T) {
+	p := workflowProject(t)
+	if err := os.RemoveAll(filepath.Join(p.Root, "chapters")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Refresh(); err == nil {
+		t.Fatal("Refresh should report the missing chapters directory")
+	}
+}

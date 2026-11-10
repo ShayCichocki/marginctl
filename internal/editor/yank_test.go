@@ -190,3 +190,9 @@ func TestPasteMultilineCharwise(t *testing.T) {
 		t.Fatalf("multiline charwise paste content = %q, want %q", got, want)
 	}
 }
+
+func TestSanitizeClipboard(t *testing.T) {
+	if got := sanitizeClipboard("a\r\nb\rc\x00\td"); got != "a\nb\nc\td" {
+		t.Fatalf("sanitizeClipboard = %q, want %q", got, "a\nb\nc\td")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/llm"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
+	"github.com/ShayCichocki/marginctl/internal/projectnav"
 	"github.com/ShayCichocki/marginctl/internal/results"
 )
 
@@ -120,5 +121,21 @@ func TestPartialStreamFailureAndCancellationRemainVisibleNonActionable(t *testin
 				t.Fatal("failed stream became actionable")
 			}
 		})
+	}
+}
+
+func TestStaleFilesystemResultCannotReplaceBuffer(t *testing.T) {
+	m, _, ch2 := openTestModel(t)
+	before := m.editor.Content()
+	next, cmd := m.Update(projectnav.ChapterSelectedMsg{Path: ch2})
+	m = asModel(next)
+	stale := cmd()
+	m.fsGen++
+	m = update(m, stale)
+	if m.editor.Content() != before {
+		t.Fatal("stale filesystem result replaced current buffer")
+	}
+	if _, err := os.Stat(ch2); err != nil {
+		t.Fatal(err)
 	}
 }

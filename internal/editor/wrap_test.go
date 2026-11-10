@@ -160,3 +160,11 @@ func wrapSegments(text string, width int) []displayLine {
 	clusters := graphemes(text)
 	return wrapClustersSrc(text, clusters, width)
 }
+
+func BenchmarkWrapLongLine(b *testing.B) {
+	line := strings.Repeat("family \U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466 ", 10000)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = wrapSegments(line, 80)
+	}
+}

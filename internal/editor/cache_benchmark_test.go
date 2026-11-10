@@ -161,3 +161,14 @@ func BenchmarkCachedVisibleRender100KWords(b *testing.B) {
 		_ = m.View()
 	}
 }
+
+func BenchmarkRapidInsertLargeChapter(b *testing.B) {
+	m := New()
+	m.SetContent(strings.Repeat("word ", 100000))
+	m = press(m, "A")
+	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m, _ = m.Update(msg)
+	}
+}

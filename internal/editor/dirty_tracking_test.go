@@ -47,21 +47,6 @@ func TestDirtyStaysTrueAfterLineCountChurn(t *testing.T) {
 	}
 }
 
-// A combining mark merges into the preceding cluster, so the cursor must not
-// advance past it (grapheme-index invariant).
-func TestInsertCombiningMarkDoesNotOvershoot(t *testing.T) {
-	s, col := insertAtCluster("e", 1, "́") // e + combining acute -> "é"
-	if s != "é" {
-		t.Fatalf("result = %q, want %q", s, "é")
-	}
-	if col != 1 {
-		t.Fatalf("column after combining insert = %d, want 1 (single cluster)", col)
-	}
-	if _, col := insertAtCluster("ab", 1, "X"); col != 2 {
-		t.Fatalf("ascii insert column = %d, want 2", col)
-	}
-}
-
 // An undo that restores several rows at an unchanged line count must rebuild the
 // dirty map against the saved snapshot, not leave stale dirtyRows behind (which
 // would read as false-dirty on the next edit).
@@ -78,11 +63,5 @@ func TestUndoRebuildsDirtyAgainstSaved(t *testing.T) {
 	}
 	if m.Dirty || len(m.dirtyRows) != 0 {
 		t.Fatalf("undo to saved content must be clean: Dirty=%v dirtyRows=%v", m.Dirty, m.dirtyRows)
-	}
-}
-
-func TestSanitizeClipboard(t *testing.T) {
-	if got := sanitizeClipboard("a\r\nb\rc\x00\td"); got != "a\nb\nc\td" {
-		t.Fatalf("sanitizeClipboard = %q, want %q", got, "a\nb\nc\td")
 	}
 }

@@ -253,3 +253,163 @@ func TestCreateCategoryPreservesCapitalization(t *testing.T) {
 		t.Fatalf("expected case-preserved category dir state/QandA: %v", err)
 	}
 }
+
+func covManager(t *testing.T) *Manager {
+	t.Helper()
+	m := New(t.TempDir())
+	if err := m.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func covNamesOf(files []StateFile) string {
+	var n []string
+	for _, f := range files {
+		n = append(n, f.Name)
+	}
+	return strings.Join(n, ",")
+}
+
+func TestByTypeCategoriesTimelineThreads(t *testing.T) {
+	m := covManager(t)
+	for _, name := range []string{"Zed", "Alice"} {
+		if _, err := m.CreateStateFile(name, StateCharacter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.CreateStateFile("Paris", StateLocation); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CreateCategory("Magic"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CreateCategory("Empty"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateStateFileInCategory("Fireball", StateCustom, "Magic"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := covNamesOf(m.ByType(StateCharacter)); got != "Alice,Zed" {
+		t.Fatalf("characters = %q (sorted by name)", got)
+	}
+	if got := covNamesOf(m.ByType(StateLocation)); got != "Paris" {
+		t.Fatalf("locations = %q", got)
+	}
+	custom := m.ByType(StateCustom)
+	if len(custom) == 0 {
+		t.Fatal("no custom files")
+	}
+	var found bool
+	for _, f := range custom {
+		if f.Name == "Fireball" && f.Category == "Magic" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("custom = %+v", custom)
+	}
+	if got := m.ByType(StateType(99)); len(got) != 0 {
+		t.Fatalf("unknown type returned %v", got)
+	}
+
+	cats := strings.Join(m.Categories(), ",")
+	for _, want := range []string{"characters", "locations", "Magic", "Empty"} {
+		if !strings.Contains(","+cats+",", ","+want+",") {
+			t.Errorf("Categories() = %q missing %q", cats, want)
+		}
+	}
+
+	if tl := m.Timeline(); tl == nil || tl.Type != StateTimeline || filepath.Base(tl.Path) != "timeline.md" {
+		t.Fatalf("Timeline() = %+v", tl)
+	}
+	if th := m.OpenThreads(); th == nil || th.Type != StateThreads || filepath.Base(th.Path) != "open_threads.md" {
+		t.Fatalf("OpenThreads() = %+v", th)
+	}
+	if got := m.All(); len(got) < 5 {
+		t.Fatalf("All() = %d files", len(got))
+	}
+	// Sorted by type first: timeline, character, location, threads, custom.
+	all := m.All()
+	for i := 1; i < len(all); i++ {
+		if all[i-1].Type > all[i].Type {
+			t.Fatalf("All() not sorted by type: %+v", all)
+		}
+	}
+}
+
+func TestTimelineAndThreadsNilWhenAbsent(t *testing.T) {
+	m := New(t.TempDir())
+	if m.Exists() || m.Timeline() != nil || m.OpenThreads() != nil || len(m.Categories()) != 0 || len(m.All()) != 0 {
+		t.Fatal("uninitialized manager should report nothing")
+	}
+	if got := m.ByType(StateCharacter); len(got) != 0 {
+		t.Fatalf("ByType on empty = %v", got)
+	}
+}
+
+func TestStateTypeString(t *testing.T) {
+	want := map[StateType]string{StateTimeline: "Timeline", StateCharacter: "Characters", StateLocation: "Locations", StateThreads: "Threads", StateCustom: "Custom", StateType(42): "Unknown"}
+	for ty, s := range want {
+		if ty.String() != s {
+			t.Errorf("%d.String() = %q, want %q", ty, ty.String(), s)
+		}
+	}
+}
+
+func TestEntryExists(t *testing.T) {
+	m := covManager(t)
+	if _, err := m.CreateStateFile("Alice", StateCharacter); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CreateCategory("Magic"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateStateFileInCategory("Fireball", StateCustom, "Magic"); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		ty   StateType
+		cat  string
+		ent  string
+		want bool
+	}{
+		{"existing character", StateCharacter, "", "Alice", true},
+		{"missing character", StateCharacter, "", "Bob", false},
+		{"wrong type", StateLocation, "", "Alice", false},
+		{"existing custom", StateCustom, "Magic", "Fireball", true},
+		{"custom wrong category", StateCustom, "Other", "Fireball", false},
+		{"custom no category", StateCustom, "", "Fireball", false},
+		{"unnamed", StateCharacter, "", "", false},
+		{"traversal-looking name is just a different name", StateCharacter, "", "../../Alice", false},
+		{"timeline type has no entries", StateTimeline, "", "timeline", false},
+	}
+	for _, tc := range tests {
+		if got := m.EntryExists(tc.ty, tc.cat, tc.ent); got != tc.want {
+			t.Errorf("%s: EntryExists = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestEntryExistsIgnoresDirectoryAndSymlink(t *testing.T) {
+	m := covManager(t)
+	dir := filepath.Join(m.root, "state", "characters")
+	if err := os.Mkdir(filepath.Join(dir, "Dirlike.md"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if m.EntryExists(StateCharacter, "", "Dirlike") {
+		t.Fatal("a directory counts as an entry")
+	}
+	target := filepath.Join(t.TempDir(), "t.md")
+	if err := os.WriteFile(target, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "Linked.md")); err != nil {
+		t.Skip("symlinks unsupported:", err)
+	}
+	if m.EntryExists(StateCharacter, "", "Linked") {
+		t.Fatal("a symlink counts as an entry")
+	}
+}

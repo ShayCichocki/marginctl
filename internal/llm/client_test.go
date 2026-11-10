@@ -449,3 +449,115 @@ func TestScrubErrorBody(t *testing.T) {
 		t.Fatalf("long body not capped: %d runes", n)
 	}
 }
+
+// GPT-5+/o-series reject max_tokens on chat-completions; legacy models still use
+// it. The router must pick the right field purely from the model id.
+func TestModelRequiresMaxCompletionTokens(t *testing.T) {
+	cases := map[string]bool{
+		"gpt-5.6-sol":        true,
+		"openai/gpt-5.6-sol": true,
+		"gpt-6-sol":          true,
+		"gpt-5-chat-latest":  true,
+		"o1":                 true,
+		"o3-mini":            true,
+		"o4":                 true,
+		"gpt-4o":             false,
+		"gpt-4.1":            false,
+		"gpt-3.5-turbo":      false,
+		"openai/gpt-4o-mini": false,
+		"claude-sonnet-5":    false,
+		"":                   false,
+	}
+	for model, want := range cases {
+		if got := modelRequiresMaxCompletionTokens(model); got != want {
+			t.Errorf("modelRequiresMaxCompletionTokens(%q) = %v, want %v", model, got, want)
+		}
+	}
+}
+
+// The request put on the wire must carry exactly one output-cap field, matching
+// the model — a GPT-5+ default would 400 if it sent max_tokens.
+func TestOpenAICompatibleWireSendsCorrectTokenField(t *testing.T) {
+	for _, tc := range []struct {
+		model       string
+		wantField   string
+		rejectField string
+	}{
+		{"gpt-5.6-sol", `"max_completion_tokens"`, `"max_tokens"`},
+		{"gpt-4o", `"max_tokens"`, `"max_completion_tokens"`},
+	} {
+		var body string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b := make([]byte, r.ContentLength)
+			_, _ = r.Body.Read(b)
+			body = string(b)
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+		}))
+		client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: server.URL, Model: tc.model})
+		if _, _, err := client.Complete(context.Background(), "s", "u"); err != nil {
+			server.Close()
+			t.Fatalf("%s: %v", tc.model, err)
+		}
+		server.Close()
+		if !strings.Contains(body, tc.wantField) {
+			t.Errorf("%s: body missing %s: %s", tc.model, tc.wantField, body)
+		}
+		if strings.Contains(body, tc.rejectField) {
+			t.Errorf("%s: body must not contain %s: %s", tc.model, tc.rejectField, body)
+		}
+	}
+}
+
+func TestDefaultModelsHavePricingAndTokenRouting(t *testing.T) {
+	// Anthropic default must have a rate; OpenAI/Vercel defaults deliberately
+	// have none (rates change often) and must say so rather than guess.
+	if _, ok := EstimateCost(anthropicModel, Usage{InputTokens: 1e6, OutputTokens: 1e6}); !ok {
+		t.Errorf("anthropic default %q has no pricing entry", anthropicModel)
+	}
+	if cost, _ := EstimateCost(anthropicModel, Usage{InputTokens: 1e6, OutputTokens: 1e6}); cost != 18 {
+		t.Errorf("cost = %v, want 18", cost)
+	}
+	for _, m := range []string{openAIModel, vercelModel} {
+		if _, ok := EstimateCost(m, Usage{InputTokens: 1}); ok {
+			t.Errorf("%q unexpectedly priced; update this test and CLAUDE.md", m)
+		}
+	}
+	if _, ok := EstimateCost("claude-haiku-4-5-20251001", Usage{}); !ok {
+		t.Error("dated snapshot should resolve by prefix")
+	}
+	if _, ok := EstimateCost("", Usage{}); ok {
+		t.Error("empty model must not price")
+	}
+	// Token-field routing for each default.
+	want := map[string]bool{anthropicModel: false, openAIModel: true, vercelModel: true}
+	for m, w := range want {
+		if got := modelRequiresMaxCompletionTokens(m); got != w {
+			t.Errorf("modelRequiresMaxCompletionTokens(default %q) = %v, want %v", m, got, w)
+		}
+	}
+	// Provider -> default model/endpoint wiring.
+	for provider, wm := range map[string]string{
+		config.ProviderAnthropic: anthropicModel,
+		config.ProviderOpenAI:    openAIModel,
+		config.ProviderChatGPT:   openAIModel,
+		config.ProviderVercel:    vercelModel,
+		"":                       anthropicModel,
+	} {
+		if got := defaultModel(provider); got != wm {
+			t.Errorf("defaultModel(%q) = %q, want %q", provider, got, wm)
+		}
+		if defaultEndpoint(provider) == "" {
+			t.Errorf("defaultEndpoint(%q) empty", provider)
+		}
+	}
+	// Prefix heuristic edges beyond the existing table.
+	for m, w := range map[string]bool{
+		"GPT-5.6-SOL": true, "  gpt-5 ": true, "gpt-10": true, "gpt-50-x": true,
+		"o5": false, "o1-preview": true, "gpt-": false, "gpt-x5": false,
+		"vercel/openai/gpt-5.6-sol": true, "chatgpt-4o-latest": false, "gpt-4.5-preview": false,
+	} {
+		if got := modelRequiresMaxCompletionTokens(m); got != w {
+			t.Errorf("modelRequiresMaxCompletionTokens(%q) = %v, want %v", m, got, w)
+		}
+	}
+}

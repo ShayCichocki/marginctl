@@ -398,3 +398,110 @@ func TestSaveNeverPersistsEnvValuesWithRichFile(t *testing.T) {
 		t.Fatalf("no-op save changed file or leaked env:\n%s", got)
 	}
 }
+
+func TestSaveSetupNeverPersistsEnvSourcedValues(t *testing.T) {
+	isolate(t)
+	t.Setenv("MARGINCTL_LLM_API_KEY", "ENV-SECRET-1")
+	t.Setenv("ANTHROPIC_API_KEY", "ENV-SECRET-2")
+	t.Setenv("OPENAI_API_KEY", "ENV-SECRET-3")
+	t.Setenv("MARGINCTL_LLM_MODEL", "env-model")
+	t.Setenv("MARGINCTL_LLM_ENDPOINT", "https://env.example/x")
+	t.Setenv("MARGINCTL_LLM_TIMEOUT", "99")
+
+	if _, err := SaveSetup("openai", "typed-key"); err != nil {
+		t.Fatal(err)
+	}
+	body := readCfgFile(t)
+	for _, leak := range []string{"ENV-SECRET", "env-model", "env.example", "99"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("env-sourced value %q reached disk:\n%s", leak, body)
+		}
+	}
+	if !strings.Contains(body, "typed-key") {
+		t.Fatalf("typed key missing:\n%s", body)
+	}
+
+	// Provider-metadata-only writes must never put a key on disk either.
+	if _, err := SaveProviderMetadata("chatgpt"); err != nil {
+		t.Fatal(err)
+	}
+	body = readCfgFile(t)
+	if strings.Contains(body, "ENV-SECRET") || strings.Contains(body, "typed-key") || strings.Contains(body, "api_key") {
+		t.Fatalf("chatgpt metadata write carried a key:\n%s", body)
+	}
+	if !strings.Contains(body, `provider = "chatgpt"`) {
+		t.Fatalf("provider missing:\n%s", body)
+	}
+}
+
+func TestSaveSetupTightensPermissionsAtomicallyAndLeavesNoTemp(t *testing.T) {
+	isolate(t)
+	writeConfig(t, "[llm]\nprovider = \"openai\"\n") // written 0644 by helper
+	path, err := SaveSetup("openai", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("config holding a secret has mode %v", st.Mode().Perm())
+	}
+	ents, _ := os.ReadDir(filepath.Dir(path))
+	if len(ents) != 1 {
+		t.Fatalf("temp files left behind: %v", ents)
+	}
+}
+
+func TestSaveSetupRefusesMalformedExistingConfigAndKeepsIt(t *testing.T) {
+	isolate(t)
+	const bad = "[llm\nprovider = "
+	writeConfig(t, bad)
+	if _, err := SaveSetup("openai", "k"); err == nil {
+		t.Fatal("expected error")
+	}
+	if got := readCfgFile(t); got != bad {
+		t.Fatalf("existing config modified: %q", got)
+	}
+}
+
+func TestSaveSetupProviderSwitchClearsModelEndpointButKeepsThemeAndTimeout(t *testing.T) {
+	isolate(t)
+	writeConfig(t, "[llm]\nprovider = \"openai\"\napi_key = \"old\"\nmodel = \"m\"\nendpoint = \"https://o.example/x\"\ntimeout_seconds = 30\n\n[theme]\npreset = \"light\"\n")
+	if _, err := SaveSetup("Vercel", "newkey"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cfg.LLM
+	if l.Provider != ProviderVercel || l.APIKey != "newkey" || l.Model != "" || l.Endpoint != "" || l.TimeoutSeconds != 30 {
+		t.Fatalf("llm = %+v", l)
+	}
+	if cfg.Theme.Preset != "light" {
+		t.Fatalf("theme lost: %+v", cfg.Theme)
+	}
+	body := readCfgFile(t)
+	if strings.Contains(body, "old") || strings.Contains(body, "o.example") {
+		t.Fatalf("stale provider data persisted:\n%s", body)
+	}
+}
+
+func TestSaveSetupNoHomeReturnsError(t *testing.T) {
+	clearLLMEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("home", "")
+	if Path() != "" {
+		t.Skip("platform resolves a home directory without HOME")
+	}
+	if _, err := SaveSetup("openai", "k"); err == nil {
+		t.Fatal("expected error with no config path")
+	}
+	if FileExists() {
+		t.Fatal("FileExists with no path must be false")
+	}
+}

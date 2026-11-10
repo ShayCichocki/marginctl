@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/editor"
 )
 
@@ -165,6 +166,90 @@ func TestDownKeepsCursorInsideComposedEditorPane(t *testing.T) {
 			if got := lipgloss.Height(view); got != sz.h {
 				t.Fatalf("%dx%d step %d: composed height %d", sz.w, sz.h, i, got)
 			}
+		}
+	}
+}
+
+// A results pane the layout cannot render must never hold focus (else a diff or
+// cross-file replace could be accepted sight-unseen). When the terminal is
+// widened enough to render it, focus returns so the pending result is reachable.
+func TestNarrowTerminalKeepsFocusOffUnrenderedResults(t *testing.T) {
+	m, _, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 50, Height: 24}) // < 72: results can't fit
+
+	m.showResult(command.Result{Type: command.ResultText, Content: "review me"})
+	if m.layout.ResultsVisible {
+		t.Fatal("precondition: results pane should not be laid out at width 50")
+	}
+	if m.focus == FocusResults {
+		t.Fatal("focus must not rest on an unrendered results pane")
+	}
+	if !m.pendingResultsFocus {
+		t.Fatal("pending results focus should be recorded for when the pane fits")
+	}
+
+	m = update(m, tea.WindowSizeMsg{Width: 160, Height: 24}) // now it fits
+	if !m.layout.ResultsVisible || m.focus != FocusResults {
+		t.Fatalf("after widening: ResultsVisible=%v focus=%v, want visible + FocusResults", m.layout.ResultsVisible, m.focus)
+	}
+	if m.pendingResultsFocus {
+		t.Fatal("pending flag should clear once focus is granted")
+	}
+}
+
+func TestResponsiveLayoutInvariants(t *testing.T) {
+	for _, w := range []int{40, 56, 72, 92, 120, 180} {
+		l := calculateLayout(w, 24, true, true, false, 24, 44)
+		if l.LeftTotal+l.EditorTotal+l.ResultsTotal != w {
+			t.Fatalf("width %d totals %+v", w, l)
+		}
+		if l.EditorTotal < minEditorTotal {
+			t.Fatalf("width %d editor=%d", w, l.EditorTotal)
+		}
+		if l.LeftVisible && l.LeftTotal < minNavTotal {
+			t.Fatal("nav minimum")
+		}
+		if l.ResultsVisible && l.ResultsTotal < minResultsTotal {
+			t.Fatal("results minimum")
+		}
+	}
+}
+
+func TestDistractionFreeOwnsCanvas(t *testing.T) {
+	l := calculateLayout(120, 30, true, true, true, 30, 50)
+	if l.LeftVisible || l.ResultsVisible || l.EditorTotal != 120 {
+		t.Fatalf("layout=%+v", l)
+	}
+}
+
+// The results pane hides itself on accept/reject; the layout must reclaim its
+// width on the same keypress instead of leaving an empty bordered column.
+func TestLayoutReclaimsResultsPaneOnAcceptReject(t *testing.T) {
+	for _, key := range []string{"y", "n"} {
+		m, _, _ := openTestModel(t)
+		m = update(m, tea.WindowSizeMsg{Width: 160, Height: 40})
+		m.editor.SetContent("The quick brown fox")
+		m.llmReq.id = 1
+		m.setPendingAction(pendingLLMResult, operationFor(m, 1, command.BindRevision), command.Result{
+			Type: command.ResultDiff, OriginalText: "quick", ProposedText: "slow",
+			EndCol: 8, StartCol: 4,
+		})
+		m.focus = FocusResults
+		m.editor.Blur()
+		m.updateLayout()
+		if !m.layout.ResultsVisible {
+			t.Fatalf("%s: results pane should be laid out while a diff is pending", key)
+		}
+
+		m = update(m, keyRunes(key))
+		if m.results.Visible() {
+			t.Fatalf("%s: results pane should hide itself", key)
+		}
+		if m.layout.ResultsVisible {
+			t.Fatalf("%s: layout still reserves the results column", key)
+		}
+		if m.focus != FocusEditor {
+			t.Fatalf("%s: focus = %v, want editor", key, m.focus)
 		}
 	}
 }

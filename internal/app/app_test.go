@@ -1586,3 +1586,44 @@ func TestColonWorksFromVisualMode(t *testing.T) {
 		t.Fatalf("expected 1 note, got %d", len(m.editor.Notes()))
 	}
 }
+
+func key(m Model, s string) Model { return update(m, keyRunes(s)) }
+
+// proposalPane returns a model with a pending two-proposal batch on screen.
+func proposalPane(t *testing.T) Model {
+	t.Helper()
+	m, _, _ := pendingModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 40})
+	showTestProposals(t, &m,
+		command.StateProposal{Category: "characters", Name: "Zed", Action: "create", Summary: "new", Proposed: "# Zed\n"},
+		command.StateProposal{Category: "characters", Name: "Yan", Action: "create", Summary: "other", Proposed: "# Yan\n"},
+	)
+	return m
+}
+
+func TestForcedQuitIntentSkipsDirtyBlock(t *testing.T) {
+	m, _, _ := pendingModel(t)
+	m.editor.SetContent("dirty")
+	m.editor.Dirty = true
+	_, cmd := m.handleCommandIntent(command.QuitIntent{})
+	if cmd != nil {
+		if _, ok := cmd().(tea.QuitMsg); ok {
+			t.Fatal("unforced quit must be blocked while dirty")
+		}
+	}
+	_, cmd = m.handleCommandIntent(command.QuitIntent{Force: true})
+	if cmd == nil {
+		t.Fatal("forced quit returned no command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("forced quit did not quit")
+	}
+}
+
+func TestRootUpdateDynamicTypeIsStablePointer(t *testing.T) {
+	m := New()
+	next, _ := m.Update(nil)
+	if _, ok := next.(*Model); !ok {
+		t.Fatalf("Update returned %T, want *app.Model", next)
+	}
+}

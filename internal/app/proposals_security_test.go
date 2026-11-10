@@ -191,3 +191,57 @@ func TestProposalCommandRefusesEscapingTarget(t *testing.T) {
 		t.Fatalf("chapter modified: %q", b)
 	}
 }
+
+// state/ replaced by a symlink after OpenPath must refuse accepted proposals.
+func TestProposalsRejectSymlinkedStateDirAfterOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	for _, dest := range []string{"outside", "chapters"} {
+		for _, action := range []string{"update", "append"} {
+			t.Run(dest+"/"+action, func(t *testing.T) {
+				isolateAppEnv(t)
+				root, ch1, _ := newTestProject(t)
+				m := New()
+				if err := m.OpenPath(root); err != nil {
+					t.Fatal(err)
+				}
+				target := t.TempDir()
+				if dest == "chapters" {
+					target = filepath.Join(root, "chapters")
+				}
+				victim := filepath.Join(target, "victim.md")
+				if err := os.WriteFile(victim, []byte("precious"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				tl := filepath.Join(target, "timeline.md")
+				if err := os.WriteFile(tl, []byte("precious"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				_ = os.RemoveAll(filepath.Join(root, "state"))
+				if err := os.Symlink(target, filepath.Join(root, "state")); err != nil {
+					t.Fatal(err)
+				}
+				ch1Before, _ := os.ReadFile(ch1)
+				for _, p := range []command.StateProposal{
+					{Category: "characters", Name: "x", Action: action, Target: "victim.md", Proposed: "PWNED"},
+					{Category: "timeline", Name: "t", Action: action, Proposed: "PWNED"},
+				} {
+					m.err, m.notice, m.noticeIsErr = nil, "", false
+					m.applyStateProposals(armProposals(t, &m, p))
+					if m.err == nil || !m.noticeIsErr {
+						t.Fatalf("expected surfaced error, err=%v notice=%q", m.err, m.notice)
+					}
+				}
+				for _, f := range []string{victim, tl} {
+					if b, _ := os.ReadFile(f); string(b) != "precious" {
+						t.Fatalf("%s modified: %q", f, b)
+					}
+				}
+				if b, _ := os.ReadFile(ch1); string(b) != string(ch1Before) {
+					t.Fatalf("chapter modified: %q", b)
+				}
+			})
+		}
+	}
+}

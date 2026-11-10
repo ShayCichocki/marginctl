@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -298,5 +299,21 @@ func TestDeleteToTopLinewise(t *testing.T) {
 	m = feedKeys(m, "dgg")
 	if got, want := m.Content(), "l3"; got != want {
 		t.Fatalf("dgg content = %q, want %q", got, want)
+	}
+}
+
+func TestExplicitCountGOperators(t *testing.T) {
+	for _, keys := range [][]string{{"d", "1", "G"}, {"1", "d", "G"}, {"c", "1", "G", "esc"}, {"1", "c", "G", "esc"}, {"y", "1", "G"}, {"1", "y", "G"}} {
+		m := New()
+		m.SetContent("one\ntwo\nthree")
+		m.GoToLine(1)
+		m = press(m, keys...)
+		if keys[0] == "y" || keys[1] == "y" {
+			if m.register != "one\ntwo" {
+				t.Fatalf("%v yanked %q", keys, m.register)
+			}
+		} else if strings.Contains(m.Content(), "one") {
+			t.Fatalf("%v targeted EOF instead of line 1: %q", keys, m.Content())
+		}
 	}
 }

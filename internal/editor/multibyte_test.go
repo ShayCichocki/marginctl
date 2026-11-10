@@ -163,3 +163,69 @@ func TestDollarLandsOnLastCharMultibyte(t *testing.T) {
 		t.Fatalf("after $x content = %q, want %q", got, want)
 	}
 }
+
+// A combining mark merges into the preceding cluster, so the cursor must not
+// advance past it (grapheme-index invariant).
+func TestInsertCombiningMarkDoesNotOvershoot(t *testing.T) {
+	s, col := insertAtCluster("e", 1, "́") // e + combining acute -> "é"
+	if s != "é" {
+		t.Fatalf("result = %q, want %q", s, "é")
+	}
+	if col != 1 {
+		t.Fatalf("column after combining insert = %d, want 1 (single cluster)", col)
+	}
+	if _, col := insertAtCluster("ab", 1, "X"); col != 2 {
+		t.Fatalf("ascii insert column = %d, want 2", col)
+	}
+}
+
+func TestASCIIFastPathKeepsCRLFAndLoneCR(t *testing.T) {
+	cases := []string{"a\r\nb", "\r\n", "\r\n\r\n", "\r", "a\r", "a\rb", "\ra", "x\r\n\u0301", "\r\n\u200d", "ab\r\ncd\r\n"}
+	for _, s := range cases {
+		if got, want := graphemes(s), oracleGraphemes(s); !sliceEq(got, want) {
+			t.Fatalf("graphemes(%q) = %q, want %q", s, got, want)
+		}
+		n := len(oracleGraphemes(s))
+		for col := -1; col <= n+1; col++ {
+			if col >= 0 {
+				off, cnt, _ := graphemeOffset(s, col)
+				wb, wa := oracleSplit(s, col)
+				if s[:off] != wb || s[off:] != wa || cnt != min(col, n) {
+					t.Fatalf("graphemeOffset(%q,%d) = %d,%d; oracle split (%q,%q)", s, col, off, cnt, wb, wa)
+				}
+			}
+			if got, want := deleteClusterAt(s, col), oracleDeleteRuneAt(s, col); got != want {
+				t.Fatalf("deleteClusterAt(%q,%d) = %q, want %q", s, col, got, want)
+			}
+			for _, ins := range []string{"x", "\n", "\u0301"} {
+				gs, gc := insertAtCluster(s, col, ins)
+				ws, wc := oracleInsertRunes(s, col, ins)
+				if gs != ws || gc != wc {
+					t.Fatalf("insertAtCluster(%q,%d,%q) = (%q,%d), want (%q,%d)", s, col, ins, gs, gc, ws, wc)
+				}
+			}
+		}
+		for i := 0; i < len(s); i++ {
+			if simpleASCII(s, i) && s[i] == '\r' {
+				t.Fatalf("simpleASCII(%q,%d) true for CR", s, i)
+			}
+		}
+		if g := oracleGraphemes(s); len(g) > 0 && graphemeLen(s) != len(g[0]) {
+			t.Fatalf("graphemeLen(%q) = %d, want %d", s, graphemeLen(s), len(g[0]))
+		}
+	}
+}
+
+func TestGraphemeClustersAreAtomic(t *testing.T) {
+	clusters := []string{"e\u0301", "\u270c\ufe0f", "\U0001f44d\U0001f3fd", "\U0001f1fa\U0001f1f8", "\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466"}
+	for _, cluster := range clusters {
+		t.Run(cluster, func(t *testing.T) {
+			m := New()
+			m.SetContent(cluster + "x")
+			m = press(m, "x")
+			if got := m.Content(); got != "x" {
+				t.Fatalf("deleted part of cluster: %q", got)
+			}
+		})
+	}
+}

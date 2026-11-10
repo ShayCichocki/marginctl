@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -226,4 +227,94 @@ func TestCompleteStreamUnconfigured(t *testing.T) {
 	if term.Err == nil || !strings.Contains(term.Err.Error(), "API key not configured") {
 		t.Fatalf("terminal err = %v, want not-configured", term.Err)
 	}
+}
+
+func TestStreamToleratesCommentsEventLinesAndCRLF(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, ": keepalive\r\n\r\n")
+		fmt.Fprint(w, "event: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\r\n\r\n")
+		fmt.Fprint(w, "data: [DONE]\r\n\r\n")
+	}))
+	defer srv.Close()
+	client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: srv.URL})
+	text, term := drainEvents(client.CompleteStream(context.Background(), "s", "u"))
+	if text != "Hi" || !term.Done {
+		t.Fatalf("text=%q term=%+v", text, term)
+	}
+}
+
+func TestStreamMalformedAfterValidDeltaIsProtocolError(t *testing.T) {
+	srv := sseServer(
+		`{"choices":[{"delta":{"content":"ok"}}]}`,
+		`{"choices":[{"delta":`,
+		`[DONE]`,
+	)
+	defer srv.Close()
+	client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: srv.URL})
+	_, term := drainEvents(client.CompleteStream(context.Background(), "s", "u"))
+	if term.Done || !errors.Is(term.Err, ErrStreamProtocol) {
+		t.Fatalf("term = %+v, want protocol error", term)
+	}
+}
+
+func TestStreamDoneWithoutAnyTextIsNotSuccess(t *testing.T) {
+	srv := sseServer(`[DONE]`)
+	defer srv.Close()
+	client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: srv.URL})
+	_, term := drainEvents(client.CompleteStream(context.Background(), "s", "u"))
+	if term.Done || term.Err == nil {
+		t.Fatalf("term = %+v, want error", term)
+	}
+}
+
+func waitGoroutines(t *testing.T, base int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		runtime.GC()
+		if n := runtime.NumGoroutine(); n <= base {
+			return
+		}
+		if time.Now().After(deadline) {
+			buf := make([]byte, 1<<16)
+			buf = buf[:runtime.Stack(buf, true)]
+			t.Fatalf("goroutines %d > baseline %d\n%s", runtime.NumGoroutine(), base, buf)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A consumer that stops reading and cancels must not leave the producer
+// goroutine (or its HTTP connection reader) behind, even with far more frames
+// than the channel buffer holds.
+func TestStreamAbandonedConsumerLeaksNoGoroutines(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < 200; i++ {
+			if _, err := fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"); err != nil {
+				return
+			}
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+		<-r.Context().Done()
+	}))
+	client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: srv.URL})
+	srv.CloseClientConnections() // no-op warmup; keeps base measurement honest
+	base := runtime.NumGoroutine()
+
+	for i := 0; i < 5; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		ch := client.CompleteStream(ctx, "s", "u")
+		<-ch // read one delta, then abandon
+		cancel()
+	}
+	srv.Close()
+	client.client.CloseIdleConnections()
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
+	waitGoroutines(t, base)
 }
