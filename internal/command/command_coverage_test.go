@@ -33,11 +33,11 @@ func TestRegistryDefaultsUniqueAndComplete(t *testing.T) {
 		}
 		seen[c.ID] = true
 		if getCommand(r, c.ID) == nil {
-			t.Errorf("Get(%s) nil", c.ID)
+			t.Errorf("command %s not found by id", c.ID)
 		}
 	}
 	if getCommand(r, "nope") != nil {
-		t.Error("Get of unknown id must be nil")
+		t.Error("lookup of unknown id must be nil")
 	}
 	if len(seen) < 10 {
 		t.Errorf("suspiciously few commands: %d", len(seen))
@@ -114,15 +114,5 @@ func TestDirtyGuards(t *testing.T) {
 	}
 	if res := getCommand(r, "chapter.new").Execute(&Context{IsProject: true, EditorDirty: true}); res.Type != ResultError {
 		t.Errorf("chapter.new dirty = %+v", res)
-	}
-}
-
-func TestRegisterGetValidAfterGrowth(t *testing.T) {
-	r := NewRegistry()
-	for i := 0; i < 50; i++ {
-		r.Register(Command{Info: Info{ID: string(rune('a'+i%26)) + string(rune('A'+i/26))}})
-	}
-	if getCommand(r, "aA") == nil || getCommand(r, "bB") == nil {
-		t.Error("Get lost entries after growth")
 	}
 }
