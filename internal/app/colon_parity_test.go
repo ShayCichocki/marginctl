@@ -418,17 +418,64 @@ func TestHelpRendersBuiltinRowHelp(t *testing.T) {
 	}
 }
 
-// Every builtin row documents itself, and its help names every verb it runs.
-func TestEveryBuiltinRowHasHelpNamingItsVerbs(t *testing.T) {
+// Every builtin verb is documented in :help. A :help line may name several
+// rows' verbs and sit on one of them (the others carry empty help), so a verb
+// must be named by some row's help, not necessarily its own.
+func TestEveryBuiltinVerbIsNamedInRowHelp(t *testing.T) {
+	var all strings.Builder
 	for _, bc := range builtinCommands {
-		if strings.TrimSpace(bc.help) == "" {
-			t.Errorf("builtinCommands row %v has no help text", bc.verbs)
-			continue
-		}
+		all.WriteString(bc.help + "\n")
+	}
+	for _, bc := range builtinCommands {
 		for _, v := range bc.verbs {
-			if !regexp.MustCompile(`(?:^|[\s(/])` + regexp.QuoteMeta(":"+v) + `(?:$|[\s/])`).MatchString(bc.help) {
-				t.Errorf("help of row %v does not name :%s", bc.verbs, v)
+			if !regexp.MustCompile(`(?:^|[\s(/])` + regexp.QuoteMeta(":"+v) + `(?:$|[\s/])`).MatchString(all.String()) {
+				t.Errorf("no builtin row's help names :%s (row %v)", v, bc.verbs)
 			}
 		}
+	}
+}
+
+// The ": commands" section of :help keeps its two-column wording and order. A
+// change here is a change to what the user reads, so it must be deliberate.
+func TestHelpCommandsSectionKeepsItsWording(t *testing.T) {
+	isolateAppEnv(t)
+	m, _, _ := openTestModel(t)
+	help := m.helpText()
+	start := strings.Index(help, "\n: commands\n")
+	end := strings.Index(help, "\n\nLLM auth\n")
+	if start < 0 || end < start {
+		t.Fatalf(":help has no ': commands' section:\n%s", help)
+	}
+	got := help[start+1 : end]
+	const want = `: commands
+  :w [path]    save (path = save-as)     :w! overwrite changed/existing target
+  :q :q!       quit / force quit         :wq :wq! save and quit
+  :help        this screen               :setup   configure API-key provider
+  :setup!      change provider or key when a config file exists
+  :connect openai  browser ChatGPT OAuth login   :connect openai --device  device login
+  :auth        show local ChatGPT auth status     :disconnect  delete local auth store
+  :model [id]  show / switch model       :search <text>  search all chapters
+  :replace old/new  replace across chapters (confirm first)
+  :note <text>  attach a note to the Visual selection   :notes [open|resolved|orphans]
+  :note-edit N text   :note-resolve N   :note-delete N   :notes-project [filter]
+  :ChapterRename name   :ChapterReorder N   :ChapterInsert N name
+  :ChapterDuplicate [name]   :ChapterArchive   :ChapterTrash   :ChapterRestore path
+  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator
+  :ToggleNav / :panes  hide/show navigator   :DistractionFree  editor-only canvas
+  :navwidth N / :resultswidth N  resize panes (persisted per project)
+  :notifications inspect persistent failure  :ack acknowledge it
+  :recover     restore crash-recovered changes   :discard  delete them
+  Tab / Shift+Tab  cycle command-name completions
+  Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
+  Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
+  From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
+  :Continuity aborts on unreadable state and reports checked/omitted state entries.
+  :ExtractState proposals: y apply all, n discard all, or ":" from the results pane
+  (only while proposals are pending; just these, :w and :q run there):
+  :proposal-review N   :proposal-accept N   :proposal-edit N text   :proposal-merge N
+  :proposal-skip N     :proposals  show the list again
+  In a review: y accept it, n skip it, Esc or q back to the list (nothing is discarded).`
+	if got != want {
+		t.Errorf("': commands' section of :help changed.\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }

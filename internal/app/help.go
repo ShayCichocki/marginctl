@@ -20,6 +20,18 @@ func (m *Model) showHelp() tea.Cmd {
 	return nil
 }
 
+// helpAfterVerb holds the static ": commands" lines that sit between builtin
+// rows, keyed by the first verb of the row they follow.
+var helpAfterVerb = map[string]string{
+	"ChapterRename": "  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator\n",
+	"recover": `  Tab / Shift+Tab  cycle command-name completions
+  Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
+  Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
+  From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
+  :Continuity aborts on unreadable state and reports checked/omitted state entries.
+`,
+}
+
 // helpText builds the in-app reference: global keys, editor basics, ":"
 // commands, and every named command grouped by category (pulled live from the
 // verb index so new commands appear without touching this file).
@@ -44,17 +56,13 @@ Editor (vim-like)
 
 : commands
 `)
-	// The builtin commands are listed from their definitions, in table order.
+	// The builtin commands are listed from their definitions, in table order,
+	// with the hand-maintained lines of helpAfterVerb after the row of their verb.
 	for _, h := range verbIndex.builtinHelp {
-		b.WriteString(h + "\n")
+		b.WriteString(h.text + "\n")
+		b.WriteString(helpAfterVerb[h.verb])
 	}
-	b.WriteString(`  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator
-  Tab / Shift+Tab  cycle command-name completions
-  Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
-  Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
-  From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
-  :Continuity aborts on unreadable state and reports checked/omitted state entries.
-
+	b.WriteString(`
 LLM auth
   :setup keeps API-key providers separate: anthropic, openai, and vercel.
   :connect openai activates provider chatgpt and stores ChatGPT OAuth locally.
