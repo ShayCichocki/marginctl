@@ -14,15 +14,15 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/results"
 )
 
-func operationFor(m Model, id int, kind string) llmcmd.Operation {
-	return llmcmd.Operation{RequestID: id, Kind: kind, ProjectRoot: m.project.Root,
+func operationFor(m Model, id int, binding command.Binding) llmcmd.Operation {
+	return llmcmd.Operation{RequestID: id, Binding: binding, ProjectRoot: m.project.Root,
 		SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen,
 		Provider: m.llmClient.Provider(), Model: m.llmClient.Model()}
 }
 
 func TestDelayedProjectScopedResultsCannotCrossProjects(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	op := operationFor(m, 1, "llm.extract-state")
+	op := operationFor(m, 1, command.BindSource)
 	m.llmReqID = 1
 	rootB, _, _ := newTestProject(t)
 	if err := m.OpenPath(rootB); err != nil {
@@ -50,7 +50,7 @@ func TestVoiceGuideTargetFingerprintRevalidatedOnAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op := operationFor(m, 1, "llm.voice-guide")
+	op := operationFor(m, 1, command.BindSource)
 	op.Target, op.TargetFingerprint = target, fp
 	m.llmReqID = 1
 	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, ProposedText: "generated"})
@@ -107,7 +107,7 @@ func TestPartialStreamFailureAndCancellationRemainVisibleNonActionable(t *testin
 			m, _, _ := openTestModel(t)
 			m.width, m.height = 120, 30
 			m.updateLayout()
-			op := operationFor(m, 1, "llm.summarize")
+			op := operationFor(m, 1, command.BindSource)
 			m.llmReqID, m.llmLoading, m.streamBuf = 1, true, "partial text"
 			m.results.StreamText(m.streamBuf)
 			m = update(m, streamEndMsg{operation: op, err: tc.err})

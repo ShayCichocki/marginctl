@@ -147,8 +147,8 @@ func TestSetupRefusesExistingConfigAndEscCancels(t *testing.T) {
 	}
 }
 
-// 5.2 — :help (and the help.keys command) render the keybinding
-// reference, including registry commands pulled live from the registry.
+// 5.2 — :help renders the keybinding reference, including the named commands
+// pulled live from the verb index.
 func TestHelpShowsKeybindingReference(t *testing.T) {
 	isolateConfigEnv(t)
 	m, _, _ := openTestModel(t)
@@ -161,7 +161,7 @@ func TestHelpShowsKeybindingReference(t *testing.T) {
 		t.Fatal(":help should open the results pane")
 	}
 	help := m.helpText()
-	for _, want := range []string{"Ctrl+F/B", ":ShowChapters", ":setup", ":connect openai", ":connect openai --device", ":disconnect", ":auth", "auth.json", "MARGINCTL_LLM_PROVIDER", "API-key", "ChatGPT OAuth", "opencode", "private", "u Ctrl+R", "Configure LLM Provider", "Connect ChatGPT", "Disconnect ChatGPT", "ChatGPT Auth Status", "Tighten"} {
+	for _, want := range []string{"Ctrl+F/B", ":ShowChapters", ":setup", ":setup!", ":connect openai", ":connect openai --device", ":disconnect", ":auth", "auth.json", "MARGINCTL_LLM_PROVIDER", "API-key", "ChatGPT OAuth", "opencode", "private", "u Ctrl+R", "Tighten"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("help text missing %q", want)
 		}
@@ -172,15 +172,12 @@ func TestHelpShowsKeybindingReference(t *testing.T) {
 		}
 	}
 
-	if cmd := m.registry.Get("help.keys"); cmd == nil {
-		t.Fatal("help.keys not registered")
-	}
-	if cmd := m.registry.Get("app.setup"); cmd == nil {
-		t.Fatal("app.setup not registered")
-	}
-	for _, id := range []string{"auth.connect", "auth.disconnect", "auth.status"} {
-		if cmd := m.registry.Get(id); cmd == nil {
-			t.Fatalf("%s not registered", id)
+	// Commands the user cannot reach are neither registered nor listed.
+	for _, id := range []string{"file.save", "help.keys", "app.setup", "auth.connect", "auth.disconnect", "auth.status"} {
+		for _, c := range verbIndex.named {
+			if c.ID == id {
+				t.Fatalf("%s is still a named command", id)
+			}
 		}
 	}
 }

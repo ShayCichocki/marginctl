@@ -192,11 +192,8 @@ func (m *Model) handleCommandInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // pane may run: the proposal commands plus the :w/:q family.
 func resultsPaneVerbAllowed(text string) bool {
 	verb, _, _ := strings.Cut(strings.TrimSpace(text), " ")
-	switch verb {
-	case "proposals", "w", "w!", "q", "q!", "wq", "wq!":
-		return true
-	}
-	return strings.HasPrefix(verb, "proposal-")
+	v, ok := verbIndex.verbs[verb]
+	return ok && v.fromResults
 }
 
 // resetCompletion clears any in-progress Tab-completion cycle. Called on every

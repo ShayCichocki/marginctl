@@ -15,7 +15,7 @@ import (
 func TestPromptFrameShowsStreamErrorWhilePromptOpen(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 30})
-	_ = m.startLLM("Summarizing chapter", "llm.summarize", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
 	op := m.llmOperation
 	m = update(m, keyRunes(":"))
 	_ = m.View()

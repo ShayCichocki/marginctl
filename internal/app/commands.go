@@ -18,56 +18,48 @@ import (
 // builtinCommand is one row of the ":" builtin command table. Every verb in
 // verbs dispatches to run; run receives the verb that was typed so a family of
 // related verbs can share one handler. The table is the single source for both
-// dispatch (executeCommand) and completion (builtinColonVerbs).
+// dispatch (executeCommand) and completion (buildColonIndex, colon.go).
+// fromResults marks the rows that may run from the ":" prompt opened on the
+// results pane while proposals are pending.
 type builtinCommand struct {
-	verbs []string
-	run   func(m *Model, verb, arg string) tea.Cmd
+	verbs       []string
+	run         func(m *Model, verb, arg string) tea.Cmd
+	fromResults bool
 }
 
 var builtinCommands = []builtinCommand{
-	{[]string{"w", "w!", "wq", "wq!"}, (*Model).cmdWrite},
-	{[]string{"q"}, (*Model).cmdQuit},
-	{[]string{"q!"}, (*Model).cmdForceQuit},
-	{[]string{"search"}, func(m *Model, _, arg string) tea.Cmd { return m.searchManuscript(arg) }},
-	{[]string{"replace"}, func(m *Model, _, arg string) tea.Cmd { return m.replaceCommand(arg) }},
-	{[]string{"model"}, (*Model).cmdModel},
-	{[]string{"setup"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(false) }},
-	{[]string{"setup!"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(true) }},
-	{[]string{"connect"}, func(m *Model, _, arg string) tea.Cmd { return m.startConnect(arg) }},
-	{[]string{"disconnect"}, func(m *Model, _, _ string) tea.Cmd { m.disconnectAuth(); return nil }},
-	{[]string{"auth"}, func(m *Model, _, arg string) tea.Cmd { return m.showAuthStatus(arg) }},
-	{[]string{"help"}, func(m *Model, _, _ string) tea.Cmd { return m.showHelp() }},
-	{[]string{"recover"}, func(m *Model, _, _ string) tea.Cmd { return m.recoverSwap() }},
-	{[]string{"discard"}, func(m *Model, _, _ string) tea.Cmd { return m.discardRecovery() }},
-	{[]string{"note"}, func(m *Model, _, arg string) tea.Cmd { return m.addNoteCommand(arg) }},
-	{[]string{"notes"}, func(m *Model, _, arg string) tea.Cmd { return m.listNotesCommand(arg) }},
-	{[]string{"note-edit"}, (*Model).cmdNoteEdit},
-	{[]string{"note-resolve"}, (*Model).cmdNoteResolve},
-	{[]string{"note-delete"}, (*Model).cmdNoteDelete},
-	{[]string{"notes-project"}, func(m *Model, _, arg string) tea.Cmd { return m.listProjectNotesCommand(arg) }},
+	{[]string{"w", "w!", "wq", "wq!"}, (*Model).cmdWrite, true},
+	{[]string{"q"}, (*Model).cmdQuit, true},
+	{[]string{"q!"}, (*Model).cmdForceQuit, true},
+	{[]string{"search"}, func(m *Model, _, arg string) tea.Cmd { return m.searchManuscript(arg) }, false},
+	{[]string{"replace"}, func(m *Model, _, arg string) tea.Cmd { return m.replaceCommand(arg) }, false},
+	{[]string{"model"}, (*Model).cmdModel, false},
+	{[]string{"setup"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(false) }, false},
+	{[]string{"setup!"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(true) }, false},
+	{[]string{"connect"}, func(m *Model, _, arg string) tea.Cmd { return m.startConnect(arg) }, false},
+	{[]string{"disconnect"}, func(m *Model, _, _ string) tea.Cmd { m.disconnectAuth(); return nil }, false},
+	{[]string{"auth"}, func(m *Model, _, arg string) tea.Cmd { return m.showAuthStatus(arg) }, false},
+	{[]string{"help"}, func(m *Model, _, _ string) tea.Cmd { return m.showHelp() }, false},
+	{[]string{"recover"}, func(m *Model, _, _ string) tea.Cmd { return m.recoverSwap() }, false},
+	{[]string{"discard"}, func(m *Model, _, _ string) tea.Cmd { return m.discardRecovery() }, false},
+	{[]string{"note"}, func(m *Model, _, arg string) tea.Cmd { return m.addNoteCommand(arg) }, false},
+	{[]string{"notes"}, func(m *Model, _, arg string) tea.Cmd { return m.listNotesCommand(arg) }, false},
+	{[]string{"note-edit"}, (*Model).cmdNoteEdit, false},
+	{[]string{"note-resolve"}, (*Model).cmdNoteResolve, false},
+	{[]string{"note-delete"}, (*Model).cmdNoteDelete, false},
+	{[]string{"notes-project"}, func(m *Model, _, arg string) tea.Cmd { return m.listProjectNotesCommand(arg) }, false},
 	{[]string{"ChapterRename", "ChapterDuplicate", "ChapterArchive", "ChapterTrash", "ChapterRestore", "ChapterReorder", "ChapterInsert"},
-		func(m *Model, verb, arg string) tea.Cmd { return m.chapterLifecycleCommand(verb, arg) }},
+		func(m *Model, verb, arg string) tea.Cmd { return m.chapterLifecycleCommand(verb, arg) }, false},
 	{[]string{"proposal-review", "proposal-accept", "proposal-edit", "proposal-merge", "proposal-skip"},
-		func(m *Model, verb, arg string) tea.Cmd { return m.proposalCommand(verb, arg) }},
-	{[]string{"proposals"}, func(m *Model, _, _ string) tea.Cmd { m.showProposalList(); return nil }},
-	{[]string{"panes", "ToggleNav"}, func(m *Model, _, _ string) tea.Cmd { m.toggleLeftPane(); return nil }},
-	{[]string{"DistractionFree"}, func(m *Model, _, _ string) tea.Cmd { m.toggleDistractionFree(); return nil }},
-	{[]string{"ack"}, func(m *Model, _, _ string) tea.Cmd { m.notifications.Acknowledge(); return nil }},
-	{[]string{"notifications"}, (*Model).cmdNotifications},
-	{[]string{"navwidth"}, (*Model).cmdNavWidth},
-	{[]string{"resultswidth"}, (*Model).cmdResultsWidth},
+		func(m *Model, verb, arg string) tea.Cmd { return m.proposalCommand(verb, arg) }, true},
+	{[]string{"proposals"}, func(m *Model, _, _ string) tea.Cmd { m.showProposalList(); return nil }, true},
+	{[]string{"panes", "ToggleNav"}, func(m *Model, _, _ string) tea.Cmd { m.toggleLeftPane(); return nil }, false},
+	{[]string{"DistractionFree"}, func(m *Model, _, _ string) tea.Cmd { m.toggleDistractionFree(); return nil }, false},
+	{[]string{"ack"}, func(m *Model, _, _ string) tea.Cmd { m.notifications.Acknowledge(); return nil }, false},
+	{[]string{"notifications"}, (*Model).cmdNotifications, false},
+	{[]string{"navwidth"}, (*Model).cmdNavWidth, false},
+	{[]string{"resultswidth"}, (*Model).cmdResultsWidth, false},
 }
-
-// builtinCommandByVerb indexes the table by verb for dispatch.
-var builtinCommandByVerb = func() map[string]builtinCommand {
-	byVerb := make(map[string]builtinCommand)
-	for _, bc := range builtinCommands {
-		for _, v := range bc.verbs {
-			byVerb[v] = bc
-		}
-	}
-	return byVerb
-}()
 
 func (m *Model) cmdWrite(verb, arg string) tea.Cmd {
 	quit := verb == "wq" || verb == "wq!"
@@ -234,71 +226,13 @@ func (m *Model) commandContext() *command.Context {
 	}
 }
 
-func (m *Model) executeRegisteredCommand(id string) (tea.Model, tea.Cmd) {
-	cmd := m.registry.Get(id)
-	if cmd == nil {
-		m.updateStatusBar()
-		return m, nil
-	}
-
-	ctx := m.commandContext()
-
-	// Single-flight: never stack two LLM calls, and never start a new one while a
-	// diff/voice-guide proposal is still awaiting the user's accept/reject —
-	// otherwise a second result could replace an undecided one.
-	if strings.HasPrefix(id, "llm.") {
-		if m.llmLoading {
-			m.setErrorNotice("LLM request already in progress")
-			m.updateStatusBar()
-			return m, nil
-		}
-		if m.results.HasPendingProposal() {
-			m.setErrorNotice("Decide the pending proposal first (y/n)")
-			m.updateStatusBar()
-			return m, nil
-		}
-	}
-
-	// Handle LLM commands asynchronously. Each goes through startLLM so it is
-	// cancelable (Esc while loading) and its response carries a dispatch ID.
-	// Selection-based edit commands share ExecuteSelectionEdit; each differs only
-	// in status text and prompt.
-	if edit, ok := selectionEditCommands[id]; ok {
-		return m, m.startLLM(edit.status, id, func(rc context.Context) tea.Cmd {
-			return llmcmd.ExecuteSelectionEdit(m.llmClient, ctx, rc, id, edit.prompt)
-		})
-	}
-	if id == "llm.continuity" {
-		return m, m.startLLM("Checking continuity", id, func(rc context.Context) tea.Cmd {
-			return llmcmd.ExecuteContinuityCheck(m.llmClient, ctx, rc)
-		})
-	}
-	if id == "llm.summarize" {
-		return m, m.startLLM("Summarizing chapter", id, func(rc context.Context) tea.Cmd {
-			return llmcmd.ExecuteSummarize(m.llmClient, ctx, rc)
-		})
-	}
-	if id == "llm.voice-guide" {
-		return m, m.startLLM("Generating voice guide", id, func(rc context.Context) tea.Cmd {
-			return llmcmd.ExecuteVoiceGuide(m.llmClient, ctx, rc)
-		})
-	}
-	if id == "llm.extract-state" {
-		return m, m.startLLM("Extracting state", id, func(rc context.Context) tea.Cmd {
-			return llmcmd.ExecuteExtractState(m.llmClient, ctx, rc)
-		})
-	}
-
-	result := cmd.Execute(ctx)
+// runRegistryCommand runs a synchronous named command on a Context snapshot and
+// carries out its intent or shows its result.
+func (m *Model) runRegistryCommand(c *command.Command) tea.Cmd {
+	result := c.Execute(m.commandContext())
 	if result.Intent != nil {
-		return m.handleCommandIntent(result.Intent)
-	}
-
-	// Handle special results
-	if result.Type == command.ResultText && result.Content == "__QUIT__" {
-		m.saveSession()
-		m.removeLiveSwap()
-		return m, tea.Quit
+		_, cmd := m.handleCommandIntent(result.Intent)
+		return cmd
 	}
 
 	// Show results if there's output
@@ -312,33 +246,51 @@ func (m *Model) executeRegisteredCommand(id string) (tea.Model, tea.Cmd) {
 	}
 
 	m.updateStatusBar()
-	return m, nil
+	return nil
+}
+
+// runLLMCommand starts an LLM command from its definition. The client is read
+// here, at dispatch, so a replaced m.llmClient is always the one used.
+func (m *Model) runLLMCommand(d *llmcmd.Command) tea.Cmd {
+	ctx := m.commandContext() // first: it may set the unreadable-voice-guide notice
+
+	// Single-flight: never stack two LLM calls, and never start a new one while a
+	// diff/voice-guide proposal is still awaiting the user's accept/reject —
+	// otherwise a second result could replace an undecided one.
+	if m.llmLoading {
+		m.setErrorNotice("LLM request already in progress")
+		m.updateStatusBar()
+		return nil
+	}
+	if m.results.HasPendingProposal() {
+		m.setErrorNotice("Decide the pending proposal first (y/n)")
+		m.updateStatusBar()
+		return nil
+	}
+
+	// Each command goes through startLLM so it is cancelable (Esc while loading)
+	// and its response carries a dispatch ID.
+	return m.startLLM(d, func(rc context.Context) tea.Cmd {
+		return d.Run(m.llmClient, ctx, rc)
+	})
 }
 
 func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) {
 	switch v := intent.(type) {
-	case command.SaveIntent:
-		pg, fg := m.nextFSGeneration()
-		req := saveRequest{path: v.Path, content: v.Content, force: v.Force, expected: m.loadedFingerprint, create: v.Path != m.project.CurrentFile}
-		coordinator := m.persistence
-		return m, fsCommand(pg, fg, "save-file", func() (any, error) { return coordinator.save(req) })
 	case command.PromptIntent:
 		m.prompt.input.Reset()
 		switch v.Kind {
-		case "new-project":
+		case command.PromptNewProject:
 			m.openPrompt(promptPath)
 			m.prompt.path = pathPrompt{purpose: pathNewProject}
-		case "open-project":
+		case command.PromptOpenProject:
 			m.openPrompt(promptPath)
 			m.prompt.path = pathPrompt{purpose: pathOpen}
-		case "save":
-			m.openPrompt(promptPath)
-			m.prompt.path = pathPrompt{purpose: pathSaveAs}
-		case "new-chapter":
+		case command.PromptNewChapter:
 			m.openPrompt(promptChapter)
 		}
 	case command.PaneIntent:
-		m.showPane(v.Mode)
+		m.showPane(v.Pane)
 	case command.QuitIntent:
 		if v.Force { // defensive: no command currently builds QuitIntent{Force: true}
 			return m, m.cmdForceQuit("", "")
@@ -369,16 +321,6 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 			}
 			return p.CompileToFileWithOverlay(op, oc, force)
 		})
-	case command.HelpIntent:
-		m.showResult(command.Result{Type: command.ResultText, Content: m.helpText()})
-	case command.SetupIntent:
-		return m, m.startSetup(false)
-	case command.ConnectIntent:
-		return m, m.startConnect(v.Provider)
-	case command.DisconnectIntent:
-		m.disconnectAuth()
-	case command.AuthStatusIntent:
-		m.showResult(command.Result{Type: command.ResultText, Content: m.authStatusText()})
 	case command.InitializeStateIntent:
 		if m.state == nil {
 			m.state = state.New(m.project.Root)
@@ -410,14 +352,6 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 	return m, nil
 }
 
-// executeRegisteredCommandCmd runs a registry command by ID and returns just its
-// tea.Cmd (the model mutates in place through the pointer receiver). Lets a
-// ":"-command aliases reuse a registry command's implementation.
-func (m *Model) executeRegisteredCommandCmd(id string) tea.Cmd {
-	_, cmd := m.executeRegisteredCommand(id)
-	return cmd
-}
-
 func (m *Model) executeCommand(cmd string) tea.Cmd {
 	cmd = strings.TrimSpace(cmd)
 
@@ -428,16 +362,8 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 		arg = strings.TrimSpace(cmd[i+1:])
 	}
 
-	if bc, ok := builtinCommandByVerb[verb]; ok {
-		return bc.run(m, verb, arg)
-	}
-	// PascalCase aliases (and hidden lowercase back-compat aliases) dispatch to
-	// a registry command by ID.
-	if id, ok := colonAliases[verb]; ok {
-		return m.executeRegisteredCommandCmd(id)
-	}
-	if id, ok := hiddenColonAliases[verb]; ok {
-		return m.executeRegisteredCommandCmd(id)
+	if v, ok := verbIndex.verbs[verb]; ok {
+		return v.run(m, verb, arg)
 	}
 	// Feedback for a mistyped command rather than a silent no-op.
 	if verb != "" {

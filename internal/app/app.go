@@ -8,7 +8,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/config"
 	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
@@ -34,21 +33,6 @@ const (
 	FocusResults
 )
 
-// selectionEditCommands maps each selection-based LLM edit command to its
-// loading-status text and prompt builder. All are dispatched through
-// llmcmd.ExecuteSelectionEdit, so adding a writing command here (plus its
-// registration + prompt in internal/llm) is all it takes to wire a new one.
-var selectionEditCommands = map[string]struct {
-	status string
-	prompt llmcmd.PromptFunc
-}{
-	"llm.tighten":        {"Analyzing text", llm.TightenParagraphPrompt},
-	"llm.show-dont-tell": {"Rewriting (show, don't tell)", llm.ShowDontTellPrompt},
-	"llm.dialogue":       {"Polishing dialogue", llm.PolishDialoguePrompt},
-	"llm.expand":         {"Expanding prose", llm.ExpandProsePrompt},
-	"llm.rewrite-voice":  {"Rewriting in voice", llm.RewriteInVoicePrompt},
-}
-
 type LeftPaneMode int
 
 const (
@@ -71,9 +55,8 @@ type Model struct {
 	persistence persistenceCoordinator
 	styles      theme.Styles
 
-	// Results pane and the command registry (":"-command dispatch)
-	results  results.Model
-	registry *command.Registry
+	// Results pane
+	results results.Model
 
 	focus                  Focus
 	leftPaneMode           LeftPaneMode
@@ -194,18 +177,12 @@ type outlineParsedMsg struct {
 const outlineDebounce = 75 * time.Millisecond
 
 func New() Model {
-	registry := command.NewRegistry()
-	registry.RegisterDefaults()
-
 	cfg, cfgErr := config.Load()
 
 	styles := theme.NewStyles(paletteFromConfig(cfg.Theme))
 
 	// Create LLM client
 	llmClient := llm.NewClient(cfg.LLM)
-
-	// Register LLM commands
-	llmcmd.RegisterCommands(registry, llmClient)
 
 	// Surface config problems on the bottom bar at startup (rendered until the
 	// first keystroke) rather than swallowing them: a parse error or an unknown
@@ -233,7 +210,6 @@ func New() Model {
 		statusbar:       statusbar.New(),
 		project:         project.New(),
 		results:         results.New(),
-		registry:        registry,
 		config:          cfg,
 		llmClient:       llmClient,
 		styles:          styles,

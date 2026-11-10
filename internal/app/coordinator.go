@@ -71,8 +71,6 @@ type saveRequest struct {
 }
 
 type saveResult struct {
-	path        string
-	content     string
 	fingerprint fsutil.Fingerprint
 }
 
@@ -111,7 +109,7 @@ func (p persistenceCoordinator) save(req saveRequest) (saveResult, error) {
 		return saveResult{}, err
 	}
 	fp, err := fsutil.FileFingerprint(canonical)
-	return saveResult{path: canonical, content: req.content, fingerprint: fp}, err
+	return saveResult{fingerprint: fp}, err
 }
 
 type fsResultMsg struct {

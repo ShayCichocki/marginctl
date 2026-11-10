@@ -216,13 +216,6 @@ func (m *Model) writeSwap() {
 	m.lastSwapWritten = true
 }
 
-// removeSwap runs when the buffer's content has reached disk through a save.
-// It removes the buffer's live swap and the offered generation when it belongs
-// to this buffer, then looks for the next pending generation.
-func (m *Model) removeSwap() {
-	m.finishSwapsAfterSave(m.liveSwapPath(), m.offeredSwapForCurrent())
-}
-
 // offeredSwapForCurrent returns the offered generation when it belongs to the
 // current buffer.
 func (m *Model) offeredSwapForCurrent() string {

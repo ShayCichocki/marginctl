@@ -33,7 +33,7 @@ func TestProposalsCreateRealisticNames(t *testing.T) {
 	}
 	// A second pass reports every one as already existing instead of going silent.
 	m.llmReqID = 7
-	m.showStateProposals(props, 0, llmcmd.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Kind: "llm.extract-state"})
+	m.showStateProposals(props, 0, llmcmd.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Binding: command.BindSource})
 	if !strings.Contains(m.notice, "10 skipped (10 already exists)") {
 		t.Fatalf("notice = %q", m.notice)
 	}
@@ -73,7 +73,7 @@ func TestShowStateProposalsReportsMalformedNotNothingFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.llmReqID = 7
-	op := llmcmd.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Kind: "llm.extract-state"}
+	op := llmcmd.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Binding: command.BindSource}
 	m.showStateProposals(nil, 2, op)
 	if !strings.Contains(m.notice, "2 skipped (2 malformed)") || strings.Contains(m.notice, "No new state entries") {
 		t.Fatalf("notice = %q", m.notice)

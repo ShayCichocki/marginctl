@@ -69,20 +69,13 @@ func (m *Model) operationCurrent(op llmcmd.Operation, actionable bool) bool {
 	return !actionable || m.targetUnchanged(op)
 }
 
-// revisionTolerantKinds never splice into the buffer, so their results survive edits made
-// while the request ran. They stay bound to the request id, project, and source file, and
-// are discarded if the file was reloaded since dispatch.
-var revisionTolerantKinds = map[string]bool{
-	"llm.summarize":     true,
-	"llm.continuity":    true,
-	"llm.voice-guide":   true,
-	"llm.extract-state": true,
-}
-
-// resultCurrent decides whether an arriving LLM result may still be shown. Selection edits
-// and any operation of unknown kind keep the exact-revision rule of operationCurrent.
+// resultCurrent decides whether an arriving LLM result may still be shown. Results that
+// splice into the buffer (BindRevision, the zero value) keep the exact-revision rule of
+// operationCurrent. BindSource results never splice, so they survive edits made while the
+// request ran: they stay bound to the request id, project, and source file, and are
+// discarded if the file was reloaded since dispatch.
 func (m *Model) resultCurrent(op llmcmd.Operation) bool {
-	if !revisionTolerantKinds[op.Kind] {
+	if op.Binding != command.BindSource {
 		return m.operationCurrent(op, false)
 	}
 	return op.RequestID != 0 && op.RequestID == m.llmReqID &&
@@ -94,14 +87,14 @@ func (m *Model) resultCurrent(op llmcmd.Operation) bool {
 // screen as an actionable proposal, so every accept-time check stays exact: an edit made
 // after the proposal is visible still invalidates it. TargetFingerprint is untouched.
 func (m *Model) presented(op llmcmd.Operation) llmcmd.Operation {
-	if revisionTolerantKinds[op.Kind] {
+	if op.Binding == command.BindSource {
 		op.BufferRevision = m.bufferGen
 	}
 	return op
 }
 
 func (m *Model) targetUnchanged(op llmcmd.Operation) bool {
-	if op.Target == "" || op.Kind == "llm.extract-state" {
+	if op.Target == "" {
 		return true
 	}
 	fp, err := fsutil.FileFingerprint(op.Target)

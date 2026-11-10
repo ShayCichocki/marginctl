@@ -55,10 +55,10 @@ func TestExecuteTightenSurfacesGuardError(t *testing.T) {
 		Endpoint: server.URL,
 	})
 
-	msg := ExecuteTighten(client, &command.Context{
+	msg := ExecuteSelectionEdit(client, &command.Context{
 		HasSelection: true,
 		SelectedText: "some selected prose",
-	}, context.Background())()
+	}, context.Background(), "llm.tighten", llm.TightenParagraphPrompt)()
 
 	resp, ok := msg.(ResponseMsg)
 	if !ok {
@@ -77,11 +77,7 @@ func TestExecuteTightenSurfacesGuardError(t *testing.T) {
 // 3.5 / 3.2 — the summarizer is wired: registered, guards an empty buffer with a
 // one-shot error, and otherwise streams (returns a StreamStartMsg the app drains).
 func TestSummarizeRegisteredAndRuns(t *testing.T) {
-	reg := command.NewRegistry()
-	RegisterCommands(reg, llm.NewClient(config.LLMConfig{}))
-	if reg.Get("llm.summarize") == nil {
-		t.Fatal("llm.summarize not registered")
-	}
+	def := definition(t, "llm.summarize")
 
 	server := sseServer(
 		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"- A happens"}}`,
@@ -96,13 +92,13 @@ func TestSummarizeRegisteredAndRuns(t *testing.T) {
 	})
 
 	// Empty buffer → guarded one-shot error, no request.
-	empty := ExecuteSummarize(client, &command.Context{EditorContent: "  "}, context.Background())()
+	empty := def.Run(client, &command.Context{EditorContent: "  "}, context.Background())()
 	if r := empty.(ResponseMsg).Result; r.Type != command.ResultError {
 		t.Fatalf("empty buffer result = %v, want ResultError", r.Type)
 	}
 
 	// Non-empty → a streaming start; drain it and assemble the text.
-	msg := ExecuteSummarize(client, &command.Context{EditorContent: "Once upon a time."}, context.Background())()
+	msg := def.Run(client, &command.Context{EditorContent: "Once upon a time."}, context.Background())()
 	start, ok := msg.(StreamStartMsg)
 	if !ok {
 		t.Fatalf("msg type = %T, want StreamStartMsg", msg)
@@ -113,20 +109,34 @@ func TestSummarizeRegisteredAndRuns(t *testing.T) {
 	}
 }
 
-// 3.5 — the additional selection-edit writing commands are registered in Visual
-// mode and run through the shared ExecuteSelectionEdit, returning a diff on success
-// while guarding the "no selection" case.
-func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
-	reg := command.NewRegistry()
-	RegisterCommands(reg, llm.NewClient(config.LLMConfig{}))
-
-	for _, id := range []string{"llm.tighten", "llm.show-dont-tell", "llm.dialogue", "llm.expand", "llm.rewrite-voice"} {
-		cmd := reg.Get(id)
-		if cmd == nil {
-			t.Fatalf("%s not registered", id)
+// definition returns the LLM command definition with the given ID.
+func definition(t *testing.T, id string) Command {
+	t.Helper()
+	for _, d := range Commands() {
+		if d.ID == id {
+			return d
 		}
-		if len(cmd.Modes) != 1 || cmd.Modes[0] != command.ModeVisual {
-			t.Fatalf("%s modes = %v, want [Visual]", id, cmd.Modes)
+	}
+	t.Fatalf("%s is not defined", id)
+	return Command{}
+}
+
+// 3.5 — the additional selection-edit writing commands are defined with a verb,
+// a status, and a revision binding, and run through the shared
+// ExecuteSelectionEdit, returning a diff on success while guarding the "no
+// selection" case.
+func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
+	for id, want := range map[string]struct{ verb, status string }{
+		"llm.tighten":        {"Tighten", "Analyzing text"},
+		"llm.show-dont-tell": {"ShowDontTell", "Rewriting (show, don't tell)"},
+		"llm.dialogue":       {"Dialogue", "Polishing dialogue"},
+		"llm.expand":         {"Expand", "Expanding prose"},
+		"llm.rewrite-voice":  {"RewriteVoice", "Rewriting in voice"},
+	} {
+		d := definition(t, id)
+		if d.Verb != want.verb || d.Status != want.status || d.Binding != command.BindRevision || d.Run == nil {
+			t.Fatalf("%s = verb %q status %q binding %v run-nil %v, want %q %q BindRevision and a runner",
+				id, d.Verb, d.Status, d.Binding, d.Run == nil, want.verb, want.status)
 		}
 	}
 
@@ -180,27 +190,12 @@ func TestSelectionEditPromptsFenceAndCarryVoiceGuide(t *testing.T) {
 	}
 }
 
-// 3.8 — continuity operates on the whole chapter, so it must be offered in
-// Normal mode (not only Visual).
+// 3.8 — continuity operates on the whole chapter, so its result survives edits
+// made while the request runs (bound to the source, not the buffer revision).
 func TestContinuityRegisteredForNormalMode(t *testing.T) {
-	reg := command.NewRegistry()
-	RegisterCommands(reg, llm.NewClient(config.LLMConfig{}))
-
-	cmd := reg.Get("llm.continuity")
-	if cmd == nil {
-		t.Fatal("llm.continuity not registered")
-	}
-	var hasNormal, hasVisual bool
-	for _, mode := range cmd.Modes {
-		switch mode {
-		case command.ModeNormal:
-			hasNormal = true
-		case command.ModeVisual:
-			hasVisual = true
-		}
-	}
-	if !hasNormal || !hasVisual {
-		t.Fatalf("continuity modes = %v, want both Normal and Visual", cmd.Modes)
+	d := definition(t, "llm.continuity")
+	if d.Verb != "Continuity" || d.Status != "Checking continuity" || d.Binding != command.BindSource || d.Run == nil {
+		t.Fatalf("continuity = verb %q status %q binding %v run-nil %v", d.Verb, d.Status, d.Binding, d.Run == nil)
 	}
 }
 

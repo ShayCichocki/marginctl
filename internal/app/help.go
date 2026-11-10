@@ -21,8 +21,8 @@ func (m *Model) showHelp() tea.Cmd {
 }
 
 // helpText builds the in-app reference: global keys, editor basics, ":"
-// commands, and every registered command grouped by category (pulled live from
-// the registry so new commands appear without touching this file).
+// commands, and every named command grouped by category (pulled live from the
+// verb index so new commands appear without touching this file).
 func (m *Model) helpText() string {
 	var b strings.Builder
 	b.WriteString(`MARGINCTL HELP
@@ -46,6 +46,7 @@ Editor (vim-like)
   :w [path]    save (path = save-as)     :w! overwrite changed/existing target
   :q :q!       quit / force quit         :wq :wq! save and quit
   :help        this screen               :setup   configure API-key provider
+  :setup!      change provider or key when a config file exists
   :connect openai  browser ChatGPT OAuth login   :connect openai --device  device login
   :auth        show local ChatGPT auth status     :disconnect  delete local auth store
   :model [id]  show / switch model       :search <text>  search all chapters
@@ -84,27 +85,20 @@ LLM auth
 : named commands (PascalCase verbs)
 `)
 
-	// List the PascalCase aliases (sorted) with the registry command they run, so
-	// this stays in sync with colonAliases.
-	aliasVerbs := make([]string, 0, len(colonAliases))
-	for v := range colonAliases {
-		aliasVerbs = append(aliasVerbs, v)
-	}
-	sort.Strings(aliasVerbs)
-	for _, v := range aliasVerbs {
-		name := colonAliases[v]
-		if c := m.registry.Get(colonAliases[v]); c != nil {
-			name = c.Name
-		}
-		fmt.Fprintf(&b, "  :%-14s %s\n", v, name)
+	// List the PascalCase verbs (sorted) with their command names, so this stays in
+	// sync with the command definitions.
+	named := append([]command.Info(nil), verbIndex.named...)
+	sort.Slice(named, func(i, j int) bool { return named[i].Verb < named[j].Verb })
+	for _, c := range named {
+		fmt.Fprintf(&b, "  :%-14s %s\n", c.Verb, c.Name)
 	}
 
 	b.WriteString("\nAll commands (run via : or the matching PascalCase verb)\n")
 
-	// Group registry commands by category, preserving registration order.
+	// Group the named commands by category, preserving definition order.
 	var categories []string
-	byCategory := make(map[string][]command.Command)
-	for _, c := range m.registry.All() {
+	byCategory := make(map[string][]command.Info)
+	for _, c := range verbIndex.named {
 		if _, seen := byCategory[c.Category]; !seen {
 			categories = append(categories, c.Category)
 		}

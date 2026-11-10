@@ -1,80 +1,107 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/ShayCichocki/marginctl/internal/command"
+	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
-// builtinColonVerbs are the verbs of the builtinCommands table (commands.go),
-// derived from it. It is the completion source for the builtins.
-var builtinColonVerbs = func() []string {
-	var verbs []string
-	for _, bc := range builtinCommands {
-		verbs = append(verbs, bc.verbs...)
+// colonVerb is what one ":" verb runs.
+type colonVerb struct {
+	run         func(m *Model, verb, arg string) tea.Cmd
+	completes   bool // false only for a registry command's Aliases
+	fromResults bool // builtin rows only: may run from the prompt opened on the results pane
+}
+
+// colonIndex is the one index of ":" verbs. verbs drives dispatch and the
+// results-pane allowlist, completable drives Tab completion, and named drives the
+// generated lists in :help.
+type colonIndex struct {
+	verbs       map[string]colonVerb
+	completable []string       // sorted completable verbs
+	named       []command.Info // registry definitions, then LLM definitions, in definition order
+}
+
+// verbIndex is read-only after init.
+var verbIndex colonIndex
+
+// The index is built in init, not in a package-level initializer: the builtin
+// rows reach showHelp and helpText, which read verbIndex.named, and an
+// initializer that depends on itself is a compile-time initialization cycle.
+func init() {
+	reg := command.NewRegistry()
+	reg.RegisterDefaults()
+	idx, err := buildColonIndex(builtinCommands, reg.All(), llmcmd.Commands())
+	if err != nil {
+		panic(err) // a programming error that every test run hits
 	}
-	return verbs
-}()
-
-// colonAliases maps a PascalCase ":" command (vim user-command style) to the
-// registry command ID it dispatches to via executeRegisteredCommandCmd. These
-// surface registry commands at the ":" prompt so they're typeable and
-// tab-completable. Selection commands (state.add-*, the selection-edit llm.*)
-// are included too: ":" works from Visual mode (keeping the selection), so they
-// run on the selection; without one they surface a notice.
-var colonAliases = map[string]string{
-	"NewProject":   "project.new",
-	"OpenProject":  "project.open",
-	"CloseFile":    "file.close",
-	"NewChapter":   "chapter.new",
-	"ShowChapters": "chapter.list",
-	"WordCount":    "manuscript.wordcount",
-	"Compile":      "manuscript.compile",
-	"Compile!":     "manuscript.compile-force",
-	"ShowOutline":  "outline.show",
-	"ShowState":    "state.show",
-	"InitState":    "state.init",
-	"Continuity":   "llm.continuity",
-	"Summarize":    "llm.summarize",
-	"VoiceGuide":   "llm.voice-guide",
-	"ExtractState": "llm.extract-state",
-	// Selection commands — reachable via ":" from Visual mode (which keeps the
-	// selection). They no-op with a notice if run without one.
-	"Tighten":      "llm.tighten",
-	"ShowDontTell": "llm.show-dont-tell",
-	"Dialogue":     "llm.dialogue",
-	"Expand":       "llm.expand",
-	"RewriteVoice": "llm.rewrite-voice",
-	"AddCharacter": "state.add-character",
-	"AddLocation":  "state.add-location",
-	"AddTimeline":  "state.add-timeline",
+	verbIndex = idx
 }
 
-// hiddenColonAliases are back-compat lowercase aliases that keep working but are
-// omitted from completion/help (the PascalCase names are canonical).
-var hiddenColonAliases = map[string]string{
-	"words":   "manuscript.wordcount",
-	"compile": "manuscript.compile",
-}
-
-// allColonVerbs returns the sorted, de-duped set of completable ":" verbs
-// (builtins + PascalCase aliases). Hidden back-compat aliases are excluded.
-func allColonVerbs() []string {
-	seen := make(map[string]bool)
-	var out []string
-	add := func(v string) {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
+// buildColonIndex indexes every builtin row verb, every registry Verb and Alias,
+// and every LLM Verb. It fails on an empty verb or a verb defined more than once.
+func buildColonIndex(rows []builtinCommand, registry []command.Command, llmDefs []llmcmd.Command) (colonIndex, error) {
+	idx := colonIndex{verbs: make(map[string]colonVerb)}
+	add := func(verb string, v colonVerb) error {
+		if verb == "" {
+			return errors.New("colon index: a command has an empty verb")
+		}
+		if _, dup := idx.verbs[verb]; dup {
+			return fmt.Errorf("colon index: verb %q is defined more than once", verb)
+		}
+		idx.verbs[verb] = v
+		if v.completes {
+			idx.completable = append(idx.completable, verb)
+		}
+		return nil
+	}
+	for _, bc := range rows {
+		for _, verb := range bc.verbs {
+			if err := add(verb, colonVerb{run: bc.run, completes: true, fromResults: bc.fromResults}); err != nil {
+				return colonIndex{}, err
+			}
 		}
 	}
-	for _, v := range builtinColonVerbs {
-		add(v)
+	// The closures take the address of the per-iteration range variable (Go 1.22
+	// semantics), so each verb runs its own definition.
+	for _, c := range registry {
+		run := func(m *Model, _, _ string) tea.Cmd { return m.runRegistryCommand(&c) }
+		if err := add(c.Verb, colonVerb{run: run, completes: true}); err != nil {
+			return colonIndex{}, err
+		}
+		for _, alias := range c.Aliases {
+			if err := add(alias, colonVerb{run: run}); err != nil {
+				return colonIndex{}, err
+			}
+		}
+		idx.named = append(idx.named, c.Info)
 	}
-	for v := range colonAliases {
-		add(v)
+	for _, d := range llmDefs {
+		run := func(m *Model, _, _ string) tea.Cmd { return m.runLLMCommand(&d) }
+		if err := add(d.Verb, colonVerb{run: run, completes: true}); err != nil {
+			return colonIndex{}, err
+		}
+		for _, alias := range d.Aliases {
+			if err := add(alias, colonVerb{run: run}); err != nil {
+				return colonIndex{}, err
+			}
+		}
+		idx.named = append(idx.named, d.Info)
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(idx.completable)
+	return idx, nil
+}
+
+// allColonVerbs returns the sorted set of completable ":" verbs. Back-compat
+// aliases are excluded.
+func allColonVerbs() []string {
+	return verbIndex.completable
 }
 
 // matchColonPrefix returns the completable verbs starting with prefix

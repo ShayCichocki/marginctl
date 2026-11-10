@@ -33,6 +33,19 @@ func sizedModel(t *testing.T) Model {
 
 func noopLLM(context.Context) tea.Cmd { return func() tea.Msg { return nil } }
 
+// llmDef returns the LLM command definition with the given ID, so a test can
+// start a request exactly as the command itself would.
+func llmDef(t *testing.T, id string) *llmcmd.Command {
+	t.Helper()
+	for _, d := range llmcmd.Commands() {
+		if d.ID == id {
+			return &d
+		}
+	}
+	t.Fatalf("%s is not an LLM command", id)
+	return nil
+}
+
 func typeKeys(m Model, s string) Model {
 	for _, r := range s {
 		m = update(m, keyRunes(string(r)))
@@ -77,7 +90,7 @@ func TestPromptRowShownOverUnacknowledgedNotification(t *testing.T) {
 
 func TestAsyncNoticeDeferredWhilePromptOpen(t *testing.T) {
 	m := sizedModel(t)
-	_ = m.startLLM("Generating voice guide", "llm.voice-guide", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
 	op := m.llmOperation
 	m = update(m, keyRunes(":"))
 	m = update(m, keyRunes("w"))
@@ -265,7 +278,7 @@ func TestBottomRowNeverWraps(t *testing.T) {
 // must not erase that feedback.
 func TestAsyncNoticeKeepsPromptFeedback(t *testing.T) {
 	m := sizedModel(t)
-	_ = m.startLLM("Working", "llm.summarize", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
 	op := m.llmOperation
 	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
 	m.setPrompt(promptSetup)

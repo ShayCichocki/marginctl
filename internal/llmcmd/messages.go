@@ -11,7 +11,7 @@ import (
 // display and acceptance.
 type Operation struct {
 	RequestID         int
-	Kind              string
+	Binding           command.Binding
 	ProjectRoot       string
 	SourceFile        string
 	BufferRevision    int

@@ -100,7 +100,7 @@ func proposalPane(t *testing.T) Model {
 }
 
 func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
-	for _, cmd := range []string{"help", "WordCount", "Tighten", "search x", "Compile"} {
+	for _, cmd := range []string{"help", "WordCount", "Tighten", "search x", "Compile", "proposal-bogus 1"} {
 		m := proposalPane(t)
 		id := m.pendingAction.ID
 		m = runColon(m, cmd)

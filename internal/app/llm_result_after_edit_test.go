@@ -48,7 +48,7 @@ func TestReportStreamSurvivesTypingDuringRequest(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				m, _, _ := afterEditModel(t)
-				_ = m.startLLM("Working", kind, noopLLM)
+				_ = m.startLLM(llmDef(t, kind), noopLLM)
 				op := m.llmOperation
 				if typed {
 					m = typeIntoBuffer(m)
@@ -96,7 +96,7 @@ func TestVoiceGuideAcceptedAfterTypingDuringRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	voice := filepath.Join(m.project.Root, "state", "style", "voice.md")
-	_ = m.startLLM("Voice guide", "llm.voice-guide", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
 	op := m.llmOperation
 	m = typeIntoBuffer(m)
 	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op,
@@ -122,7 +122,7 @@ func TestVoiceGuideAcceptedAfterTypingDuringRequest(t *testing.T) {
 
 func TestExtractStateAppliedAfterTypingDuringRequest(t *testing.T) {
 	m, _, _ := afterEditModel(t)
-	_ = m.startLLM("Extracting", "llm.extract-state", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.extract-state"), noopLLM)
 	op := m.llmOperation
 	m = typeIntoBuffer(m)
 	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op, Result: command.Result{
@@ -147,7 +147,7 @@ func TestExtractStateAppliedAfterTypingDuringRequest(t *testing.T) {
 
 func TestSelectionEditStillDiscardedAfterTyping(t *testing.T) {
 	m, ch1, _ := afterEditModel(t)
-	_ = m.startLLM("Tightening", "llm.tighten", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.tighten"), noopLLM)
 	op := m.llmOperation
 	gen := m.bufferGen
 	m = typeIntoBuffer(m)
@@ -183,7 +183,7 @@ func TestFileSwitchDiscardsEveryKind(t *testing.T) {
 				if err := m.state.Initialize(); err != nil {
 					t.Fatal(err)
 				}
-				_ = m.startLLM("Working", k.kind, noopLLM)
+				_ = m.startLLM(llmDef(t, k.kind), noopLLM)
 				op := m.llmOperation
 				gen := m.bufferGen
 				if err := m.loadIntoEditor(ch2); err != nil {
@@ -224,7 +224,7 @@ func TestEditAfterProposalShownStillInvalidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	voice := filepath.Join(m.project.Root, "state", "style", "voice.md")
-	_ = m.startLLM("Voice guide", "llm.voice-guide", noopLLM)
+	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
 	op := m.llmOperation
 	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op,
 		Result: command.Result{Type: command.ResultVoiceGuide, ProposedText: "GUIDE TEXT"}})
@@ -252,8 +252,8 @@ func TestEditAfterProposalShownStillInvalidates(t *testing.T) {
 func TestStreamedReportDoesNotInheritEarlierResultState(t *testing.T) {
 	m, _, _ := afterEditModel(t)
 	m.results.ShowAction(command.Result{Type: command.ResultText, Content: "earlier report"}, 0,
-		llmcmd.Operation{RequestID: 777, Kind: "llm.voice-guide", SourceFile: "earlier.md"})
-	_ = m.startLLM("Working", "llm.summarize", noopLLM)
+		llmcmd.Operation{RequestID: 777, Binding: command.BindSource, SourceFile: "earlier.md"})
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
 	op := m.llmOperation
 	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
 	m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
@@ -279,7 +279,7 @@ func TestStreamEndAfterFileSwitchIsDiscarded(t *testing.T) {
 	for _, kind := range []string{"llm.summarize", "llm.continuity"} {
 		t.Run(kind, func(t *testing.T) {
 			m, _, ch2 := afterEditModel(t)
-			_ = m.startLLM("Working", kind, noopLLM)
+			_ = m.startLLM(llmDef(t, kind), noopLLM)
 			op := m.llmOperation
 			m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
 			m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})

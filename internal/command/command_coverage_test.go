@@ -15,7 +15,7 @@ func TestRegistryDefaultsUniqueAndComplete(t *testing.T) {
 	r := defaultRegistry()
 	seen := map[string]bool{}
 	for _, c := range r.All() {
-		if c.ID == "" || c.Name == "" || c.Execute == nil || c.Category == "" {
+		if c.ID == "" || c.Verb == "" || c.Name == "" || c.Execute == nil || c.Category == "" {
 			t.Errorf("incomplete command %+v", c.ID)
 		}
 		if seen[c.ID] {
@@ -66,7 +66,7 @@ func TestProjectOnlyCommandsGuardIsProject(t *testing.T) {
 	if res := r.Get("state.show").Execute(&Context{IsProject: true}); res.Type != ResultError {
 		t.Errorf("state.show without state = %+v", res)
 	}
-	if res := r.Get("state.show").Execute(&Context{IsProject: true, HasState: true}); res.Intent != (PaneIntent{Mode: "state"}) {
+	if res := r.Get("state.show").Execute(&Context{IsProject: true, HasState: true}); res.Intent != (PaneIntent{Pane: PaneState}) {
 		t.Errorf("state.show = %+v", res)
 	}
 }
@@ -105,59 +105,12 @@ func TestDirtyGuards(t *testing.T) {
 	if res := r.Get("chapter.new").Execute(&Context{IsProject: true, EditorDirty: true}); res.Type != ResultError {
 		t.Errorf("chapter.new dirty = %+v", res)
 	}
-	if res := r.Get("file.save").Execute(&Context{}); res.Intent != (PromptIntent{Kind: "save"}) {
-		t.Errorf("unnamed save = %+v", res)
-	}
-	res := r.Get("file.save").Execute(&Context{CurrentFile: "a.md", EditorContent: "hi"})
-	if res.Intent != (SaveIntent{Path: "a.md", Content: "hi"}) {
-		t.Errorf("save = %+v", res)
-	}
-}
-
-func TestFilterAndFilterByMode(t *testing.T) {
-	r := defaultRegistry()
-	all := r.All()
-	if got := r.Filter(""); len(got) != len(all) {
-		t.Errorf("Filter empty = %d", len(got))
-	}
-	if got := r.Filter("SAVE FILE"); len(got) != 1 || got[0].ID != "file.save" {
-		t.Errorf("Filter case-insensitive = %+v", got)
-	}
-	if got := r.Filter("zzzzzz"); len(got) != 0 {
-		t.Errorf("Filter nomatch = %d", len(got))
-	}
-	vis := r.FilterByMode("", ModeVisual)
-	hasHelp, hasAdd := false, false
-	for _, c := range vis {
-		if !commandAvailableInMode(c, ModeVisual) {
-			t.Errorf("%s not visual", c.ID)
-		}
-		if c.ID == "file.save" {
-			t.Error("file.save leaked into visual mode")
-		}
-		hasHelp = hasHelp || c.ID == "help.keys"
-		hasAdd = hasAdd || c.ID == "state.add-character"
-	}
-	if !hasHelp || !hasAdd {
-		t.Error("visual mode should include mode-less help and visual add commands")
-	}
-	for _, c := range r.FilterByMode("character", ModeNormal) {
-		if c.ID == "state.add-character" {
-			t.Error("visual-only command in normal mode")
-		}
-	}
-	if !commandAvailableInMode(Command{Modes: []int{ModeAny}}, 7) {
-		t.Error("ModeAny must match every mode")
-	}
-	if commandAvailableInMode(Command{Modes: []int{ModeNormal}}, ModeVisual) {
-		t.Error("normal-only must not match visual")
-	}
 }
 
 func TestRegisterGetValidAfterGrowth(t *testing.T) {
 	r := NewRegistry()
 	for i := 0; i < 50; i++ {
-		r.Register(Command{ID: string(rune('a'+i%26)) + string(rune('A'+i/26))})
+		r.Register(Command{Info: Info{ID: string(rune('a'+i%26)) + string(rune('A'+i/26))}})
 	}
 	if r.Get("aA") == nil || r.Get("bB") == nil {
 		t.Error("Get lost entries after growth")

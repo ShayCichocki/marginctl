@@ -154,13 +154,13 @@ func TestCommandBarShowsCompletionHint(t *testing.T) {
 	}
 }
 
-// A PascalCase alias dispatches its registry command; :ShowChapters must behave
-// like the palette's chapter.list.
+// A named command's verb dispatches its definition; its back-compat aliases
+// dispatch but never complete.
 func TestColonAliasDispatch(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	for verb, id := range colonAliases {
-		if m.registry.Get(id) == nil {
-			t.Fatalf("alias :%s → %s not registered in the palette", verb, id)
+	for _, c := range verbIndex.named {
+		if _, ok := verbIndex.verbs[c.Verb]; !ok {
+			t.Fatalf(":%s (%s) has no verb in the index", c.Verb, c.ID)
 		}
 	}
 
@@ -257,4 +257,21 @@ func TestCompletionCycleSurvivesCursorMotionButNotEdits(t *testing.T) {
 			t.Fatalf("history down did not reset the cycle (buffer=%q)", m.prompt.input.Value())
 		}
 	})
+}
+
+// The completion list is part of the user-visible surface: the same verbs, in the
+// same order, whichever definition each comes from.
+func TestColonCompletionListUnchanged(t *testing.T) {
+	want := strings.Fields(`AddCharacter AddLocation AddTimeline ChapterArchive ChapterDuplicate ChapterInsert ChapterRename
+ChapterReorder ChapterRestore ChapterTrash CloseFile Compile Compile! Continuity Dialogue
+DistractionFree Expand ExtractState InitState NewChapter NewProject OpenProject RewriteVoice
+ShowChapters ShowDontTell ShowOutline ShowState Summarize Tighten ToggleNav VoiceGuide WordCount
+ack auth connect discard disconnect help model navwidth note note-delete note-edit note-resolve
+notes notes-project notifications panes proposal-accept proposal-edit proposal-merge
+proposal-review proposal-skip proposals q q! recover replace resultswidth search setup setup! w
+w! wq wq!`)
+	got := allColonVerbs()
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("completion list changed:\n got %v\nwant %v", got, want)
+	}
 }

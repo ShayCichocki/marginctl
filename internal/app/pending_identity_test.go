@@ -25,10 +25,10 @@ func pendingModel(t *testing.T) (Model, string, string) {
 	return m, ch1, ch2
 }
 
-func pendingOp(m *Model, kind string) llmcmd.Operation {
+func pendingOp(m *Model, binding command.Binding) llmcmd.Operation {
 	return llmcmd.Operation{
 		RequestID:      pendingTestReqID,
-		Kind:           kind,
+		Binding:        binding,
 		ProjectRoot:    m.project.Root,
 		SourceFile:     m.project.CurrentFile,
 		BufferRevision: m.bufferGen,
@@ -38,7 +38,7 @@ func pendingOp(m *Model, kind string) llmcmd.Operation {
 // ---- pendingLLMResult: diff accept ---------------------------------------
 
 func armDiff(m *Model) (llmcmd.Operation, results.DiffAcceptedMsg) {
-	op := pendingOp(m, "llm.tighten")
+	op := pendingOp(m, command.BindRevision)
 	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff, OriginalText: "# Chapter 1", ProposedText: "XX"})
 	return op, results.DiffAcceptedMsg{
 		ActionID: m.pendingAction.ID, Operation: op,
@@ -150,7 +150,7 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(voice), 0755); err != nil {
 				t.Fatal(err)
 			}
-			op := pendingOp(&m, "llm.voice-guide")
+			op := pendingOp(&m, command.BindSource)
 			op.Target = voice
 			op.TargetFingerprint, _ = fsutil.FileFingerprint(voice)
 			m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
@@ -182,7 +182,7 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 
 func armPendingProposals(t *testing.T, m *Model) (llmcmd.Operation, uint64) {
 	t.Helper()
-	op := pendingOp(m, "llm.extract-state")
+	op := pendingOp(m, command.BindSource)
 	props := []command.StateProposal{{Category: "characters", Name: "Zed", Summary: "a stranger", Action: "create"}}
 	m.nextActionID++
 	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: props}

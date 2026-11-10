@@ -12,28 +12,13 @@ func (m *Model) handleFSResult(msg fsResultMsg) (tea.Model, tea.Cmd) {
 	}
 	superseded := msg.fsGen != m.fsGen
 	if msg.err != nil {
-		// A failed save must never be silent even if superseded: the user's
-		// changes did not reach disk. Other superseded errors are dropped.
-		if !superseded || msg.kind == "save-file" {
+		// Errors of superseded work are dropped.
+		if !superseded {
 			m.err = msg.err
 		}
 		return m, nil
 	}
 	if superseded {
-		// A completed save already hit disk. If it targeted the file still open
-		// (and the buffer still holds exactly what was written), adopt its
-		// fingerprint so the next :w doesn't flag our own write as an external
-		// change. Everything else about a superseded result is ignored.
-		if res, ok := msg.value.(saveResult); ok && msg.kind == "save-file" &&
-			res.path == m.project.CurrentFile && res.content == m.editor.Content() {
-			// Disk now matches the open buffer: adopt the fingerprint and, exactly
-			// as the non-superseded path does, mark clean and drop the swap so the
-			// buffer doesn't read dirty with a lingering recovery file.
-			m.loadedFingerprint = res.fingerprint
-			m.editor.MarkClean()
-			m.removeSwap()
-			m.updateStatusBar()
-		}
 		return m, nil
 	}
 	switch msg.kind {
@@ -53,13 +38,6 @@ func (m *Model) handleFSResult(msg fsResultMsg) (tea.Model, tea.Cmd) {
 		m.editor.Focus()
 		m.projectnav.Blur()
 		m.statenav.Blur()
-	case "save-file":
-		res := msg.value.(saveResult)
-		m.loadedFingerprint = res.fingerprint
-		if res.path == m.project.CurrentFile && res.content == m.editor.Content() {
-			m.editor.MarkClean()
-			m.removeSwap()
-		}
 	case "compile":
 		m.showResult(command.Result{Type: command.ResultText, Content: "Compiled manuscript → " + msg.value.(string)})
 	case "search":

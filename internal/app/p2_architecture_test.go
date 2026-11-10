@@ -11,9 +11,9 @@ import (
 func TestCommandSideEffectsAreTypedIntents(t *testing.T) {
 	cmd := command.NewRegistry()
 	cmd.RegisterDefaults()
-	result := cmd.Get("file.save").Execute(&command.Context{CurrentFile: "/tmp/chapter.md", EditorContent: "draft"})
-	if _, ok := result.Intent.(command.SaveIntent); !ok {
-		t.Fatalf("save command bypassed intent boundary: %#v", result)
+	result := cmd.Get("chapter.list").Execute(&command.Context{IsProject: true})
+	if result.Intent != (command.PaneIntent{Pane: command.PaneProject}) {
+		t.Fatalf("pane command bypassed intent boundary: %#v", result)
 	}
 }
 

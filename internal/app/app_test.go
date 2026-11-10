@@ -553,7 +553,7 @@ func TestVoiceGuideAcceptWritesFile(t *testing.T) {
 
 	target := filepath.Join(m.project.Root, "state", "style", "voice.md")
 	fp, _ := fsutil.FileFingerprint(target)
-	op := llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: target, TargetFingerprint: fp}
+	op := llmcmd.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: target, TargetFingerprint: fp}
 	m.llmReqID = 1
 	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide})
 	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "# Voice\n\nTerse.\n"})
@@ -575,7 +575,7 @@ func TestVoiceGuideResponseShownForReview(t *testing.T) {
 	m = update(m, llmcmd.ResponseMsg{
 		CommandID: "llm.voice-guide",
 		ReqID:     1,
-		Operation: llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
+		Operation: llmcmd.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
 		Result: command.Result{
 			Type:         command.ResultVoiceGuide,
 			ProposedText: "# Voice\n\nProposed.\n",
@@ -647,7 +647,7 @@ func TestLLMReconnectErrorShownInResultsPane(t *testing.T) {
 	m = update(m, llmcmd.ResponseMsg{
 		CommandID: "llm.voice-guide",
 		ReqID:     1,
-		Operation: llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
+		Operation: llmcmd.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
 		Result: command.Result{
 			Type:    command.ResultError,
 			Content: "chatgpt auth unavailable; run :connect openai",
@@ -673,7 +673,7 @@ func TestLLMContractDriftErrorShownInResultsPane(t *testing.T) {
 	m = update(m, llmcmd.ResponseMsg{
 		CommandID: "llm.voice-guide",
 		ReqID:     1,
-		Operation: llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
+		Operation: llmcmd.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
 		Result: command.Result{
 			Type:    command.ResultError,
 			Content: "ChatGPT backend contract changed; update marginctl",
@@ -831,7 +831,7 @@ func TestStreamingErrorShown(t *testing.T) {
 }
 
 // 4.1 — :search spans all chapters and shows hits in the results pane; :compile
-// writes a single combined document; both are reachable as registry commands too.
+// writes a single combined document; both are named commands with ":" verbs too.
 func TestManuscriptSearchAndCompile(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
 	root := filepath.Dir(filepath.Dir(ch1)) // ch1 is <root>/chapters/<file>
@@ -853,15 +853,19 @@ func TestManuscriptSearchAndCompile(t *testing.T) {
 		t.Fatal("a hit should open the results pane")
 	}
 
-	// The manuscript commands are registered for the palette.
+	// The manuscript commands are named commands with ":" verbs.
 	for _, id := range []string{"manuscript.wordcount", "manuscript.compile"} {
-		if m.registry.Get(id) == nil {
-			t.Fatalf("%s not registered", id)
+		found := false
+		for _, c := range verbIndex.named {
+			found = found || c.ID == id
+		}
+		if !found {
+			t.Fatalf("%s is not a named command", id)
 		}
 	}
 
-	// :compile writes a single combined document under the project root.
-	m = update(m, m.executeRegisteredCommandCmd("manuscript.compile")())
+	// :Compile writes a single combined document under the project root.
+	m = update(m, m.executeCommand("Compile")())
 	if _, err := os.Stat(filepath.Join(root, "manuscript.md")); err != nil {
 		t.Fatalf("compile did not write manuscript.md: %v", err)
 	}
@@ -1140,8 +1144,7 @@ func TestProjectNavRefreshesOnFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	next, _ := m.executeRegisteredCommand("chapter.list")
-	m = asModel(next)
+	_ = m.executeCommand("ShowChapters")
 
 	if got := len(m.project.ListChapters()); got != before+1 {
 		t.Fatalf("chapter count = %d, want %d after external add + open", got, before+1)
@@ -1455,7 +1458,7 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 	// Run the real runner and feed the ResponseMsg through the app.
 	resp := llmcmd.ExecuteExtractState(m.llmClient, &command.Context{EditorContent: "Jack rode into Rookhaven."}, context.Background())().(llmcmd.ResponseMsg)
 	resp.ReqID = 1
-	resp.Operation = llmcmd.Operation{RequestID: 1, Kind: "llm.extract-state", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: filepath.Join(m.project.Root, "state")}
+	resp.Operation = llmcmd.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, resp)
 
 	if m.pendingAction == nil || len(m.pendingAction.Proposals) != 2 {

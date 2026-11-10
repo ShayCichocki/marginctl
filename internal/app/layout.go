@@ -110,15 +110,15 @@ func (m *Model) showResultAction(result command.Result, id uint64, op llmcmd.Ope
 	}
 }
 
-func (m *Model) showPane(mode string) {
+func (m *Model) showPane(pane command.Pane) {
 	m.pendingResultsFocus = false
 	m.leftPaneVisible, m.distractionFree = true, false
-	switch mode {
-	case "project":
+	switch pane {
+	case command.PaneProject:
 		m.refreshProjectNav()
 		m.leftPaneMode = PaneModeProject
 		m.projectnav.Focus()
-	case "state":
+	case command.PaneState:
 		m.refreshStateNav()
 		m.leftPaneMode = PaneModeState
 		m.statenav.Focus()

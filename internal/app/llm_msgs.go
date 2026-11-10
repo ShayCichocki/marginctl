@@ -18,11 +18,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/state"
 )
 
-// startLLM dispatches an async LLM command. It enters the loading state, creates
-// a cancelable request context (bounded by the client's timeout), and stamps the
-// returned ResponseMsg with a per-dispatch ID so a cancelled or superseded
-// response can be dropped. build receives the request context and returns the
-// provider-specific tea.Cmd (e.g. llmcmd.ExecuteTighten).
 // spinnerFrames animates the loading indicator, one frame per llmTick.
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -128,23 +123,28 @@ func compactTokens(n int) string {
 	return fmt.Sprintf("%d", n)
 }
 
-func (m *Model) startLLM(status, kind string, build func(reqCtx context.Context) tea.Cmd) tea.Cmd {
+// startLLM dispatches an async LLM command from its definition d. It enters the
+// loading state with d.Status, binds the operation to d.Binding (and d.Target),
+// creates a cancelable request context (bounded by the client's timeout), and
+// stamps the returned messages with a per-dispatch ID so a cancelled or
+// superseded response can be dropped. build receives the request context and
+// returns the command's tea.Cmd; it runs synchronously, so the live client and
+// the dispatch-time snapshot are captured here.
+func (m *Model) startLLM(d *llmcmd.Command, build func(reqCtx context.Context) tea.Cmd) tea.Cmd {
 	m.llmReqID++
 	reqID := m.llmReqID
 	reqCtx, cancel := context.WithCancel(context.Background())
 	m.llmCancel = cancel
 	m.llmLoading = true
-	m.llmStatus = status
+	m.llmStatus = d.Status
 	m.llmStart = time.Now()
 	m.llmSpinner = 0
-	op := llmcmd.Operation{RequestID: reqID, Kind: kind, ProjectRoot: m.project.Root,
+	op := llmcmd.Operation{RequestID: reqID, Binding: d.Binding, ProjectRoot: m.project.Root,
 		SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen,
 		Provider: m.llmClient.Provider(), Model: m.llmClient.Model()}
-	if kind == "llm.voice-guide" && m.project.IsProject {
-		op.Target = filepath.Join(m.project.Root, "state", "style", "voice.md")
+	if d.Target != "" && m.project.IsProject {
+		op.Target = filepath.Join(m.project.Root, filepath.FromSlash(d.Target))
 		op.TargetFingerprint, _ = fsutil.FileFingerprint(op.Target)
-	} else if kind == "llm.extract-state" {
-		op.Target = filepath.Join(m.project.Root, "state")
 	}
 	m.llmOperation = op
 	m.clearPendingAction()

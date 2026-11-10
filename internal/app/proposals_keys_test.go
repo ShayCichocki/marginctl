@@ -19,7 +19,7 @@ func runColon(m Model, text string) Model {
 
 func showTestProposals(t *testing.T, m *Model, props ...command.StateProposal) {
 	t.Helper()
-	m.showStateProposals(props, 0, pendingOp(m, "llm.extract-state"))
+	m.showStateProposals(props, 0, pendingOp(m, command.BindSource))
 	if m.pendingAction == nil || m.focus != FocusResults {
 		t.Fatalf("proposals not shown: pending=%v focus=%v notice=%q", m.pendingAction, m.focus, m.notice)
 	}
