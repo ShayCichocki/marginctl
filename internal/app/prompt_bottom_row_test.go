@@ -139,7 +139,7 @@ func TestEveryPromptKindOwnsBottomRow(t *testing.T) {
 		{"category", func(m Model) Model { return update(m, statenav.CategoryCreateMsg{}) }, true, "New category: ab"},
 		{"path", func(m Model) Model {
 			m.setPrompt(promptPath)
-			m.pathInputMode = "open"
+			m.prompt.path = pathPrompt{purpose: pathOpen}
 			return m
 		}, true, "Open path: ab"},
 		{"setup", func(m Model) Model {
@@ -250,7 +250,7 @@ func TestBottomRowNeverWraps(t *testing.T) {
 		}
 	}
 	m = update(m, keyRunes(":"))
-	m.commandBuffer = long
+	m.prompt.input.SetValue(long)
 	check("long command")
 	m = noMatchSearch(m, long)
 	check("long deferred notice")

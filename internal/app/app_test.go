@@ -354,8 +354,8 @@ func TestWriteUnnamedBufferOpensPrompt(t *testing.T) {
 	if isQuit(cmd) {
 		t.Fatal(":w must not quit")
 	}
-	if m.activePrompt() != promptPath || m.pathInputMode != "save" {
-		t.Fatalf("expected save-as prompt, got prompt=%v mode=%q", m.activePrompt(), m.pathInputMode)
+	if m.activePrompt() != promptPath || m.prompt.path != (pathPrompt{purpose: pathSaveAs}) {
+		t.Fatalf("expected save-as prompt, got prompt=%v path=%+v", m.activePrompt(), m.prompt.path)
 	}
 }
 
@@ -368,10 +368,10 @@ func TestForcedWriteUnnamedBufferPromptOverwritesExistingTarget(t *testing.T) {
 	m := dirtyEditor(t, New())
 	want := m.editor.Content()
 	m.executeCommand("w!")
-	if m.activePrompt() != promptPath || m.pathInputMode != "saveforce" {
-		t.Fatalf("forced prompt mode = %q", m.pathInputMode)
+	if m.activePrompt() != promptPath || m.prompt.path != (pathPrompt{purpose: pathSaveAs, force: true}) {
+		t.Fatalf("forced prompt path = %+v", m.prompt.path)
 	}
-	m.pathBuffer = target
+	m.prompt.input.SetValue(target)
 	if _, cmd := m.handlePathInput(tea.KeyMsg{Type: tea.KeyEnter}); isQuit(cmd) {
 		t.Fatal(":w! must not quit")
 	}
@@ -391,8 +391,8 @@ func TestWriteQuitUnnamedBufferPromptsThenSaves(t *testing.T) {
 	if isQuit(cmd) {
 		t.Fatal(":wq on an unnamed buffer must not quit before a path is given")
 	}
-	if m.activePrompt() != promptPath || m.pathInputMode != "savequit" {
-		t.Fatalf("expected savequit prompt, got prompt=%v mode=%q", m.activePrompt(), m.pathInputMode)
+	if m.activePrompt() != promptPath || m.prompt.path != (pathPrompt{purpose: pathSaveAs, quit: true}) {
+		t.Fatalf("expected savequit prompt, got prompt=%v path=%+v", m.activePrompt(), m.prompt.path)
 	}
 
 	path := filepath.Join(dir, "out.md")
@@ -401,7 +401,7 @@ func TestWriteQuitUnnamedBufferPromptsThenSaves(t *testing.T) {
 		t.Fatalf("canonicalize save directory: %v", err)
 	}
 	wantPath = filepath.Join(wantPath, "out.md")
-	m.pathBuffer = path
+	m.prompt.input.SetValue(path)
 	_, cmd = m.handlePathInput(tea.KeyMsg{Type: tea.KeyEnter})
 	if !isQuit(cmd) {
 		t.Fatal("expected quit after a successful save-as via :wq")
@@ -1342,11 +1342,11 @@ func TestTabInsertModeIndents(t *testing.T) {
 func TestPromptAcceptsSpace(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.setPrompt(promptCommand)
-	m.commandBuffer = "w"
+	m.prompt.input.SetValue("w")
 	// handleCommandInput has a pointer receiver and mutates m in place.
 	m.handleCommandInput(tea.KeyMsg{Type: tea.KeySpace})
-	if m.commandBuffer != "w " {
-		t.Fatalf("commandBuffer = %q, want %q", m.commandBuffer, "w ")
+	if m.prompt.input.Value() != "w " {
+		t.Fatalf("prompt text = %q, want %q", m.prompt.input.Value(), "w ")
 	}
 }
 

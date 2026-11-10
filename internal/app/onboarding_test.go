@@ -54,24 +54,24 @@ func TestSetupFlowWritesConfigAndReconfiguresClient(t *testing.T) {
 	m = update(m, keyRunes(":"))
 	m = update(m, keyRunes("setup"))
 	m = pressEnter(m)
-	if m.activePrompt() != promptSetup || m.setupStep != setupStepProvider {
-		t.Fatalf("expected setup provider step, got prompt=%v step=%d", m.activePrompt(), m.setupStep)
+	if m.activePrompt() != promptSetup || m.prompt.setupStep != setupStepProvider {
+		t.Fatalf("expected setup provider step, got prompt=%v step=%d", m.activePrompt(), m.prompt.setupStep)
 	}
 
 	// A bogus provider choice is rejected and the prompt stays open.
 	m = update(m, keyRunes("9"))
 	m = pressEnter(m)
-	if m.activePrompt() != promptSetup || m.setupStep != setupStepProvider || !m.noticeIsErr {
+	if m.activePrompt() != promptSetup || m.prompt.setupStep != setupStepProvider || !m.noticeIsErr {
 		t.Fatalf("expected invalid provider to be rejected in-place")
 	}
-	if m.setupBuffer != "" {
-		t.Fatalf("rejected input should be cleared for retyping, got %q", m.setupBuffer)
+	if m.prompt.input.Value() != "" {
+		t.Fatalf("rejected input should be cleared for retyping, got %q", m.prompt.input.Value())
 	}
 
 	m = update(m, keyRunes("2")) // openai
 	m = pressEnter(m)
-	if m.activePrompt() != promptSetup || m.setupStep != setupStepKey || m.setupProvider != config.ProviderOpenAI {
-		t.Fatalf("expected key step for openai, got step=%d provider=%q", m.setupStep, m.setupProvider)
+	if m.activePrompt() != promptSetup || m.prompt.setupStep != setupStepKey || m.prompt.setupProvider != config.ProviderOpenAI {
+		t.Fatalf("expected key step for openai, got step=%d provider=%q", m.prompt.setupStep, m.prompt.setupProvider)
 	}
 
 	m = update(m, keyRunes("test api key value"))

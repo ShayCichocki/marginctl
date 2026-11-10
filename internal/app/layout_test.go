@@ -110,8 +110,8 @@ func TestBottomBarPromptOutranksSpinner(t *testing.T) {
 	m.notice = ""
 	m.llmLoading = true
 	m.setPrompt(promptPath)
-	m.pathInputMode = "save"
-	m.pathBuffer = "draft.md"
+	m.prompt.path = pathPrompt{purpose: pathSaveAs}
+	m.prompt.input.SetValue("draft.md")
 	if !strings.Contains(m.View(), "Save as:") {
 		t.Fatalf("an active path prompt must render over the LLM spinner")
 	}

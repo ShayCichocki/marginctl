@@ -10,55 +10,154 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	inputmodel "github.com/ShayCichocki/marginctl/internal/input"
 	"github.com/ShayCichocki/marginctl/internal/state"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
-func (m *Model) syncPrompt(value *string) {
-	if m.prompt.Value() != *value {
-		m.prompt.SetValue(*value)
-	}
+// bottomPrompt is the bottom-line prompt. input is the only owner of the open
+// prompt's text: handlers read input.Value() and renderers draw a copy of input,
+// so drawing never writes prompt state.
+type bottomPrompt struct {
+	kind  promptKind       // set only through setPrompt; promptConnect is never stored
+	input inputmodel.Model // text, cursor, scroll offset, and the ":" history
+
+	// Tab completion of ":" verbs: the candidate verbs matching the typed
+	// prefix, the selected index, and whether a cycle is active (reset on any
+	// edit of the text so the next Tab recomputes from the new prefix).
+	completionMatches []string
+	completionIdx     int
+	completionActive  bool
+
+	// fromResults records that the ":" prompt was opened from the results pane,
+	// where only proposal commands and :w/:q are accepted.
+	fromResults bool
+
+	path pathPrompt // what Enter does in the path prompt
+
+	// The state-entry prompt's type and custom category.
+	stateType     state.StateType
+	stateCategory string
+
+	// Interactive LLM provider setup (:setup / first run): setupStep walks
+	// provider, then API key; the key is masked in the view.
+	setupStep     int
+	setupProvider string
 }
 
-// editPrompt forwards a key to the shared prompt editor (cursor-aware, with
-// history) against buf, then stores the edited value back into buf. onEdit, if
-// non-nil, runs after the edit.
-func (m *Model) editPrompt(buf *string, msg tea.KeyMsg, onEdit func()) {
+// pathPurpose says what the path prompt's Enter does.
+type pathPurpose uint8
+
+const (
+	pathNone       pathPurpose = iota // no path prompt; Enter falls back to opening
+	pathOpen                          // :OpenProject
+	pathNewProject                    // :NewProject
+	pathSaveAs                        // :w, :w!, :wq, :wq! on an unnamed buffer
+)
+
+type pathPrompt struct {
+	purpose     pathPurpose
+	quit, force bool // only with pathSaveAs
+}
+
+// openPrompt opens kind with an empty input. Callers set the prompt's context
+// (fromResults, path, stateType/stateCategory, setup step) after it.
+func (m *Model) openPrompt(kind promptKind) {
+	m.setPrompt(kind)
+	m.prompt.input.Reset()
+	m.resetCompletion()
+}
+
+// closePrompt closes the open prompt and empties its input. It leaves the
+// per-prompt context (path, state type and category, setup step and provider)
+// alone: handlers clear it exactly where they did before, after reading it.
+func (m *Model) closePrompt() {
+	m.setPrompt(promptNone)
+	m.prompt.input.Reset()
+	m.resetCompletion()
+}
+
+// editPrompt applies one editing key to the open prompt's input at the width
+// the prompt is drawn at, so the input scrolls exactly as it appears. Up and
+// Down recall history only in the ":" prompt.
+func (m *Model) editPrompt(msg tea.KeyMsg) {
 	m.promptEditOnly = true
-	m.syncPrompt(buf)
-	m.prompt.Update(msg)
-	*buf = m.prompt.Value()
-	if onEdit != nil {
-		onEdit()
+	if k := msg.String(); (k == "up" || k == "down") && m.activePrompt() != promptCommand {
+		return
+	}
+	m.prompt.input.SetWidth(m.promptInputWidth())
+	m.prompt.input.Update(msg)
+}
+
+// promptPrefix is the label promptLine draws before the input.
+func (m *Model) promptPrefix() string {
+	switch m.activePrompt() {
+	case promptSearch:
+		return "/"
+	case promptChapter:
+		return "New chapter: "
+	case promptStateName:
+		typeLabel := "character"
+		if m.prompt.stateType == state.StateLocation {
+			typeLabel = "location"
+		} else if m.prompt.stateType == state.StateCustom && m.prompt.stateCategory != "" {
+			typeLabel = m.prompt.stateCategory
+		}
+		return "New " + typeLabel + ": "
+	case promptCategory:
+		return "New category: "
+	case promptPath:
+		switch m.prompt.path.purpose {
+		case pathNewProject:
+			return "New project path: "
+		case pathSaveAs:
+			return "Save as: "
+		}
+		return "Open path: "
+	}
+	return ""
+}
+
+// promptInputWidth is the width the open prompt's input is drawn at. Renderers
+// and editPrompt both use it.
+func (m *Model) promptInputWidth() int {
+	switch m.activePrompt() {
+	case promptCommand:
+		return max(1, m.width-1)
+	case promptSetup:
+		if m.width <= 0 {
+			return 120
+		}
+		return m.width
+	case promptConnect:
+		// Drawn as plain text; the width only bounds scrolling.
+		return max(1, m.width-2)
+	default:
+		return max(1, m.width-lipgloss.Width(m.promptPrefix()))
 	}
 }
 
-func (m *Model) promptLine(prefix string, value *string, masked bool) string {
-	m.syncPrompt(value)
-	m.prompt.SetMasked(masked)
-	m.prompt.SetWidth(max(1, m.width-lipgloss.Width(prefix)))
-	line := m.styles.StatusBar.Render(theme.Sanitize(prefix)) + m.prompt.View()
-	m.prompt.SetMasked(false)
+// promptLine draws the open line prompt (search, chapter, state entry,
+// category, path) from a copy of the input, so drawing never writes prompt state.
+func (m *Model) promptLine() string {
+	prefix := m.promptPrefix()
+	in := m.prompt.input
+	in.SetWidth(m.promptInputWidth())
+	line := m.styles.StatusBar.Render(theme.Sanitize(prefix)) + in.View()
 	return m.styles.StatusBar.Width(m.width).Render(line)
 }
 
 func (m *Model) handleCommandInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape:
-		m.setPrompt(promptNone)
-		m.commandBuffer = ""
-		m.resetCompletion()
+		m.closePrompt()
 		return m, nil
 
 	case tea.KeyEnter:
-		m.prompt.SetValue(m.commandBuffer)
-		m.prompt.CommitHistory()
-		m.commandHistory = m.prompt.History()
-		commandText := m.commandBuffer
-		fromResults := m.commandFromResults
-		m.setPrompt(promptNone)
-		m.commandBuffer = ""
-		m.resetCompletion()
+		m.prompt.input.CommitHistory()
+		commandText := m.prompt.input.Value()
+		fromResults := m.prompt.fromResults
+		m.closePrompt()
 		if fromResults && strings.TrimSpace(commandText) == "" {
 			return m, nil
 		}
@@ -80,9 +179,9 @@ func (m *Model) handleCommandInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	default:
 		// Completion restarts whenever the buffer's text actually changes
 		// (typing, deletes, ctrl+w, history recall); pure cursor motion keeps it.
-		before := m.commandBuffer
-		m.editPrompt(&m.commandBuffer, msg, nil)
-		if m.commandBuffer != before {
+		before := m.prompt.input.Value()
+		m.editPrompt(msg)
+		if m.prompt.input.Value() != before {
 			m.resetCompletion()
 		}
 		return m, nil
@@ -104,9 +203,9 @@ func resultsPaneVerbAllowed(text string) bool {
 // change to the buffer text (and on leaving command mode) so the next Tab recomputes matches
 // from the current prefix.
 func (m *Model) resetCompletion() {
-	m.completionActive = false
-	m.completionMatches = nil
-	m.completionIdx = 0
+	m.prompt.completionActive = false
+	m.prompt.completionMatches = nil
+	m.prompt.completionIdx = 0
 }
 
 // completeCommand drives Tab-completion of the ":" command verb. forward=false
@@ -116,34 +215,34 @@ func (m *Model) resetCompletion() {
 // them (the stored matches, not the now-completed buffer, drive the cycle).
 func (m *Model) completeCommand(forward bool) {
 	m.promptEditOnly = true
-	if strings.ContainsRune(m.commandBuffer, ' ') {
+	typed := m.prompt.input.Value()
+	if strings.ContainsRune(typed, ' ') {
 		return
 	}
-	if m.completionActive && len(m.completionMatches) > 0 {
-		n := len(m.completionMatches)
+	p := &m.prompt
+	if p.completionActive && len(p.completionMatches) > 0 {
+		n := len(p.completionMatches)
 		if forward {
-			m.completionIdx = (m.completionIdx + 1) % n
+			p.completionIdx = (p.completionIdx + 1) % n
 		} else {
-			m.completionIdx = (m.completionIdx - 1 + n) % n
+			p.completionIdx = (p.completionIdx - 1 + n) % n
 		}
-		m.commandBuffer = m.completionMatches[m.completionIdx]
-		m.prompt.SetValue(m.commandBuffer)
+		p.input.SetValue(p.completionMatches[p.completionIdx])
 		return
 	}
-	matches := matchColonPrefix(m.commandBuffer)
+	matches := matchColonPrefix(typed)
 	if len(matches) == 0 {
 		m.resetCompletion()
 		return
 	}
-	m.completionMatches = matches
-	m.completionActive = true
+	p.completionMatches = matches
+	p.completionActive = true
 	if forward {
-		m.completionIdx = 0
+		p.completionIdx = 0
 	} else {
-		m.completionIdx = len(matches) - 1
+		p.completionIdx = len(matches) - 1
 	}
-	m.commandBuffer = matches[m.completionIdx]
-	m.prompt.SetValue(m.commandBuffer)
+	p.input.SetValue(matches[p.completionIdx])
 }
 
 // commandBarView renders the ":" prompt line. While a Tab-completion cycle with
@@ -151,15 +250,15 @@ func (m *Model) completeCommand(forward bool) {
 // listing the candidates with the selected one bracketed (e.g.
 // ":Show   [ShowChapters] ShowOutline ShowState").
 func (m *Model) commandBarView() string {
-	m.syncPrompt(&m.commandBuffer)
-	m.prompt.SetWidth(max(1, m.width-1))
-	prompt := ":" + m.prompt.View()
-	if !m.completionActive || len(m.completionMatches) <= 1 {
+	in := m.prompt.input
+	in.SetWidth(m.promptInputWidth())
+	prompt := ":" + in.View()
+	if !m.prompt.completionActive || len(m.prompt.completionMatches) <= 1 {
 		return m.styles.StatusBar.Width(m.width).Render(prompt)
 	}
-	parts := make([]string, len(m.completionMatches))
-	for i, v := range m.completionMatches {
-		if i == m.completionIdx {
+	parts := make([]string, len(m.prompt.completionMatches))
+	for i, v := range m.prompt.completionMatches {
+		if i == m.prompt.completionIdx {
 			parts[i] = "[" + v + "]"
 		} else {
 			parts[i] = v
@@ -178,14 +277,12 @@ func (m *Model) commandBarView() string {
 func (m *Model) handleSearchInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape:
-		m.setPrompt(promptNone)
-		m.searchBuffer = ""
+		m.closePrompt()
 		return m, nil
 
 	case tea.KeyEnter:
-		query := m.searchBuffer
-		m.setPrompt(promptNone)
-		m.searchBuffer = ""
+		query := m.prompt.input.Value()
+		m.closePrompt()
 		if query != "" && !m.editor.StartSearch(query, true) {
 			m.setErrorNotice("Pattern not found: " + query)
 		}
@@ -193,142 +290,109 @@ func (m *Model) handleSearchInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	default:
-		m.editPrompt(&m.searchBuffer, msg, nil)
+		m.editPrompt(msg)
 		return m, nil
 	}
 }
 
-func (m *Model) handleNewChapterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+// handleNamePrompt drives the chapter, state-entry, and category name prompts.
+// Esc and an empty Enter close the prompt; a non-empty Enter closes it and hands
+// the typed name to submit. Cancel is the same for all three, so only submit
+// varies.
+func (m *Model) handleNamePrompt(msg tea.KeyMsg, submit func(name string) (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape:
-		m.setPrompt(promptNone)
-		m.chapterName = ""
+		m.closePrompt()
 		return m, nil
 
 	case tea.KeyEnter:
-		if m.chapterName == "" {
-			m.setPrompt(promptNone)
+		name := m.prompt.input.Value()
+		m.closePrompt()
+		if name == "" {
 			return m, nil
 		}
-		// Create the new chapter
-		path, err := m.project.CreateChapter(m.chapterName)
-		m.setPrompt(promptNone)
-		m.chapterName = ""
-		if err != nil {
-			m.err = err
-			return m, nil
-		}
-		// Load the new chapter
-		if err := m.loadIntoEditor(path); err != nil {
-			m.err = err
-			return m, nil
-		}
-		m.projectnav.SetChapters(m.project.ListChapters())
-		m.projectnav.SetCurrentFile(path)
-		// Switch to outline mode and focus editor
-		m.leftPaneMode = PaneModeOutline
-		m.focus = FocusEditor
-		m.editor.Focus()
-		m.projectnav.Blur()
-		return m, nil
+		return submit(name)
 
 	default:
-		m.editPrompt(&m.chapterName, msg, nil)
+		m.editPrompt(msg)
 		return m, nil
 	}
 }
 
-func (m *Model) handleNewStateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyEscape:
-		m.setPrompt(promptNone)
-		m.stateName = ""
-		return m, nil
-
-	case tea.KeyEnter:
-		if m.stateName == "" {
-			m.setPrompt(promptNone)
-			return m, nil
-		}
-		// Create the new state file
-		path, err := m.state.CreateStateFileInCategory(m.stateName, m.stateType, m.stateCategory)
-		m.setPrompt(promptNone)
-		m.stateName = ""
-		m.stateCategory = ""
-		if err != nil {
-			m.err = err
-			return m, nil
-		}
-		// Load the new state file
-		if err := m.loadIntoEditor(path); err != nil {
-			m.err = err
-			return m, nil
-		}
-		m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
-		m.statenav.SetCurrentFile(path)
-		// Switch to outline mode and focus editor
-		m.leftPaneMode = PaneModeOutline
-		m.focus = FocusEditor
-		m.editor.Focus()
-		m.statenav.Blur()
-		return m, nil
-
-	default:
-		m.editPrompt(&m.stateName, msg, nil)
+func (m *Model) submitNewChapter(name string) (tea.Model, tea.Cmd) {
+	// Create the new chapter
+	path, err := m.project.CreateChapter(name)
+	if err != nil {
+		m.err = err
 		return m, nil
 	}
+	// Load the new chapter
+	if err := m.loadIntoEditor(path); err != nil {
+		m.err = err
+		return m, nil
+	}
+	m.projectnav.SetChapters(m.project.ListChapters())
+	m.projectnav.SetCurrentFile(path)
+	// Switch to outline mode and focus editor
+	m.leftPaneMode = PaneModeOutline
+	m.focus = FocusEditor
+	m.editor.Focus()
+	m.projectnav.Blur()
+	return m, nil
 }
 
-func (m *Model) handleNewCategoryInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyEscape:
-		m.setPrompt(promptNone)
-		m.categoryName = ""
-		return m, nil
-
-	case tea.KeyEnter:
-		if m.categoryName == "" {
-			m.setPrompt(promptNone)
-			return m, nil
-		}
-		// Create the new category
-		err := m.state.CreateCategory(m.categoryName)
-		m.setPrompt(promptNone)
-		m.categoryName = ""
-		if err != nil {
-			m.err = err
-			return m, nil
-		}
-		// Refresh state nav
-		m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
-		return m, nil
-
-	default:
-		m.editPrompt(&m.categoryName, msg, nil)
+func (m *Model) submitNewStateEntry(name string) (tea.Model, tea.Cmd) {
+	// Create the new state file
+	path, err := m.state.CreateStateFileInCategory(name, m.prompt.stateType, m.prompt.stateCategory)
+	m.prompt.stateCategory = ""
+	if err != nil {
+		m.err = err
 		return m, nil
 	}
+	// Load the new state file
+	if err := m.loadIntoEditor(path); err != nil {
+		m.err = err
+		return m, nil
+	}
+	m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
+	m.statenav.SetCurrentFile(path)
+	// Switch to outline mode and focus editor
+	m.leftPaneMode = PaneModeOutline
+	m.focus = FocusEditor
+	m.editor.Focus()
+	m.statenav.Blur()
+	return m, nil
+}
+
+func (m *Model) submitNewCategory(name string) (tea.Model, tea.Cmd) {
+	// Create the new category
+	if err := m.state.CreateCategory(name); err != nil {
+		m.err = err
+		return m, nil
+	}
+	// Refresh state nav
+	m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
+	return m, nil
 }
 
 func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape:
-		m.setPrompt(promptNone)
-		m.pathBuffer = ""
-		m.pathInputMode = ""
+		m.closePrompt()
+		m.prompt.path = pathPrompt{}
 		return m, nil
 
 	case tea.KeyEnter:
-		if m.pathBuffer == "" {
-			m.setPrompt(promptNone)
-			m.pathInputMode = ""
+		path := m.prompt.input.Value()
+		if path == "" {
+			m.closePrompt()
+			m.prompt.path = pathPrompt{}
 			return m, nil
 		}
 
-		path := m.pathBuffer
-		mode := m.pathInputMode
-		m.setPrompt(promptNone)
-		m.pathBuffer = ""
-		m.pathInputMode = ""
+		p := m.prompt.path
+		m.closePrompt()
+		m.prompt.path = pathPrompt{}
 		expanded, err := fsutil.ExpandHome(path)
 		if err != nil {
 			m.err = err
@@ -336,20 +400,19 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		path = expanded
 
-		switch mode {
-		case "new":
+		switch p.purpose {
+		case pathNewProject:
 			// Create new project
 			if err := m.createNewProject(path); err != nil {
 				m.err = err
 				return m, nil
 			}
-		case "save", "savequit", "saveforce", "savequitforce":
-			force := mode == "saveforce" || mode == "savequitforce"
-			if err := m.saveBufferTo(path, force); err != nil {
+		case pathSaveAs:
+			if err := m.saveBufferTo(path, p.force); err != nil {
 				m.err = err
 				return m, nil
 			}
-			if mode == "savequit" || mode == "savequitforce" {
+			if p.quit {
 				m.saveSession()
 				return m, tea.Quit
 			}
@@ -366,13 +429,11 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyTab:
 		m.promptEditOnly = true
-		m.syncPrompt(&m.pathBuffer)
-		m.prompt.CompletePath()
-		m.pathBuffer = m.prompt.Value()
+		m.prompt.input.CompletePath()
 		return m, nil
 
 	default:
-		m.editPrompt(&m.pathBuffer, msg, nil)
+		m.editPrompt(msg)
 		return m, nil
 	}
 }

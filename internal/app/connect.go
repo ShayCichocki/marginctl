@@ -31,7 +31,7 @@ func (m *Model) chatGPTEndpointProblem() error {
 
 func (m *Model) startConnect(arg string) tea.Cmd {
 	m.cancelConnect()
-	m.prompt.Reset()
+	m.prompt.input.Reset()
 	if err := m.chatGPTEndpointProblem(); err != nil {
 		m.connect = connectState{}
 		m.setErrorNotice("Cannot connect: " + err.Error())
@@ -71,15 +71,14 @@ func (m *Model) handleConnectInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEnter:
 		return m.submitConnectInput()
 	default:
-		m.editPrompt(&m.connect.buffer, msg, nil)
+		m.editPrompt(msg)
 		return m, nil
 	}
 }
 
 func (m *Model) submitConnectInput() (tea.Model, tea.Cmd) {
-	input := m.connect.buffer
-	m.connect.buffer = ""
-	m.prompt.Reset()
+	input := m.prompt.input.Value()
+	m.prompt.input.Reset()
 	switch m.connect.step {
 	case connectStepProvider:
 		provider, ok := parseConnectProvider(input)
@@ -104,7 +103,6 @@ func (m *Model) submitConnectInput() (tea.Model, tea.Cmd) {
 
 func (m *Model) beginConnectMethod(method string) tea.Cmd {
 	m.connect.method = method
-	m.connect.buffer = ""
 	m.connectAttemptID++
 	attemptID := m.connectAttemptID
 	ctx, cancel := context.WithCancel(context.Background())
@@ -202,9 +200,9 @@ func (m *Model) cancelConnect() {
 func (m *Model) connectPromptLine() string {
 	switch m.connect.step {
 	case connectStepProvider:
-		return "Connect provider — 1 openai: " + m.connect.buffer
+		return "Connect provider — 1 openai: " + m.prompt.input.Value()
 	case connectStepMethod:
-		return "Connect openai method — 1 browser · 2 device: " + m.connect.buffer
+		return "Connect openai method — 1 browser · 2 device: " + m.prompt.input.Value()
 	case connectStepBrowserWait:
 		return "Open this URL to connect (esc to cancel): " + m.connect.authorizeURL
 	case connectStepDeviceWait:

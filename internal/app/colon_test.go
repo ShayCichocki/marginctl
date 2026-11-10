@@ -83,8 +83,8 @@ func TestTabCompletesUniquePrefix(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = enterCommand(m, "WordC")
 	m = tab(m)
-	if m.commandBuffer != "WordCount" {
-		t.Fatalf("Tab on 'WordC' → %q, want 'WordCount'", m.commandBuffer)
+	if m.prompt.input.Value() != "WordCount" {
+		t.Fatalf("Tab on 'WordC' → %q, want 'WordCount'", m.prompt.input.Value())
 	}
 }
 
@@ -93,9 +93,9 @@ func TestTabCyclesSharedPrefix(t *testing.T) {
 	m = enterCommand(m, "Show")
 
 	m = tab(m)
-	first := m.commandBuffer
+	first := m.prompt.input.Value()
 	m = tab(m)
-	second := m.commandBuffer
+	second := m.prompt.input.Value()
 
 	if first == second {
 		t.Fatalf("Tab did not advance: both %q", first)
@@ -108,8 +108,8 @@ func TestTabCyclesSharedPrefix(t *testing.T) {
 
 	// Shift+Tab steps back to the first candidate.
 	m = shiftTab(m)
-	if m.commandBuffer != first {
-		t.Fatalf("Shift+Tab → %q, want back to %q", m.commandBuffer, first)
+	if m.prompt.input.Value() != first {
+		t.Fatalf("Shift+Tab → %q, want back to %q", m.prompt.input.Value(), first)
 	}
 }
 
@@ -117,12 +117,12 @@ func TestEditingResetsCompletionCycle(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = enterCommand(m, "Show")
 	m = tab(m) // completes to a ShowX; completionActive now true
-	if !m.completionActive {
+	if !m.prompt.completionActive {
 		t.Fatal("expected an active completion cycle after Tab")
 	}
 	// Any edit must reset the cycle so the next Tab recomputes.
 	m = update(m, tea.KeyMsg{Type: tea.KeyBackspace})
-	if m.completionActive {
+	if m.prompt.completionActive {
 		t.Fatal("editing the buffer should reset the completion cycle")
 	}
 }
@@ -131,10 +131,10 @@ func TestTabNoCompletionInArg(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = enterCommand(m, "w ")
 	m = update(m, keyRunes("f"))
-	before := m.commandBuffer
+	before := m.prompt.input.Value()
 	m = tab(m)
-	if m.commandBuffer != before {
-		t.Fatalf("Tab in the arg region changed buffer: %q → %q", before, m.commandBuffer)
+	if m.prompt.input.Value() != before {
+		t.Fatalf("Tab in the arg region changed buffer: %q → %q", before, m.prompt.input.Value())
 	}
 }
 
@@ -149,8 +149,8 @@ func TestCommandBarShowsCompletionHint(t *testing.T) {
 		t.Fatalf("completion hint should list the other candidates, got:\n%s", out)
 	}
 	// The selected candidate is bracketed.
-	if !strings.Contains(out, "["+m.commandBuffer+"]") {
-		t.Fatalf("selected candidate %q should be bracketed in the hint:\n%s", m.commandBuffer, out)
+	if !strings.Contains(out, "["+m.prompt.input.Value()+"]") {
+		t.Fatalf("selected candidate %q should be bracketed in the hint:\n%s", m.prompt.input.Value(), out)
 	}
 }
 
@@ -196,12 +196,12 @@ func TestCompletionCycleSurvivesCursorMotionButNotEdits(t *testing.T) {
 		t.Run("keeps/"+name, func(t *testing.T) {
 			m, _, _ := openTestModel(t)
 			m = tab(enterCommand(m, "Show"))
-			if !m.completionActive {
+			if !m.prompt.completionActive {
 				t.Fatal("expected an active cycle after Tab")
 			}
-			matches := append([]string(nil), m.completionMatches...)
+			matches := append([]string(nil), m.prompt.completionMatches...)
 			m = update(m, key)
-			if !m.completionActive || len(m.completionMatches) != len(matches) {
+			if !m.prompt.completionActive || len(m.prompt.completionMatches) != len(matches) {
 				t.Fatalf("%s reset the completion cycle", name)
 			}
 		})
@@ -217,7 +217,7 @@ func TestCompletionCycleSurvivesCursorMotionButNotEdits(t *testing.T) {
 			m, _, _ := openTestModel(t)
 			m = tab(enterCommand(m, "Show"))
 			m = update(m, key)
-			if m.completionActive || m.completionMatches != nil {
+			if m.prompt.completionActive || m.prompt.completionMatches != nil {
 				t.Fatalf("%s did not reset the completion cycle", name)
 			}
 		})
@@ -228,11 +228,11 @@ func TestCompletionCycleSurvivesCursorMotionButNotEdits(t *testing.T) {
 			m, _, _ := openTestModel(t)
 			m = tab(enterCommand(m, "Show"))
 			m = update(m, tea.KeyMsg{Type: tea.KeyLeft})
-			if !m.completionActive {
+			if !m.prompt.completionActive {
 				t.Fatal("cursor motion reset the cycle")
 			}
 			m = update(m, key)
-			if m.completionActive || m.completionMatches != nil {
+			if m.prompt.completionActive || m.prompt.completionMatches != nil {
 				t.Fatalf("%s did not reset the completion cycle", name)
 			}
 		})
@@ -241,21 +241,20 @@ func TestCompletionCycleSurvivesCursorMotionButNotEdits(t *testing.T) {
 		m, _, _ := openTestModel(t)
 		m = update(enterCommand(m, "Sh"), tea.KeyMsg{Type: tea.KeyEnter})
 		m = tab(enterCommand(m, "Show"))
-		if !m.completionActive {
+		if !m.prompt.completionActive {
 			t.Fatal("expected an active cycle after Tab")
 		}
 		m = update(m, tea.KeyMsg{Type: tea.KeyUp})
-		if m.commandBuffer != "Sh" || m.completionActive || m.completionMatches != nil {
-			t.Fatalf("history up: buffer=%q active=%v", m.commandBuffer, m.completionActive)
+		if m.prompt.input.Value() != "Sh" || m.prompt.completionActive || m.prompt.completionMatches != nil {
+			t.Fatalf("history up: buffer=%q active=%v", m.prompt.input.Value(), m.prompt.completionActive)
 		}
 		// Down returns to the draft; with a cycle started on the recalled text
 		// the buffer changes again and the cycle must reset again.
 		m = tab(m)
-		m.commandBuffer = "Sh"
-		m.prompt.SetValue("Sh")
+		m.prompt.input.SetValue("Sh")
 		m = update(m, tea.KeyMsg{Type: tea.KeyDown})
-		if m.completionActive || m.completionMatches != nil {
-			t.Fatalf("history down did not reset the cycle (buffer=%q)", m.commandBuffer)
+		if m.prompt.completionActive || m.prompt.completionMatches != nil {
+			t.Fatalf("history down did not reset the cycle (buffer=%q)", m.prompt.input.Value())
 		}
 	})
 }

@@ -29,7 +29,6 @@ type connectState struct {
 	step            int
 	provider        string
 	method          string
-	buffer          string
 	authorizeURL    string
 	deviceCode      string
 	verificationURL string

@@ -13,7 +13,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/headerbar"
-	inputmodel "github.com/ShayCichocki/marginctl/internal/input"
 	"github.com/ShayCichocki/marginctl/internal/llm"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/notification"
@@ -111,20 +110,7 @@ type Model struct {
 	pendingAction *PendingAction
 	nextActionID  uint64
 
-	commandBuffer string
-	// Tab-completion state for the ":" prompt: the candidate verbs matching the
-	// typed prefix, the currently-selected index, and whether a cycle is active
-	// (reset on any buffer edit so the next Tab recomputes from the new prefix).
-	completionMatches []string
-	completionIdx     int
-	completionActive  bool
-	searchBuffer      string
-	chapterName       string
-	stateType         state.StateType
-	stateCategory     string
-	stateName         string
-	categoryName      string
-	llmLoading        bool
+	llmLoading bool
 	// llmStatus is the short base label for the in-flight request (e.g.
 	// "Checking continuity"); the animated spinner + elapsed time + cancel hint
 	// are composed around it in llmStatusLine().
@@ -156,20 +142,6 @@ type Model struct {
 	// reviewingProposal), so a replaced pane can never resurrect the list.
 	proposalReviewN int
 
-	// commandFromResults records that the ":" prompt was opened from the results
-	// pane, where only proposal commands and :w/:q are accepted.
-	commandFromResults bool
-
-	// Path input for project commands
-	pathInputMode string // "new" or "open"
-	pathBuffer    string
-
-	// Interactive LLM provider setup (:setup / first run). setupStep walks
-	// provider → API key; the key is masked in the view.
-	setupStep     int
-	setupProvider string
-	setupBuffer   string
-
 	// Interactive OAuth/device auth connection (:connect openai). The state
 	// machine mirrors setup while long-running auth work runs through tea.Cmds.
 	connect          connectState
@@ -189,12 +161,12 @@ type Model struct {
 	//     A notice set while a prompt row is showing (other than by that
 	//     prompt's own key handling) moves to deferredNotices.
 	//   - notifications: the persistent, typed notification queue.
-	notice         string
-	noticeIsErr    bool
-	notifications  notification.Model
-	prompt         inputmodel.Model
-	commandHistory []string
-	promptState    promptKind
+	notice        string
+	noticeIsErr   bool
+	notifications notification.Model
+	// prompt is the bottom-line prompt: the open prompt's kind, its text (owned
+	// by prompt.input alone), and the context its handler needs.
+	prompt bottomPrompt
 	// promptMainView is the pane frame reused while a prompt is open.
 	// promptMainValid is true only while nothing but prompt editing has been
 	// handled since View stored it; Update clears it for every other message.

@@ -147,17 +147,8 @@ func (m *Model) saveCommand(arg string, quit, force bool) tea.Cmd {
 	if target == "" {
 		// Nothing named yet — prompt for a path, deferring the write (and any
 		// quit) until the user supplies one.
-		m.setPrompt(promptPath)
-		m.pathBuffer = ""
-		if quit && force {
-			m.pathInputMode = "savequitforce"
-		} else if quit {
-			m.pathInputMode = "savequit"
-		} else if force {
-			m.pathInputMode = "saveforce"
-		} else {
-			m.pathInputMode = "save"
-		}
+		m.openPrompt(promptPath)
+		m.prompt.path = pathPrompt{purpose: pathSaveAs, quit: quit, force: force}
 		return nil
 	}
 

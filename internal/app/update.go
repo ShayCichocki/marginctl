@@ -241,9 +241,7 @@ func (m *Model) handleChapterCreate(msg projectnav.ChapterCreateMsg) (tea.Model,
 		return m, nil
 	}
 	// Enter new chapter name input mode
-	m.setPrompt(promptChapter)
-	m.chapterName = ""
-	m.prompt.Reset()
+	m.openPrompt(promptChapter)
 	return m.finishUpdate(nil)
 }
 
@@ -258,19 +256,14 @@ func (m *Model) handleStateCreate(msg statenav.StateCreateMsg) (tea.Model, tea.C
 		return m, nil
 	}
 	// Enter new state file name input mode
-	m.setPrompt(promptStateName)
-	m.stateType = msg.Type
-	m.stateCategory = msg.Category
-	m.stateName = ""
-	m.prompt.Reset()
+	m.openPrompt(promptStateName)
+	m.prompt.stateType, m.prompt.stateCategory = msg.Type, msg.Category
 	return m.finishUpdate(nil)
 }
 
 func (m *Model) handleCategoryCreate(msg statenav.CategoryCreateMsg) (tea.Model, tea.Cmd) {
 	// Enter new category name input mode
-	m.setPrompt(promptCategory)
-	m.categoryName = ""
-	m.prompt.Reset()
+	m.openPrompt(promptCategory)
 	return m.finishUpdate(nil)
 }
 

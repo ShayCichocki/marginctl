@@ -47,7 +47,10 @@ sidecars, sessions, config, auth, and project scaffolding.
 - **`LeftPaneMode`** (`PaneModeOutline`, `PaneModeProject`, `PaneModeState`) selects what the
   left pane shows.
 - `promptKind`, `PendingAction`, recovery state, connection state, and LLM operation envelopes
-  are tagged states. All bottom-line prompts share `internal/input`. While a prompt row is
+  are tagged states. All bottom-line prompts share `internal/input`. The open prompt's text,
+  cursor, and the `:` history live only in `Model.prompt.input` (`bottomPrompt` in
+  `prompts.go`); prompt rows draw a copy of it, so rendering never writes prompt state, and
+  only the `:` prompt recalls history. While a prompt row is
   showing (including the connect wait rows), the bottom bar shows only that prompt. Feedback the
   prompt gives about its own input is drawn beside the input. Notices set meanwhile by anything
   else are queued and shown, one per keystroke, after it closes. `View` reuses the pane frame
@@ -175,7 +178,8 @@ complete.
 `builtinColonVerbs` is derived from the table, so adding a row both dispatches and completes
 the verb. `completeCommand` cycles matches on `Tab`/`Shift+Tab`, resets whenever the buffer
 text changes (including deletes and history recall), and never completes inside an argument.
-`commandBarView` renders a dim bracketed candidate hint.
+`commandBarView` renders a dim bracketed candidate hint. Up/Down recall history only in the `:`
+prompt.
 
 ## Configuration internals
 

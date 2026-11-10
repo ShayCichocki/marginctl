@@ -111,7 +111,7 @@ func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
 			m.focus != FocusResults || !strings.Contains(m.results.View(), "1. create characters/Zed") {
 			t.Fatalf(":%s disturbed the batch", cmd)
 		}
-		if m.commandFromResults {
+		if m.prompt.fromResults {
 			t.Fatal("results-origin flag not reset after the prompt closed")
 		}
 	}
@@ -135,11 +135,11 @@ func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
 func TestResultsColonEscResetsOriginFlag(t *testing.T) {
 	m := proposalPane(t)
 	m = key(m, ":")
-	if !m.commandFromResults {
+	if !m.prompt.fromResults {
 		t.Fatal("origin not tracked")
 	}
 	m = pressEsc(m)
-	if m.commandFromResults || m.pendingAction == nil {
+	if m.prompt.fromResults || m.pendingAction == nil {
 		t.Fatal("esc must reset the flag and keep the batch")
 	}
 }

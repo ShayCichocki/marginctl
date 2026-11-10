@@ -323,20 +323,19 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 		coordinator := m.persistence
 		return m, fsCommand(pg, fg, "save-file", func() (any, error) { return coordinator.save(req) })
 	case command.PromptIntent:
-		m.prompt.Reset()
+		m.prompt.input.Reset()
 		switch v.Kind {
 		case "new-project":
-			m.pathInputMode, m.pathBuffer = "new", ""
-			m.setPrompt(promptPath)
+			m.openPrompt(promptPath)
+			m.prompt.path = pathPrompt{purpose: pathNewProject}
 		case "open-project":
-			m.pathInputMode, m.pathBuffer = "open", ""
-			m.setPrompt(promptPath)
+			m.openPrompt(promptPath)
+			m.prompt.path = pathPrompt{purpose: pathOpen}
 		case "save":
-			m.pathInputMode, m.pathBuffer = "save", ""
-			m.setPrompt(promptPath)
+			m.openPrompt(promptPath)
+			m.prompt.path = pathPrompt{purpose: pathSaveAs}
 		case "new-chapter":
-			m.chapterName = ""
-			m.setPrompt(promptChapter)
+			m.openPrompt(promptChapter)
 		}
 	case command.PaneIntent:
 		m.showPane(v.Mode)

@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ShayCichocki/marginctl/internal/editor"
-	"github.com/ShayCichocki/marginctl/internal/state"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
@@ -21,7 +20,7 @@ func (m *Model) updateLayout() {
 	m.statenav.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
 	m.editor.SetSize(m.layout.EditorWidth, max(0, m.layout.PaneHeight-1))
 	m.results.SetSize(m.layout.ResultsWidth, m.layout.PaneHeight)
-	m.prompt.SetWidth(max(1, m.width-2))
+	m.prompt.input.SetWidth(max(1, m.width-2))
 	m.statusbar.SetWidth(m.width)
 	m.reconcileFocus()
 }
@@ -35,7 +34,7 @@ func (m *Model) updateLayout() {
 // never drift apart.
 //
 // Note: the FocusEditor case consults activePrompt, which includes the connect
-// prompt derived from connect state (not just the stored promptState). So an
+// prompt derived from connect state (not just the stored prompt.kind). So an
 // open connect picker also holds off pending-pane re-focus, like any other
 // bottom-line prompt.
 func (m *Model) reconcileFocus() {
@@ -196,34 +195,13 @@ func (m *Model) promptRow() func() string {
 	case pk == promptCommand:
 		return m.commandBarView
 	case pk == promptSearch:
-		return func() string { return m.promptLine("/", &m.searchBuffer, false) }
+		return m.promptLine
 	case pk == promptSetup:
 		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.setupPromptLine())) }
 	case m.connect.active():
 		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.connectPromptLine())) }
-	case pk == promptChapter:
-		return func() string { return m.promptLine("New chapter: ", &m.chapterName, false) }
-	case pk == promptStateName:
-		typeLabel := "character"
-		if m.stateType == state.StateLocation {
-			typeLabel = "location"
-		} else if m.stateType == state.StateCustom && m.stateCategory != "" {
-			typeLabel = m.stateCategory
-		}
-		return func() string { return m.promptLine("New "+typeLabel+": ", &m.stateName, false) }
-	case pk == promptCategory:
-		return func() string { return m.promptLine("New category: ", &m.categoryName, false) }
-	case pk == promptPath:
-		var prompt string
-		switch m.pathInputMode {
-		case "new":
-			prompt = "New project path: "
-		case "save", "savequit", "saveforce", "savequitforce":
-			prompt = "Save as: "
-		default:
-			prompt = "Open path: "
-		}
-		return func() string { return m.promptLine(prompt, &m.pathBuffer, false) }
+	case pk == promptChapter, pk == promptStateName, pk == promptCategory, pk == promptPath:
+		return m.promptLine
 	}
 	return nil
 }
