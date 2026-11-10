@@ -31,7 +31,7 @@ add a chapter, `:help` for the in-app reference, and `:setup` to enable LLM feat
 ### Prebuilt binaries
 
 Each [GitHub Release](https://github.com/ShayCichocki/marginctl/releases) has archives for Linux
-and macOS (amd64 and arm64) and Windows (amd64), plus a `sha256sums.txt` file. Download the
+and macOS (amd64 and arm64), plus a `sha256sums.txt` file. Download the
 archive for your system, check it against `sha256sums.txt`, extract it, and move `marginctl` to
 a directory on your `PATH`:
 
@@ -40,7 +40,7 @@ tar -xzf marginctl-<os>-<arch>-v1.0.0.tar.gz
 sudo mv marginctl /usr/local/bin/
 ```
 
-On Windows, extract the `.zip` archive instead.
+Windows is not supported.
 
 ### With Go
 
@@ -465,7 +465,6 @@ owner-only permissions:
 
 - macOS: `~/Library/Application Support/marginctl/auth.json`
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/marginctl/auth.json`
-- Windows: `%AppData%\marginctl\auth.json`
 
 `:disconnect` deletes only the local file; it does not sign you out of ChatGPT.
 
