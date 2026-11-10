@@ -181,7 +181,7 @@ func TestSaveSetupWritesNewFile(t *testing.T) {
 
 // Overwriting an existing config keeps provider-agnostic settings
 // (timeout) but clears model/endpoint when the provider changes, since they
-// belong to the old provider and would misroute requests (see 3.7).
+// belong to the old provider and would misroute requests.
 func TestSaveSetupPreservesTimeoutClearsStaleModel(t *testing.T) {
 	clearLLMEnv(t)
 	writeConfig(t,

@@ -14,6 +14,13 @@ import (
 // A consumer that stops reading and cancels must not leave the producer
 // goroutine (or its HTTP connection reader) behind, even with far more frames
 // than the channel buffer holds.
+//
+// This test lives in its own file on purpose: Go runs tests in file-name order,
+// and this file must sort after stream_timeout_test.go. The timeout tests write
+// the package variable terminalGrace without synchronization, and goroutines
+// this test leaves running read it, so running this test first can make
+// go test -race report a data race. If you rename this file, keep it after
+// stream_timeout_test.go until the timeout tests stop writing package globals.
 func TestStreamAbandonedConsumerLeaksNoGoroutines(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
