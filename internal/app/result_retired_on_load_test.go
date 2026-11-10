@@ -22,13 +22,14 @@ func selectChapter(m Model, path string) Model {
 }
 
 func TestLoadingFileRetiresResultOnScreen(t *testing.T) {
-	t.Run("report", loadingFileRetiresReport)
+	t.Run("report after loading another file", loadingFileRetiresReport)
+	t.Run("report after reloading the same file", reloadingSameFileRetiresReport)
 	t.Run("proposal awaiting decision", loadingFileRetiresProposal)
 }
 
 func loadingFileRetiresReport(t *testing.T) {
 	isolateAppEnv(t)
-	m, ch1, ch2 := openTestModel(t)
+	m, _, ch2 := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
 	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
 	op := m.llmReq.operation
@@ -49,11 +50,30 @@ func loadingFileRetiresReport(t *testing.T) {
 	if !strings.Contains(view, "STALE - actions disabled") || !strings.Contains(view, "[Stale: source context changed]") {
 		t.Fatalf("report left on screen after loading another file was not marked stale:\n%s", view)
 	}
+}
 
-	// Reloading the file the report came from also retires it.
+// reloadingSameFileRetiresReport starts from a fresh, non-stale report for the open
+// file and reloads that same file, so only the reload itself can mark it stale.
+func reloadingSameFileRetiresReport(t *testing.T) {
+	isolateAppEnv(t)
+	m, ch1, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	if m.project.CurrentFile != ch1 {
+		t.Fatalf("chapter 1 is not open: %s", m.project.CurrentFile)
+	}
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
+	op := m.llmReq.operation
+	m = update(m, llmcmd.ResponseMsg{Operation: op, Result: command.Result{
+		Type: command.ResultText, Content: "A summary of chapter one."}})
+	if !m.results.Visible() || strings.Contains(m.View(), "STALE") {
+		t.Fatalf("no fresh report on screen; notice=%q", m.notice)
+	}
+
 	m = selectChapter(m, ch1)
-	if m.project.CurrentFile != ch1 || !strings.Contains(m.View(), "STALE - actions disabled") {
-		t.Fatalf("report not stale after returning to its file (file=%s)", m.project.CurrentFile)
+
+	view := m.View()
+	if !strings.Contains(view, "STALE - actions disabled") || !strings.Contains(view, "[Stale: source context changed]") {
+		t.Fatalf("report left on screen after reloading its own file was not marked stale:\n%s", view)
 	}
 }
 
