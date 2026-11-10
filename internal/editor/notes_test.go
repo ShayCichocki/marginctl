@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 4.4 — a note anchors to its selected text and follows it through edits
+// A note anchors to its selected text and follows it through edits
 // (lines inserted above), and is orphaned when the text is deleted.
 func TestNoteFollowsTextThroughEdits(t *testing.T) {
 	m := New()

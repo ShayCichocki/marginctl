@@ -10,7 +10,7 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 	key := msg.String()
 
 	// Second half of a `gg` motion — consistent with Normal mode, a single `g`
-	// no longer jumps to the top; it waits for the second `g` (v2 #63).
+	// no longer jumps to the top; it waits for the second `g`.
 	if m.pendingG {
 		m.pendingG = false
 		if key == "g" {

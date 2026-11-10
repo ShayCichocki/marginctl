@@ -16,7 +16,7 @@ const wrapWidth = 100
 
 // minGutterWidth is the line-number column's floor (3 digits + a trailing
 // space). It widens past this once the buffer reaches ≥1000 lines so 4+ digit
-// numbers don't misalign the continuation-line gutter (v2 #63).
+// numbers don't misalign the continuation-line gutter.
 const minGutterWidth = 4
 
 // gutterWidth returns the current line-number column width: enough digits for

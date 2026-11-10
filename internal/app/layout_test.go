@@ -66,7 +66,7 @@ func TestEditorPaneRendersFullBox(t *testing.T) {
 	}
 }
 
-// v2 #52 — below the minimum terminal size, View shows a friendly message sized
+// Below the minimum terminal size, View shows a friendly message sized
 // exactly to the terminal instead of a garbled/overflowing multi-pane layout.
 func TestTerminalTooSmallGuard(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -102,7 +102,7 @@ func TestTerminalTooSmallBlocksHiddenEditing(t *testing.T) {
 	}
 }
 
-// v2 #55 — an active text prompt (e.g. Save-as) renders over the LLM spinner, so
+// An active text prompt (e.g. Save-as) renders over the LLM spinner, so
 // a background request can't mask what the user is typing.
 func TestBottomBarPromptOutranksSpinner(t *testing.T) {
 	m, _, _ := openTestModel(t)

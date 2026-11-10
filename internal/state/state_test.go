@@ -95,7 +95,7 @@ func TestInitializeIsAdditiveIdempotentAndRejectsCollisions(t *testing.T) {
 	}
 }
 
-// 4.2 — ParseFrontMatter splits a YAML-ish header into fields + body; a file with
+// ParseFrontMatter splits a YAML-ish header into fields + body; a file with
 // no header returns nil fields and the whole content.
 func TestParseFrontMatter(t *testing.T) {
 	fields, body := ParseFrontMatter("---\nname: York\nrole: duke\n---\n\n# York\n\nProse.\n")
@@ -115,7 +115,7 @@ func TestParseFrontMatter(t *testing.T) {
 	}
 }
 
-// 4.2 — a created character carries structured front-matter the app can read back.
+// A created character carries structured front-matter the app can read back.
 func TestCreatedCharacterHasFrontMatter(t *testing.T) {
 	m := newInitializedManager(t)
 	path, err := m.CreateStateFile("york", StateCharacter)
@@ -241,7 +241,7 @@ func TestCreateCategorySanitizes(t *testing.T) {
 	}
 }
 
-// v2 #60 — a category dir preserves the author's capitalization ("QandA" must
+// A category dir preserves the author's capitalization ("QandA" must
 // not become "qanda"), matching how files and chapters are named.
 func TestCreateCategoryPreservesCapitalization(t *testing.T) {
 	m := newInitializedManager(t)

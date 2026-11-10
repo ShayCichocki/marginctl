@@ -37,7 +37,7 @@ func writeConfig(t *testing.T, body string) {
 	}
 }
 
-// 3.7 — an explicit file provider must not be flipped by a stray provider key in
+// An explicit file provider must not be flipped by a stray provider key in
 // the environment; and its own provider's missing key must not be filled from a
 // different provider's key.
 func TestLoadExplicitProviderNotOverriddenByStrayKey(t *testing.T) {
@@ -58,7 +58,7 @@ func TestLoadExplicitProviderNotOverriddenByStrayKey(t *testing.T) {
 	}
 }
 
-// 3.7 — when MARGINCTL_LLM_PROVIDER switches the provider, file-sourced
+// When MARGINCTL_LLM_PROVIDER switches the provider, file-sourced
 // model/endpoint (which belonged to the old provider) are dropped so the new
 // provider's defaults apply.
 func TestLoadEnvProviderSwitchResetsModelEndpoint(t *testing.T) {
@@ -81,7 +81,7 @@ func TestLoadEnvProviderSwitchResetsModelEndpoint(t *testing.T) {
 	}
 }
 
-// 3.7 — an explicit env MODEL/ENDPOINT survives a provider switch.
+// An explicit env MODEL/ENDPOINT survives a provider switch.
 func TestLoadEnvProviderSwitchKeepsExplicitEnvOverrides(t *testing.T) {
 	clearLLMEnv(t)
 	writeConfig(t, "[llm]\nprovider = \"openai\"\nmodel = \"gpt-4.1\"\n")
@@ -97,7 +97,7 @@ func TestLoadEnvProviderSwitchKeepsExplicitEnvOverrides(t *testing.T) {
 	}
 }
 
-// 3.7 — with no provider chosen anywhere, inference from a present key stands.
+// With no provider chosen anywhere, inference from a present key stands.
 func TestLoadInfersProviderWhenNoneChosen(t *testing.T) {
 	clearLLMEnv(t)
 	// Empty config dir → no file provider.
@@ -116,7 +116,7 @@ func TestLoadInfersProviderWhenNoneChosen(t *testing.T) {
 	}
 }
 
-// 3.7 — an unknown TOML key produces a surfaced warning instead of silence.
+// An unknown TOML key produces a surfaced warning instead of silence.
 func TestLoadWarnsOnUnknownKey(t *testing.T) {
 	clearLLMEnv(t)
 	writeConfig(t, "[llm]\nprovider = \"anthropic\"\nprvider = \"typo\"\n")
@@ -130,7 +130,7 @@ func TestLoadWarnsOnUnknownKey(t *testing.T) {
 	}
 }
 
-// 3.7 — timeout comes through from env (seconds).
+// Timeout comes through from env (seconds).
 func TestLoadTimeoutFromEnv(t *testing.T) {
 	clearLLMEnv(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -145,7 +145,7 @@ func TestLoadTimeoutFromEnv(t *testing.T) {
 	}
 }
 
-// 5.2 — SaveSetup creates the config file fresh with 0600 perms (it holds a
+// SaveSetup creates the config file fresh with 0600 perms (it holds a
 // secret) and Load round-trips the values.
 func TestSaveSetupWritesNewFile(t *testing.T) {
 	clearLLMEnv(t)
@@ -179,7 +179,7 @@ func TestSaveSetupWritesNewFile(t *testing.T) {
 	}
 }
 
-// 5.2 — overwriting an existing config keeps provider-agnostic settings
+// Overwriting an existing config keeps provider-agnostic settings
 // (timeout) but clears model/endpoint when the provider changes, since they
 // belong to the old provider and would misroute requests (see 3.7).
 func TestSaveSetupPreservesTimeoutClearsStaleModel(t *testing.T) {
@@ -206,7 +206,7 @@ func TestSaveSetupPreservesTimeoutClearsStaleModel(t *testing.T) {
 	}
 }
 
-// 5.2 — same-provider re-setup (e.g. rotating a key) keeps the chosen model.
+// Same-provider re-setup (e.g. rotating a key) keeps the chosen model.
 func TestSaveSetupSameProviderKeepsModel(t *testing.T) {
 	clearLLMEnv(t)
 	writeConfig(t, "[llm]\nprovider = \"anthropic\"\napi_key = \"sk-old\"\nmodel = \"claude-opus-4-8\"\n")
@@ -224,7 +224,7 @@ func TestSaveSetupSameProviderKeepsModel(t *testing.T) {
 	}
 }
 
-// 5.2 — FileExists tracks the config file's presence.
+// FileExists tracks the config file's presence.
 func TestFileExists(t *testing.T) {
 	clearLLMEnv(t)
 	dir := t.TempDir()
@@ -240,7 +240,7 @@ func TestFileExists(t *testing.T) {
 	}
 }
 
-// 5.4 — the [theme] block decodes (preset + per-color overrides).
+// The [theme] block decodes (preset + per-color overrides).
 func TestLoadThemeConfig(t *testing.T) {
 	writeConfig(t, "[theme]\npreset = \"light\"\nprimary = \"#123456\"\nheading = \"#abcdef\"\n")
 	cfg, err := Load()

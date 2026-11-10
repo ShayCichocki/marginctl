@@ -314,8 +314,10 @@ func (c *Client) configureLocked(cfg config.LLMConfig) {
 }
 
 // Reconfigure re-points the client at a (possibly different) provider and key.
-// The command registry captures the *Client at registration, so the in-app
-// setup flow mutates the live client in place rather than swapping it out.
+// The app keeps one *Client for the whole session, so the in-app setup and
+// connect flows mutate it in place under the client's lock rather than swapping
+// it out. A request already in flight holds a snapshot and finishes with the
+// configuration it started with; requests started afterward use the new one.
 func (c *Client) Reconfigure(cfg config.LLMConfig) {
 	c.configure(cfg)
 }

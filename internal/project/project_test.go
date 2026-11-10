@@ -296,7 +296,7 @@ func projectWithChapters(t *testing.T, chapters map[string]string) *Project {
 	return p
 }
 
-// 4.1 — project-wide search spans all chapters, is case-insensitive, and reports
+// Project-wide search spans all chapters, is case-insensitive, and reports
 // chapter + 1-based line, ordered by chapter then line.
 func TestSearchChapters(t *testing.T) {
 	p := projectWithChapters(t, map[string]string{
@@ -327,7 +327,7 @@ func TestSearchChapters(t *testing.T) {
 	}
 }
 
-// 4.1 — word count totals across chapters with a per-chapter breakdown in order.
+// Word count totals across chapters with a per-chapter breakdown in order.
 func TestWordCount(t *testing.T) {
 	p := projectWithChapters(t, map[string]string{
 		"001_a.md": "one two three",    // 3
@@ -342,7 +342,7 @@ func TestWordCount(t *testing.T) {
 	}
 }
 
-// 4.1 — compile concatenates chapters in order into one document and writes it to
+// Compile concatenates chapters in order into one document and writes it to
 // the project root (not chapters/, so a recompile never ingests its own output).
 func TestCompileToFile(t *testing.T) {
 	p := projectWithChapters(t, map[string]string{
@@ -414,7 +414,7 @@ func TestChaptersSkipDirectoryNamedMd(t *testing.T) {
 	}
 }
 
-// 4.1 — cross-file replace counts and rewrites literal matches across chapters.
+// Cross-file replace counts and rewrites literal matches across chapters.
 func TestReplaceInChapters(t *testing.T) {
 	root := t.TempDir()
 	ch := filepath.Join(root, "chapters")

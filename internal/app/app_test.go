@@ -117,7 +117,7 @@ func isQuit(cmd tea.Cmd) bool {
 	return ok
 }
 
-// 0.1 — preview must never clobber an unsaved buffer.
+// Preview must never clobber an unsaved buffer.
 func TestChapterPreviewBlockedWhenDirty(t *testing.T) {
 	m, ch1, ch2 := openTestModel(t)
 	m = dirtyEditor(t, m)
@@ -149,7 +149,7 @@ func TestChapterPreviewIsNonDestructive(t *testing.T) {
 	}
 }
 
-// 0.1 — selecting a chapter while dirty is blocked with feedback (not silent).
+// Selecting a chapter while dirty is blocked with feedback (not silent).
 func TestChapterSelectBlockedWhenDirty(t *testing.T) {
 	m, ch1, ch2 := openTestModel(t)
 	m = dirtyEditor(t, m)
@@ -188,7 +188,7 @@ func TestCtrlCNeverQuitsAndActsLikeEsc(t *testing.T) {
 	}
 }
 
-// 0.3 — :q on a dirty buffer is blocked with a message instead of a silent no-op.
+// :q on a dirty buffer is blocked with a message instead of a silent no-op.
 func TestQuitCommandBlockedWhenDirty(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = dirtyEditor(t, m)
@@ -223,7 +223,7 @@ func TestCleanQuitViaColonPrompt(t *testing.T) {
 	}
 }
 
-// 0.4 — accepting a diff on a partial-line selection replaces exactly the
+// Accepting a diff on a partial-line selection replaces exactly the
 // selected span and leaves the rest of the line untouched.
 func TestApplyDiffIsCharacterPrecise(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -250,7 +250,7 @@ func TestApplyDiffIsCharacterPrecise(t *testing.T) {
 	}
 }
 
-// 0.5 — an applied LLM edit must stay dirty until the user saves it.
+// An applied LLM edit must stay dirty until the user saves it.
 func TestApplyDiffStaysDirty(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.editor.SetContent("The quick brown fox")
@@ -314,7 +314,7 @@ func TestCommandContextWithoutVoiceGuide(t *testing.T) {
 	}
 }
 
-// 0.8 — ":w <path>" writes an unnamed buffer to disk and adopts that path as
+// ":w <path>" writes an unnamed buffer to disk and adopts that path as
 // the current file, so a later ":w" targets the same file.
 func TestWriteAsPathUnnamedBuffer(t *testing.T) {
 	dir := t.TempDir()
@@ -347,7 +347,7 @@ func TestWriteAsPathUnnamedBuffer(t *testing.T) {
 	}
 }
 
-// 0.8 — ":w" on an unnamed buffer opens the save-as prompt instead of silently
+// ":w" on an unnamed buffer opens the save-as prompt instead of silently
 // doing nothing.
 func TestWriteUnnamedBufferOpensPrompt(t *testing.T) {
 	m := dirtyEditor(t, New())
@@ -382,7 +382,7 @@ func TestForcedWriteUnnamedBufferPromptOverwritesExistingTarget(t *testing.T) {
 	}
 }
 
-// 0.14 — ":wq" on an unnamed buffer prompts for a path and only quits after the
+// ":wq" on an unnamed buffer prompts for a path and only quits after the
 // write succeeds; it can never exit with unsaved content.
 func TestWriteQuitUnnamedBufferPromptsThenSaves(t *testing.T) {
 	dir := t.TempDir()
@@ -421,7 +421,7 @@ func TestWriteQuitUnnamedBufferPromptsThenSaves(t *testing.T) {
 	}
 }
 
-// 0.12 — "New Project" at an existing, non-empty path must change nothing and
+// "New Project" at an existing, non-empty path must change nothing and
 // surface an error, never overwriting an existing chapter/state file.
 func TestCreateNewProjectRefusesExistingContent(t *testing.T) {
 	m := New()
@@ -438,7 +438,7 @@ func TestCreateNewProjectRefusesExistingContent(t *testing.T) {
 	}
 }
 
-// 0.12 — a fresh path still scaffolds a working project.
+// A fresh path still scaffolds a working project.
 func TestCreateNewProjectFreshPath(t *testing.T) {
 	m := New()
 	root := filepath.Join(t.TempDir(), "novel")
@@ -451,7 +451,7 @@ func TestCreateNewProjectFreshPath(t *testing.T) {
 	}
 }
 
-// 0.13 — a diff computed against one chapter must not splice into another after
+// A diff computed against one chapter must not splice into another after
 // the user switches files.
 func TestStaleDiffAfterFileSwitchDiscarded(t *testing.T) {
 	m, _, ch2 := openTestModel(t)
@@ -486,7 +486,7 @@ func TestStaleDiffAfterFileSwitchDiscarded(t *testing.T) {
 	}
 }
 
-// 0.13 — a diff whose buffer was edited (same file) mid-review is discarded.
+// A diff whose buffer was edited (same file) mid-review is discarded.
 func TestStaleDiffAfterEditDiscarded(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.llmReq.id = 1
@@ -517,7 +517,7 @@ func TestStaleDiffAfterEditDiscarded(t *testing.T) {
 	}
 }
 
-// 0.13 — a stale diff ResponseMsg (buffer changed while the request was in
+// A stale diff ResponseMsg (buffer changed while the request was in
 // flight) is dropped instead of being shown.
 func TestStaleDiffResponseDiscarded(t *testing.T) {
 	m, _, ch2 := openTestModel(t)
@@ -549,7 +549,7 @@ func TestStaleDiffResponseDiscarded(t *testing.T) {
 	}
 }
 
-// 0.15 — accepting a voice-guide proposal writes the file; the goroutine never
+// Accepting a voice-guide proposal writes the file; the goroutine never
 // touches the model (write happens here, on the live model).
 func TestVoiceGuideAcceptWritesFile(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -575,7 +575,7 @@ func TestVoiceGuideAcceptWritesFile(t *testing.T) {
 	}
 }
 
-// 0.15 — a voice-guide proposal is presented for review (not auto-saved); a
+// A voice-guide proposal is presented for review (not auto-saved); a
 // rejection must not write anything.
 func TestVoiceGuideResponseShownForReview(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -592,7 +592,7 @@ func TestVoiceGuideResponseShownForReview(t *testing.T) {
 	}
 }
 
-// 3.1 — Esc while an LLM request is in flight aborts it: the cancel func fires,
+// Esc while an LLM request is in flight aborts it: the cancel func fires,
 // loading clears, and the dispatch counter advances so the pending response is
 // treated as stale.
 func TestLLMCancelOnEsc(t *testing.T) {
@@ -620,7 +620,7 @@ func TestLLMCancelOnEsc(t *testing.T) {
 	}
 }
 
-// 3.1 — a response from a cancelled/superseded request (stale request id) is dropped
+// A response from a cancelled/superseded request (stale request id) is dropped
 // rather than shown, even for non-diff results.
 func TestLLMStaleResponseByRequestIDDropped(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -689,7 +689,7 @@ func TestLLMContractDriftErrorShownInResultsPane(t *testing.T) {
 	}
 }
 
-// 3.2 — the loading spinner advances on each tick while a request is in flight,
+// The loading spinner advances on each tick while a request is in flight,
 // composes an elapsed-time progress line, and stops ticking once the request
 // finishes or is superseded (so no stray tick chain lingers).
 func TestLLMSpinnerTick(t *testing.T) {
@@ -729,7 +729,7 @@ func TestLLMSpinnerTick(t *testing.T) {
 	}
 }
 
-// 3.2 — a streaming text result renders incrementally: the seed prefix shows
+// A streaming text result renders incrementally: the seed prefix shows
 // first, deltas accumulate into the pane, and the terminal event surfaces a usage
 // notice. A stale-reqID delta is ignored.
 func TestStreamingRendersIncrementally(t *testing.T) {
@@ -769,7 +769,7 @@ func TestStreamingRendersIncrementally(t *testing.T) {
 	}
 }
 
-// 3.2 — end-to-end: the real ExecuteSummarize → CompleteStream → waitForStream →
+// End-to-end: the real ExecuteSummarize → CompleteStream → waitForStream →
 // app-handler loop assembles streamed text against a live SSE server. Drives the
 // actual tea.Cmd chain (not synthetic messages) so the wiring between the client
 // channel and the app is exercised for real.
@@ -815,7 +815,7 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 	}
 }
 
-// 3.2 — a streaming error (non-cancel) replaces the pane with an error result.
+// A streaming error (non-cancel) replaces the pane with an error result.
 func TestStreamingErrorShown(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.llmReq.loading = true
@@ -832,7 +832,7 @@ func TestStreamingErrorShown(t *testing.T) {
 	}
 }
 
-// 4.1 — :search spans all chapters and shows hits in the results pane; :compile
+// :search spans all chapters and shows hits in the results pane; :compile
 // writes a single combined document; both are named commands with ":" verbs too.
 func TestManuscriptSearchAndCompile(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
@@ -873,7 +873,7 @@ func TestManuscriptSearchAndCompile(t *testing.T) {
 	}
 }
 
-// 4.1 — Enter on a search result jumps to that file+line (loading the file if
+// Enter on a search result jumps to that file+line (loading the file if
 // it differs from the current one), unless the buffer is dirty.
 func TestSearchJumpToMatch(t *testing.T) {
 	m, ch1, ch2 := openTestModel(t)
@@ -913,7 +913,7 @@ func TestSearchJumpToMatch(t *testing.T) {
 	}
 }
 
-// 3.4 — :model reports and switches the session model; unknown commands give
+// :model reports and switches the session model; unknown commands give
 // feedback instead of a silent no-op.
 func TestModelCommandAndUnknown(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -937,7 +937,7 @@ func TestModelCommandAndUnknown(t *testing.T) {
 	}
 }
 
-// 3.4 — usage formatting: compact token counts + a cost estimate for known models,
+// Usage formatting: compact token counts + a cost estimate for known models,
 // and empty for no usage.
 func TestFormatUsage(t *testing.T) {
 	if got := formatUsage(llm.Usage{}, "claude-sonnet-5"); got != "" {
@@ -954,7 +954,7 @@ func TestFormatUsage(t *testing.T) {
 	}
 }
 
-// 2.2 — a plain :w must refuse to overwrite the current file when it changed on
+// A plain :w must refuse to overwrite the current file when it changed on
 // disk since load, and :w! forces the write.
 func TestExternalChangeBlocksPlainWrite(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
@@ -1116,7 +1116,7 @@ func TestSaveAsNewTargetSucceeds(t *testing.T) {
 	}
 }
 
-// 2.2 — a normal :w with no external change still saves.
+// A normal :w with no external change still saves.
 func TestSaveWithoutExternalChangeSucceeds(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
 	m = dirtyEditor(t, m)
@@ -1134,7 +1134,7 @@ func TestSaveWithoutExternalChangeSucceeds(t *testing.T) {
 	}
 }
 
-// 2.5 — a chapter added on disk after open appears when the project nav is
+// A chapter added on disk after open appears when the project nav is
 // opened (:ShowChapters / chapter.list re-reads the listing).
 func TestProjectNavRefreshesOnFocus(t *testing.T) {
 	m, _, _ := openTestModel(t)
@@ -1153,7 +1153,7 @@ func TestProjectNavRefreshesOnFocus(t *testing.T) {
 	}
 }
 
-// 2.1 — a dirty buffer flushes to a swap file on the autosave tick, and a clean
+// A dirty buffer flushes to a swap file on the autosave tick, and a clean
 // save removes it.
 func TestAutosaveSwapLifecycle(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
@@ -1178,7 +1178,7 @@ func TestAutosaveSwapLifecycle(t *testing.T) {
 	}
 }
 
-// 2.1 — a clean buffer never writes a swap file.
+// A clean buffer never writes a swap file.
 func TestAutosaveNoSwapWhenClean(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
 	update(m, autosaveTickMsg{})
@@ -1187,7 +1187,7 @@ func TestAutosaveNoSwapWhenClean(t *testing.T) {
 	}
 }
 
-// 2.1 — opening a project whose chapter has a newer swap offers recovery, and
+// Opening a project whose chapter has a newer swap offers recovery, and
 // :recover restores the unsaved content as a dirty buffer.
 func TestOpenOffersRecoveryAndRestores(t *testing.T) {
 	root, ch1, _ := newTestProject(t)
@@ -1223,7 +1223,7 @@ func TestOpenOffersRecoveryAndRestores(t *testing.T) {
 	}
 }
 
-// 2.1 — a swap older than the file is stale (superseded by a later save) and is
+// A swap older than the file is stale (superseded by a later save) and is
 // not offered for recovery.
 func TestOpenIgnoresStaleSwap(t *testing.T) {
 	root, ch1, _ := newTestProject(t)
@@ -1326,7 +1326,7 @@ func TestOpenPathFailureIsAtomic(t *testing.T) {
 	}
 }
 
-// 0.18 — Tab in insert mode indents the editor rather than cycling focus.
+// Tab in insert mode indents the editor rather than cycling focus.
 func TestTabInsertModeIndents(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = update(m, keyRunes("i")) // insert mode
@@ -1343,7 +1343,7 @@ func TestTabInsertModeIndents(t *testing.T) {
 	}
 }
 
-// 0.17 — a space is typeable in the command prompt (KeySpace path).
+// A space is typeable in the command prompt (KeySpace path).
 func TestPromptAcceptsSpace(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.setPrompt(promptCommand)
@@ -1372,7 +1372,7 @@ func TestEmptyBufferShowsGuidance(t *testing.T) {
 	}
 }
 
-// 4.1 — :replace previews a confirmation and only rewrites chapters after the
+// :replace previews a confirmation and only rewrites chapters after the
 // user accepts; the open buffer is reloaded to reflect the on-disk change.
 func TestReplaceCommandPreviewAndConfirm(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
@@ -1412,7 +1412,7 @@ func TestReplaceCommandPreviewAndConfirm(t *testing.T) {
 	}
 }
 
-// 4.1 — rejecting the :replace confirmation writes nothing.
+// Rejecting the :replace confirmation writes nothing.
 func TestReplaceCommandCancel(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
 	if err := os.WriteFile(ch1, []byte("The dragon."), 0644); err != nil {
@@ -1434,7 +1434,7 @@ func TestReplaceCommandCancel(t *testing.T) {
 	}
 }
 
-// 4.3 — Extract State proposes bible entries from a chapter, and accepting the
+// Extract State proposes bible entries from a chapter, and accepting the
 // confirmation writes the new character/location files.
 func TestExtractStateProposalsAndCreate(t *testing.T) {
 	// Fake Anthropic endpoint returning a JSON proposal array.
@@ -1486,7 +1486,7 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 	}
 }
 
-// 4.4 — a note added via :note in Visual mode persists to a sidecar and is
+// A note added via :note in Visual mode persists to a sidecar and is
 // reloaded (re-anchored) when the file is reopened; :notes lists it.
 func TestNotePersistsAndReloads(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
@@ -1546,7 +1546,7 @@ func TestNotesSidecarUsesPrivatePermissions(t *testing.T) {
 	}
 }
 
-// 4.4 / regression — ":" works from Visual mode (keeping the selection), so a
+// ":" works from Visual mode (keeping the selection), so a
 // selection command like :note runs on the live selection.
 func TestColonWorksFromVisualMode(t *testing.T) {
 	m, ch1, _ := openTestModel(t)

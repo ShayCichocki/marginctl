@@ -80,7 +80,7 @@ func stripANSI(s string) string {
 	return b.String()
 }
 
-// TestSessionRestoresLastFileAndCursor is the end-to-end promise of 5.3:
+// TestSessionRestoresLastFileAndCursor is the end-to-end promise of session restore:
 // quitting remembers the open file, cursor, and layout; reopening restores them.
 func TestSessionRestoresLastFileAndCursor(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
