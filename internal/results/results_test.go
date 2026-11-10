@@ -1,8 +1,12 @@
 package results
 
 import (
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -11,7 +15,6 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 var resultANSI = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -107,7 +110,7 @@ func TestViewSmallWidthsNoPanic(t *testing.T) {
 func TestConfirmationMessagesOwnActionID(t *testing.T) {
 	m := New()
 	m.SetSize(80, 10)
-	m.ShowAction(command.Result{Type: command.ResultConfirm, Content: "Apply?"}, 42, llmcmd.Operation{})
+	m.ShowAction(command.Result{Type: command.ResultConfirm, Content: "Apply?"}, 42, command.Operation{})
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	_ = next
 	msg := cmd().(ConfirmAcceptedMsg)
@@ -187,6 +190,34 @@ func TestStreamedAndCompletedViewsMatchAcrossResize(t *testing.T) {
 		for i, line := range strings.Split(full.View(), "\n") {
 			if got := lipgloss.Width(line); got != width {
 				t.Fatalf("width %d row %d rendered width %d", width, i, got)
+			}
+		}
+	}
+}
+
+// The results pane needs only the plain-data request identity, which lives in
+// internal/command; it must not depend on the LLM command adapter.
+func TestResultsDoesNotImportLLMCmd(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v (%d files)", err, len(files))
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasSuffix(path, "/internal/llmcmd") {
+				t.Errorf("%s imports %q: internal/results must not depend on internal/llmcmd", name, path)
 			}
 		}
 	}

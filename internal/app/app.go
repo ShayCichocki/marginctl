@@ -8,14 +8,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/config"
 	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/headerbar"
-	inputmodel "github.com/ShayCichocki/marginctl/internal/input"
 	"github.com/ShayCichocki/marginctl/internal/llm"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/outline"
 	"github.com/ShayCichocki/marginctl/internal/project"
@@ -34,21 +31,6 @@ const (
 	FocusLeftPane
 	FocusResults
 )
-
-// selectionEditCommands maps each selection-based LLM edit command to its
-// loading-status text and prompt builder. All are dispatched through
-// llmcmd.ExecuteSelectionEdit, so adding a writing command here (plus its
-// registration + prompt in internal/llm) is all it takes to wire a new one.
-var selectionEditCommands = map[string]struct {
-	status string
-	prompt llmcmd.PromptFunc
-}{
-	"llm.tighten":        {"Analyzing text", llm.TightenParagraphPrompt},
-	"llm.show-dont-tell": {"Rewriting (show, don't tell)", llm.ShowDontTellPrompt},
-	"llm.dialogue":       {"Polishing dialogue", llm.PolishDialoguePrompt},
-	"llm.expand":         {"Expanding prose", llm.ExpandProsePrompt},
-	"llm.rewrite-voice":  {"Rewriting in voice", llm.RewriteInVoicePrompt},
-}
 
 type LeftPaneMode int
 
@@ -72,9 +54,8 @@ type Model struct {
 	persistence persistenceCoordinator
 	styles      theme.Styles
 
-	// Results pane and the command registry (":"-command dispatch)
-	results  results.Model
-	registry *command.Registry
+	// Results pane
+	results results.Model
 
 	focus                  Focus
 	leftPaneMode           LeftPaneMode
@@ -111,38 +92,8 @@ type Model struct {
 	pendingAction *PendingAction
 	nextActionID  uint64
 
-	commandBuffer string
-	// Tab-completion state for the ":" prompt: the candidate verbs matching the
-	// typed prefix, the currently-selected index, and whether a cycle is active
-	// (reset on any buffer edit so the next Tab recomputes from the new prefix).
-	completionMatches []string
-	completionIdx     int
-	completionActive  bool
-	searchBuffer      string
-	chapterName       string
-	stateType         state.StateType
-	stateCategory     string
-	stateName         string
-	categoryName      string
-	llmLoading        bool
-	// llmStatus is the short base label for the in-flight request (e.g.
-	// "Checking continuity"); the animated spinner + elapsed time + cancel hint
-	// are composed around it in llmStatusLine().
-	llmStatus  string
-	llmStart   time.Time
-	llmSpinner int
-	// streamBuf accumulates a streaming text result (continuity/summarize) as
-	// deltas arrive; the results pane re-renders it on each token. streamCh is the
-	// live event channel the delta handler re-subscribes to (nil when idle).
-	streamBuf string
-	streamCh  <-chan llm.StreamEvent
-	// llmCancel aborts the in-flight LLM request (nil when none is running).
-	// llmReqID is a monotonic dispatch counter: it stamps each request's
-	// ResponseMsg and is bumped on cancellation so a late/aborted response can
-	// be identified and dropped.
-	llmCancel    context.CancelFunc
-	llmReqID     int
-	llmOperation llmcmd.Operation
+	// llmReq is the state of the one in-flight (or last) LLM request.
+	llmReq llmRequest
 
 	// pendingResultsFocus / pendingPaneFocus record that a pane holds content the
 	// user should act on but the terminal was too narrow to render it, so focus was
@@ -155,20 +106,6 @@ type Model struct {
 	// none). It only counts while the pane still shows that review (see
 	// reviewingProposal), so a replaced pane can never resurrect the list.
 	proposalReviewN int
-
-	// commandFromResults records that the ":" prompt was opened from the results
-	// pane, where only proposal commands and :w/:q are accepted.
-	commandFromResults bool
-
-	// Path input for project commands
-	pathInputMode string // "new" or "open"
-	pathBuffer    string
-
-	// Interactive LLM provider setup (:setup / first run). setupStep walks
-	// provider → API key; the key is masked in the view.
-	setupStep     int
-	setupProvider string
-	setupBuffer   string
 
 	// Interactive OAuth/device auth connection (:connect openai). The state
 	// machine mirrors setup while long-running auth work runs through tea.Cmds.
@@ -189,12 +126,12 @@ type Model struct {
 	//     A notice set while a prompt row is showing (other than by that
 	//     prompt's own key handling) moves to deferredNotices.
 	//   - notifications: the persistent, typed notification queue.
-	notice         string
-	noticeIsErr    bool
-	notifications  notification.Model
-	prompt         inputmodel.Model
-	commandHistory []string
-	promptState    promptKind
+	notice        string
+	noticeIsErr   bool
+	notifications notification.Model
+	// prompt is the bottom-line prompt: the open prompt's kind, its text (owned
+	// by prompt.input alone), and the context its handler needs.
+	prompt bottomPrompt
 	// promptMainView is the pane frame reused while a prompt is open.
 	// promptMainValid is true only while nothing but prompt editing has been
 	// handled since View stored it; Update clears it for every other message.
@@ -222,18 +159,12 @@ type outlineParsedMsg struct {
 const outlineDebounce = 75 * time.Millisecond
 
 func New() Model {
-	registry := command.NewRegistry()
-	registry.RegisterDefaults()
-
 	cfg, cfgErr := config.Load()
 
 	styles := theme.NewStyles(paletteFromConfig(cfg.Theme))
 
 	// Create LLM client
 	llmClient := llm.NewClient(cfg.LLM)
-
-	// Register LLM commands
-	llmcmd.RegisterCommands(registry, llmClient)
 
 	// Surface config problems on the bottom bar at startup (rendered until the
 	// first keystroke) rather than swallowing them: a parse error or an unknown
@@ -261,7 +192,6 @@ func New() Model {
 		statusbar:       statusbar.New(),
 		project:         project.New(),
 		results:         results.New(),
-		registry:        registry,
 		config:          cfg,
 		llmClient:       llmClient,
 		styles:          styles,

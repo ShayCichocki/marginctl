@@ -14,22 +14,22 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/results"
 )
 
-func operationFor(m Model, id int, kind string) llmcmd.Operation {
-	return llmcmd.Operation{RequestID: id, Kind: kind, ProjectRoot: m.project.Root,
+func operationFor(m Model, id int, binding command.Binding) command.Operation {
+	return command.Operation{RequestID: id, Binding: binding, ProjectRoot: m.project.Root,
 		SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen,
 		Provider: m.llmClient.Provider(), Model: m.llmClient.Model()}
 }
 
 func TestDelayedProjectScopedResultsCannotCrossProjects(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	op := operationFor(m, 1, "llm.extract-state")
-	m.llmReqID = 1
+	op := operationFor(m, 1, command.BindSource)
+	m.llmReq.id = 1
 	rootB, _, _ := newTestProject(t)
 	if err := m.OpenPath(rootB); err != nil {
 		t.Fatal(err)
 	}
 
-	m = update(m, llmcmd.ResponseMsg{ReqID: 1, Operation: op, Result: command.Result{
+	m = update(m, llmcmd.ResponseMsg{Operation: op, Result: command.Result{
 		Type: command.ResultStateProposals, StateProposals: []command.StateProposal{{Category: "characters", Name: "Late"}},
 	}})
 	if m.pendingAction != nil || m.results.HasPendingProposal() {
@@ -50,9 +50,10 @@ func TestVoiceGuideTargetFingerprintRevalidatedOnAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op := operationFor(m, 1, "llm.voice-guide")
-	op.Target, op.TargetFingerprint = target, fp
-	m.llmReqID = 1
+	op := operationFor(m, 1, command.BindSource)
+	op.Target = target
+	m.llmReq.id = 1
+	m.llmReq.targetFingerprint = fp
 	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, ProposedText: "generated"})
 	id := m.pendingAction.ID
 	if err := os.WriteFile(target, []byte("external"), 0644); err != nil {
@@ -107,9 +108,9 @@ func TestPartialStreamFailureAndCancellationRemainVisibleNonActionable(t *testin
 			m, _, _ := openTestModel(t)
 			m.width, m.height = 120, 30
 			m.updateLayout()
-			op := operationFor(m, 1, "llm.summarize")
-			m.llmReqID, m.llmLoading, m.streamBuf = 1, true, "partial text"
-			m.results.StreamText(m.streamBuf)
+			op := operationFor(m, 1, command.BindSource)
+			m.llmReq.id, m.llmReq.loading, m.llmReq.streamBuf = 1, true, "partial text"
+			m.results.StreamText(m.llmReq.streamBuf)
 			m = update(m, streamEndMsg{operation: op, err: tc.err})
 			view := strings.Join(strings.Fields(m.results.View()), " ")
 			if !strings.Contains(view, "partial text") || !strings.Contains(view, tc.want) {

@@ -33,6 +33,19 @@ func sizedModel(t *testing.T) Model {
 
 func noopLLM(context.Context) tea.Cmd { return func() tea.Msg { return nil } }
 
+// llmDef returns the LLM command definition with the given ID, so a test can
+// start a request exactly as the command itself would.
+func llmDef(t *testing.T, id string) *llmcmd.Command {
+	t.Helper()
+	for _, d := range llmcmd.Commands() {
+		if d.ID == id {
+			return &d
+		}
+	}
+	t.Fatalf("%s is not an LLM command", id)
+	return nil
+}
+
 func typeKeys(m Model, s string) Model {
 	for _, r := range s {
 		m = update(m, keyRunes(string(r)))
@@ -77,11 +90,11 @@ func TestPromptRowShownOverUnacknowledgedNotification(t *testing.T) {
 
 func TestAsyncNoticeDeferredWhilePromptOpen(t *testing.T) {
 	m := sizedModel(t)
-	_ = m.startLLM("Generating voice guide", "llm.voice-guide", noopLLM)
-	op := m.llmOperation
+	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
+	op := m.llmReq.operation
 	m = update(m, keyRunes(":"))
 	m = update(m, keyRunes("w"))
-	m = update(m, llmcmd.ResponseMsg{CommandID: "llm.voice-guide", ReqID: op.RequestID, Operation: op,
+	m = update(m, llmcmd.ResponseMsg{Operation: op,
 		Usage:  llm.Usage{InputTokens: 1200, OutputTokens: 300},
 		Result: command.Result{Type: command.ResultVoiceGuide, ProposedText: "guide"}})
 	if got := lastRow(m.View()); !strings.HasPrefix(got, ":w") || strings.Contains(got, "1.2k in") {
@@ -139,7 +152,7 @@ func TestEveryPromptKindOwnsBottomRow(t *testing.T) {
 		{"category", func(m Model) Model { return update(m, statenav.CategoryCreateMsg{}) }, true, "New category: ab"},
 		{"path", func(m Model) Model {
 			m.setPrompt(promptPath)
-			m.pathInputMode = "open"
+			m.prompt.path = pathPrompt{purpose: pathOpen}
 			return m
 		}, true, "Open path: ab"},
 		{"setup", func(m Model) Model {
@@ -250,7 +263,7 @@ func TestBottomRowNeverWraps(t *testing.T) {
 		}
 	}
 	m = update(m, keyRunes(":"))
-	m.commandBuffer = long
+	m.prompt.input.SetValue(long)
 	check("long command")
 	m = noMatchSearch(m, long)
 	check("long deferred notice")
@@ -265,9 +278,9 @@ func TestBottomRowNeverWraps(t *testing.T) {
 // must not erase that feedback.
 func TestAsyncNoticeKeepsPromptFeedback(t *testing.T) {
 	m := sizedModel(t)
-	_ = m.startLLM("Working", "llm.summarize", noopLLM)
-	op := m.llmOperation
-	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
+	op := m.llmReq.operation
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	m.setPrompt(promptSetup)
 	m = update(m, tea.KeyMsg{Type: tea.KeyEnter}) // empty provider choice
 	if got := lastRow(m.View()); !strings.Contains(got, "Choose a provider") {

@@ -47,14 +47,25 @@ sidecars, sessions, config, auth, and project scaffolding.
 - **`LeftPaneMode`** (`PaneModeOutline`, `PaneModeProject`, `PaneModeState`) selects what the
   left pane shows.
 - `promptKind`, `PendingAction`, recovery state, connection state, and LLM operation envelopes
-  are tagged states. All bottom-line prompts share `internal/input`. While a prompt row is
+  are tagged states. All bottom-line prompts share `internal/input`. The open prompt's text,
+  cursor, and the `:` history live only in `Model.prompt.input` (`bottomPrompt` in
+  `prompts.go`); prompt rows draw a copy of it, so rendering never writes prompt state, and
+  only the `:` prompt recalls history. While a prompt row is
   showing (including the connect wait rows), the bottom bar shows only that prompt. Feedback the
   prompt gives about its own input is drawn beside the input. Notices set meanwhile by anything
   else are queued and shown, one per keystroke, after it closes. `View` reuses the pane frame
   while a prompt is open; `Update` invalidates it for any message other than a prompt edit.
-- Registered commands receive an immutable `command.Context` snapshot and return typed intents.
-  Only the root model executes side effects. LLM calls and slow file work run as `tea.Cmd`s and
-  carry immutable project and file generations back to `Update`.
+- Every `:` verb is defined exactly once: a row of the `builtinCommands` table
+  (`internal/app/commands.go`), a `command.Command` registered by `RegisterDefaults`
+  (synchronous; its `Execute` receives an immutable `command.Context` snapshot and returns a typed
+  intent), or an `llmcmd.Command` from `llmcmd.Commands()` (status text, `Binding`,
+  project-relative `Target`, and a runner that receives the live client at dispatch).
+  `internal/app` indexes all three once, in `colon.go` (`verbIndex`), for dispatch, completion,
+  and `:help`. Only the root model executes side effects. LLM calls and slow file work run as
+  `tea.Cmd`s and carry immutable project and file generations back to `Update`. An LLM request,
+  its result, and its accept message carry one `command.Operation` (request id, project, source
+  file, buffer revision); the target's fingerprint stays in the app's `llmRequest` state, which
+  also holds the loading flag, status, spinner, stream buffer and channel, and cancel function.
 
 **Sub-models.** Each pane package exposes a Bubbletea-style `Model` with
 `Update(tea.Msg) (Model, tea.Cmd)`, `View() string`, `Focus()`/`Blur()`, and `SetSize(w, h)`.
@@ -64,10 +75,10 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
 | Package | Role |
 |---|---|
 | `editor` | Modal buffer (Normal/Insert/Visual), soft wrap, Markdown-tinted rendering, cursor and scroll, clipboard. |
-| `command` | Command `Registry` and `Context`; `RegisterDefaults` registers built-in commands. |
+| `command` | Leaf package (standard library only): the `Registry` of synchronous named commands (`Info`: ID, verb, hidden aliases, help name, text, and category; plus `Execute`), the `Context` snapshot, typed intents and results, and the plain-data `Binding` and `Operation` (the request identity). `RegisterDefaults` registers the non-LLM commands. |
 | `results` | Review pane with a fixed header and footer, streaming reports, confirmations, and word-aware diffs. |
 | `llm` | Hand-rolled HTTP client for `anthropic`, `openai`, `vercel`, and `chatgpt`; prompts; streaming. No vendor SDK. Never imports `command`. |
-| `llmcmd` | Adapter that registers LLM commands into `command.Registry`: `command.Result` builders, `ResponseMsg`/`StreamStartMsg`/`Operation`, state-proposal parsing, async runners. Imports `llm` and `command`. |
+| `llmcmd` | Owns the LLM commands: `Commands()` returns each definition (`command.Info`, status text, `Binding`, `Target`, runner); `command.Result` builders, `ResponseMsg`/`StreamStartMsg`, state-proposal parsing, async runners. Imports `llm` and `command`. |
 | `auth` | ChatGPT OAuth (browser and device-code flows), token store, and provider activation. |
 | `config` | Loads `config.toml` plus environment overrides; surgical `[llm]` saves (`tomledit.go`). |
 | `session` | Per-project last file, cursor, and layout in `sessions.json` next to the config file. Restored on `OpenPath`, saved on an intentional quit. |
@@ -87,9 +98,16 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   by value through `Update`.
 - Panes never reach into `app`; they emit messages.
 - Keep `README.md` accurate when you change user-visible keys, commands, or configuration.
-  `:help` (`internal/app/help.go`) has a hand-maintained static section followed by lists
-  generated from `colonAliases` and the registry; update the static section when you add a
-  builtin `:` verb or key.
+  `:help` (`internal/app/help.go`) has a hand-maintained static section for keys and
+  explanations. Each `builtinCommands` row carries its own `help` lines, which `:help` prints in
+  table order under ": commands" (a few static lines in `helpAfterVerb` sit between rows),
+  followed by lists generated from the named commands in `verbIndex` (each `Verb` with its
+  `Name`, then every command by `Category`). Update the static section when you add a key; a new
+  builtin verb needs only its row, and some builtin row's `help` must name it. A `:help` line
+  that names several verbs sits on the row of the first one, and the other rows carry empty
+  `help`. `TestHelpListsExactlyTheReachableCommands` and `TestEveryBuiltinVerbIsNamedInRowHelp`
+  fail when they drift, and `TestHelpCommandsSectionKeepsItsWording` pins the section text, so
+  changing it means updating that test on purpose.
 
 ## Integrity invariants
 
@@ -133,6 +151,8 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   while the request ran and are labeled as reflecting an earlier revision; once on screen, they
   are bound to the revision at which they were shown. Writes they lead to keep every
   target-fingerprint, containment, and pending-action check. Never weaken those checks.
+  `stillCurrent` (`pending.go`) is the one function that applies these rules, to arriving
+  results and to accepts.
 - Navigator motion only moves the selection. Files load on `Enter` and must preserve a dirty
   active buffer.
 
@@ -164,18 +184,24 @@ Chapter display titles use the same rule through `internal/mdtitle`. The navigat
 
 ## `:` command prompt
 
-`handleCommandInput` (`prompts.go`) calls `executeCommand`, which dispatches through the
-`builtinCommands` table in `internal/app/commands.go`. Related verbs share a handler that
-receives the verb. Registry commands are exposed as PascalCase verbs through `colonAliases` in
-`internal/app/colon.go` (verb to registry ID, run by `executeRegisteredCommandCmd`).
-`hiddenColonAliases` holds back-compat verbs (`:words`, `:compile`) that dispatch but never
-complete.
+`handleCommandInput` (`prompts.go`) calls `executeCommand` (`commands.go`), which looks the verb
+up in `verbIndex` (`colon.go`) and nowhere else. `init` builds that index from three kinds of
+definition and fails on a verb defined twice: rows of the `builtinCommands` table (app-side
+verbs; related verbs share a handler that receives the verb, and `fromResults` marks the rows
+allowed at the prompt opened from the results pane, and `help` is the row's `:help` text, possibly empty), the registry commands from
+`command.RegisterDefaults`, and the LLM commands from `llmcmd.Commands()`. A registry or LLM
+command carries its PascalCase `Verb`; registry commands run through `runRegistryCommand` and
+LLM commands through `runLLMCommand`, which passes the live client to the definition's runner.
+`command` stays a leaf package; `llmcmd` owns everything LLM-specific about a command. Registry
+`Aliases` (`:words`, `:compile`) dispatch but never complete and are not listed by `:help`.
 
 `colon.go` is the single completion source (`allColonVerbs`, `matchColonPrefix`).
-`builtinColonVerbs` is derived from the table, so adding a row both dispatches and completes
-the verb. `completeCommand` cycles matches on `Tab`/`Shift+Tab`, resets whenever the buffer
+`allColonVerbs` is the index's completable verbs (every table verb and every registry and LLM
+`Verb`), so adding a row or a definition both dispatches and completes the verb.
+`completeCommand` cycles matches on `Tab`/`Shift+Tab`, resets whenever the buffer
 text changes (including deletes and history recall), and never completes inside an argument.
-`commandBarView` renders a dim bracketed candidate hint.
+`commandBarView` renders a dim bracketed candidate hint. Up/Down recall history only in the `:`
+prompt.
 
 ## Configuration internals
 

@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/llm"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
@@ -14,10 +15,10 @@ func TestContinuityPrefixThenDeltaKeepsPrefix(t *testing.T) {
 	isolateAppEnv(t)
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
-	m.llmLoading, m.llmReqID = true, 1
-	op := llmcmd.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
+	m.llmReq.loading, m.llmReq.id = true, 1
+	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	prefix := "Budget note: " + strings.Repeat("this prefix is long enough to wrap in a narrow pane ", 4) + "\nsecond prefix line\n\n"
-	m = update(m, llmcmd.StreamStartMsg{ReqID: 1, Operation: op, Prefix: prefix, Ch: make(chan llm.StreamEvent)})
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Prefix: prefix, Ch: make(chan llm.StreamEvent)})
 	m = update(m, streamDeltaMsg{operation: op, text: "first delta"})
 	v := m.results.View()
 	for _, want := range []string{"Budget note:", "second prefix line", "first delta"} {
@@ -55,7 +56,7 @@ func TestQOnStreamingPaneCancelsLikeEsc(t *testing.T) {
 	m.focus = FocusResults
 	m.editor.Blur()
 	m = key(m, "q")
-	if m.llmLoading || m.llmCancel != nil {
+	if m.llmReq.loading || m.llmReq.cancel != nil {
 		t.Fatal("q did not cancel the stream")
 	}
 	if m.notice != "LLM request cancelled" {

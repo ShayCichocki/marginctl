@@ -6,7 +6,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 func TestResponsiveLayoutInvariants(t *testing.T) {
@@ -40,9 +39,10 @@ func TestLayoutReclaimsResultsPaneOnAcceptReject(t *testing.T) {
 		m, _, _ := openTestModel(t)
 		m = update(m, tea.WindowSizeMsg{Width: 160, Height: 40})
 		m.editor.SetContent("The quick brown fox")
-		m.setPendingAction(pendingLLMResult, llmcmd.Operation{}, command.Result{
+		m.llmReq.id = 1
+		m.setPendingAction(pendingLLMResult, operationFor(m, 1, command.BindRevision), command.Result{
 			Type: command.ResultDiff, OriginalText: "quick", ProposedText: "slow",
-			EndCol: 8, StartCol: 4, File: m.project.CurrentFile, BufferGen: m.bufferGen,
+			EndCol: 8, StartCol: 4,
 		})
 		m.focus = FocusResults
 		m.editor.Blur()

@@ -12,7 +12,6 @@ import (
 
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/state"
 )
 
@@ -82,7 +81,7 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 	}
 	// Every remaining verb writes state files: the extraction must still match
 	// the live buffer/project/request identity.
-	if !m.operationCurrent(m.pendingAction.Operation, true) {
+	if !m.stillCurrent(m.pendingAction.Operation, deciding) {
 		// Close the pane too: a stale list must not keep advertising "y apply all".
 		m.setResultsVisible(false)
 		m.setErrorNotice("Stale result: the proposals no longer match the current buffer; re-run the extraction")
@@ -276,8 +275,8 @@ func (t skipTally) String() string {
 // dropped up front (and counted) so "Apply" never claims to do something that
 // cannot happen. parseSkipped is the number of malformed proposals the parser
 // already dropped. Nothing is skipped silently.
-func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped int, op llmcmd.Operation) (tea.Model, tea.Cmd) {
-	if !m.resultCurrent(op) || m.state == nil {
+func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped int, op command.Operation) (tea.Model, tea.Cmd) {
+	if !m.stillCurrent(op, arriving) || m.state == nil {
 		return m, nil
 	}
 	shown := m.presented(op)
@@ -326,7 +325,7 @@ func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped i
 
 // applyStateProposals writes the confirmed bible entries and refreshes the nav.
 func (m *Model) applyStateProposals(id uint64) (tea.Model, tea.Cmd) {
-	if m.pendingAction == nil || m.pendingAction.ID != id || m.pendingAction.Kind != pendingStateProposals || !m.operationCurrent(m.pendingAction.Operation, true) {
+	if m.pendingAction == nil || m.pendingAction.ID != id || m.pendingAction.Kind != pendingStateProposals || !m.stillCurrent(m.pendingAction.Operation, deciding) {
 		return m, nil
 	}
 	props := m.pendingAction.Proposals

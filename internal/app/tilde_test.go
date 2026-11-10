@@ -14,7 +14,7 @@ func TestNewProjectPromptExpandsTilde(t *testing.T) {
 	t.Chdir(wd)
 
 	m := New()
-	m = openPathPrompt(m, "new")
+	m = openPathPrompt(m, pathPrompt{purpose: pathNewProject})
 	m = typeText(m, "~/novel")
 	m = pressEnter(m)
 	if m.err != nil {

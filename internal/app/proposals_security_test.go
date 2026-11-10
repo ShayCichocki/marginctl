@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 func armProposals(t *testing.T, m *Model, props ...command.StateProposal) uint64 {
@@ -16,9 +15,9 @@ func armProposals(t *testing.T, m *Model, props ...command.StateProposal) uint64
 	if m.state == nil {
 		t.Fatal("test model has no state manager")
 	}
-	m.llmReqID = 7
+	m.llmReq.id = 7
 	m.nextActionID++
-	op := llmcmd.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Kind: "llm.extract-state"}
+	op := command.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Binding: command.BindSource}
 	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: props}
 	return m.nextActionID
 }

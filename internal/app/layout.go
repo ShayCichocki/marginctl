@@ -2,7 +2,6 @@ package app
 
 import (
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 const (
@@ -94,12 +93,12 @@ func (m *Model) toggleDistractionFree() {
 }
 
 func (m *Model) showResult(result command.Result) {
-	m.showResultAction(result, 0, llmcmd.Operation{})
+	m.showResultAction(result, 0, command.Operation{})
 }
 
 // showResultAction is showResult for a display bound to an operation, so the
 // pane takes part in the stale/invalidate paths.
-func (m *Model) showResultAction(result command.Result, id uint64, op llmcmd.Operation) {
+func (m *Model) showResultAction(result command.Result, id uint64, op command.Operation) {
 	m.pendingPaneFocus = false
 	m.results.ShowAction(result, id, op)
 	m.focus = FocusResults
@@ -110,15 +109,15 @@ func (m *Model) showResultAction(result command.Result, id uint64, op llmcmd.Ope
 	}
 }
 
-func (m *Model) showPane(mode string) {
+func (m *Model) showPane(pane command.Pane) {
 	m.pendingResultsFocus = false
 	m.leftPaneVisible, m.distractionFree = true, false
-	switch mode {
-	case "project":
+	switch pane {
+	case command.PaneProject:
 		m.refreshProjectNav()
 		m.leftPaneMode = PaneModeProject
 		m.projectnav.Focus()
-	case "state":
+	case command.PaneState:
 		m.refreshStateNav()
 		m.leftPaneMode = PaneModeState
 		m.statenav.Focus()

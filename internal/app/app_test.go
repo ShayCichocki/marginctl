@@ -228,20 +228,21 @@ func TestCleanQuitViaColonPrompt(t *testing.T) {
 func TestApplyDiffIsCharacterPrecise(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.editor.SetContent("The quick brown fox")
-	m.setPendingAction(pendingLLMResult, llmcmd.Operation{}, command.Result{Type: command.ResultDiff})
+	m.llmReq.id = 1
+	op := operationFor(m, 1, command.BindRevision)
+	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff})
 
 	// Select "quick" (cols 4..8 on line 0) and accept a replacement. The diff
 	// carries the identity of the buffer it was computed against.
 	m = update(m, results.DiffAcceptedMsg{
 		ActionID:     m.pendingAction.ID,
+		Operation:    op,
 		OriginalText: "quick",
 		ProposedText: "slow",
 		StartLine:    0,
 		EndLine:      0,
 		StartCol:     4,
 		EndCol:       8,
-		File:         m.project.CurrentFile,
-		BufferGen:    m.bufferGen,
 	})
 
 	if got, want := m.editor.Content(), "The slow brown fox"; got != want {
@@ -253,21 +254,22 @@ func TestApplyDiffIsCharacterPrecise(t *testing.T) {
 func TestApplyDiffStaysDirty(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.editor.SetContent("The quick brown fox")
-	m.setPendingAction(pendingLLMResult, llmcmd.Operation{}, command.Result{Type: command.ResultDiff})
+	m.llmReq.id = 1
+	op := operationFor(m, 1, command.BindRevision)
+	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff})
 	if m.editor.Dirty {
 		t.Fatal("buffer should be clean before applying the diff")
 	}
 
 	m = update(m, results.DiffAcceptedMsg{
 		ActionID:     m.pendingAction.ID,
+		Operation:    op,
 		OriginalText: "quick",
 		ProposedText: "slow",
 		StartLine:    0,
 		EndLine:      0,
 		StartCol:     4,
 		EndCol:       8,
-		File:         m.project.CurrentFile,
-		BufferGen:    m.bufferGen,
 	})
 
 	if !m.editor.Dirty {
@@ -354,8 +356,8 @@ func TestWriteUnnamedBufferOpensPrompt(t *testing.T) {
 	if isQuit(cmd) {
 		t.Fatal(":w must not quit")
 	}
-	if m.activePrompt() != promptPath || m.pathInputMode != "save" {
-		t.Fatalf("expected save-as prompt, got prompt=%v mode=%q", m.activePrompt(), m.pathInputMode)
+	if m.activePrompt() != promptPath || m.prompt.path != (pathPrompt{purpose: pathSaveAs}) {
+		t.Fatalf("expected save-as prompt, got prompt=%v path=%+v", m.activePrompt(), m.prompt.path)
 	}
 }
 
@@ -368,10 +370,10 @@ func TestForcedWriteUnnamedBufferPromptOverwritesExistingTarget(t *testing.T) {
 	m := dirtyEditor(t, New())
 	want := m.editor.Content()
 	m.executeCommand("w!")
-	if m.activePrompt() != promptPath || m.pathInputMode != "saveforce" {
-		t.Fatalf("forced prompt mode = %q", m.pathInputMode)
+	if m.activePrompt() != promptPath || m.prompt.path != (pathPrompt{purpose: pathSaveAs, force: true}) {
+		t.Fatalf("forced prompt path = %+v", m.prompt.path)
 	}
-	m.pathBuffer = target
+	m.prompt.input.SetValue(target)
 	if _, cmd := m.handlePathInput(tea.KeyMsg{Type: tea.KeyEnter}); isQuit(cmd) {
 		t.Fatal(":w! must not quit")
 	}
@@ -391,8 +393,8 @@ func TestWriteQuitUnnamedBufferPromptsThenSaves(t *testing.T) {
 	if isQuit(cmd) {
 		t.Fatal(":wq on an unnamed buffer must not quit before a path is given")
 	}
-	if m.activePrompt() != promptPath || m.pathInputMode != "savequit" {
-		t.Fatalf("expected savequit prompt, got prompt=%v mode=%q", m.activePrompt(), m.pathInputMode)
+	if m.activePrompt() != promptPath || m.prompt.path != (pathPrompt{purpose: pathSaveAs, quit: true}) {
+		t.Fatalf("expected savequit prompt, got prompt=%v path=%+v", m.activePrompt(), m.prompt.path)
 	}
 
 	path := filepath.Join(dir, "out.md")
@@ -401,7 +403,7 @@ func TestWriteQuitUnnamedBufferPromptsThenSaves(t *testing.T) {
 		t.Fatalf("canonicalize save directory: %v", err)
 	}
 	wantPath = filepath.Join(wantPath, "out.md")
-	m.pathBuffer = path
+	m.prompt.input.SetValue(path)
 	_, cmd = m.handlePathInput(tea.KeyMsg{Type: tea.KeyEnter})
 	if !isQuit(cmd) {
 		t.Fatal("expected quit after a successful save-as via :wq")
@@ -455,19 +457,20 @@ func TestStaleDiffAfterFileSwitchDiscarded(t *testing.T) {
 	m, _, ch2 := openTestModel(t)
 
 	// Capture the identity of ch1's buffer, then switch to ch2.
+	m.llmReq.id = 1
+	op := operationFor(m, 1, command.BindRevision)
 	staleDiff := results.DiffAcceptedMsg{
 		ActionID:     1,
+		Operation:    op,
 		OriginalText: "Hello",
 		ProposedText: "GOODBYE",
 		StartLine:    2,
 		EndLine:      2,
 		StartCol:     0,
 		EndCol:       4,
-		File:         m.project.CurrentFile,
-		BufferGen:    m.bufferGen,
 	}
 	m.nextActionID = 1
-	m.pendingAction = &PendingAction{ID: 1, Kind: pendingLLMResult}
+	m.pendingAction = &PendingAction{ID: 1, Kind: pendingLLMResult, Operation: op}
 	var cmd tea.Cmd
 	m, cmd = updateCmd(m, projectnav.ChapterSelectedMsg{Path: ch2})
 	m = update(m, cmd())
@@ -486,19 +489,20 @@ func TestStaleDiffAfterFileSwitchDiscarded(t *testing.T) {
 // 0.13 — a diff whose buffer was edited (same file) mid-review is discarded.
 func TestStaleDiffAfterEditDiscarded(t *testing.T) {
 	m, _, _ := openTestModel(t)
+	m.llmReq.id = 1
+	op := operationFor(m, 1, command.BindRevision)
 	staleDiff := results.DiffAcceptedMsg{
 		ActionID:     1,
+		Operation:    op,
 		OriginalText: "Hello",
 		ProposedText: "GOODBYE",
 		StartLine:    2,
 		EndLine:      2,
 		StartCol:     0,
 		EndCol:       4,
-		File:         m.project.CurrentFile,
-		BufferGen:    m.bufferGen,
 	}
 	m.nextActionID = 1
-	m.pendingAction = &PendingAction{ID: 1, Kind: pendingLLMResult}
+	m.pendingAction = &PendingAction{ID: 1, Kind: pendingLLMResult, Operation: op}
 
 	// Edit the buffer (bumps bufferGen) before accepting.
 	m = dirtyEditor(t, m)
@@ -517,10 +521,10 @@ func TestStaleDiffAfterEditDiscarded(t *testing.T) {
 // flight) is dropped instead of being shown.
 func TestStaleDiffResponseDiscarded(t *testing.T) {
 	m, _, ch2 := openTestModel(t)
+	m.llmReq.id = 1
+	m.llmReq.loading = true
 	resp := llmcmd.ResponseMsg{
-		CommandID: "llm.tighten",
-		File:      m.project.CurrentFile,
-		BufferGen: m.bufferGen,
+		Operation: operationFor(m, 1, command.BindRevision),
 		Result: command.Result{
 			Type:         command.ResultDiff,
 			OriginalText: "Hello",
@@ -529,12 +533,15 @@ func TestStaleDiffResponseDiscarded(t *testing.T) {
 			EndLine:      2,
 			StartCol:     0,
 			EndCol:       4,
-			File:         m.project.CurrentFile,
-			BufferGen:    m.bufferGen,
 		},
 	}
 
-	m = update(m, projectnav.ChapterSelectedMsg{Path: ch2})
+	var cmd tea.Cmd
+	m, cmd = updateCmd(m, projectnav.ChapterSelectedMsg{Path: ch2})
+	m = update(m, cmd())
+	if m.project.CurrentFile != ch2 {
+		t.Fatalf("current file = %q, want the switched chapter %q", m.project.CurrentFile, ch2)
+	}
 	m = update(m, resp)
 
 	if m.results.Visible() {
@@ -553,8 +560,9 @@ func TestVoiceGuideAcceptWritesFile(t *testing.T) {
 
 	target := filepath.Join(m.project.Root, "state", "style", "voice.md")
 	fp, _ := fsutil.FileFingerprint(target)
-	op := llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: target, TargetFingerprint: fp}
-	m.llmReqID = 1
+	op := command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: target}
+	m.llmReq.id = 1
+	m.llmReq.targetFingerprint = fp
 	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide})
 	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "# Voice\n\nTerse.\n"})
 
@@ -571,11 +579,9 @@ func TestVoiceGuideAcceptWritesFile(t *testing.T) {
 // rejection must not write anything.
 func TestVoiceGuideResponseShownForReview(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmReqID = 1
+	m.llmReq.id = 1
 	m = update(m, llmcmd.ResponseMsg{
-		CommandID: "llm.voice-guide",
-		ReqID:     1,
-		Operation: llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
+		Operation: command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
 		Result: command.Result{
 			Type:         command.ResultVoiceGuide,
 			ProposedText: "# Voice\n\nProposed.\n",
@@ -593,36 +599,37 @@ func TestLLMCancelOnEsc(t *testing.T) {
 	m, _, _ := openTestModel(t)
 
 	cancelled := false
-	m.llmLoading = true
-	m.llmStatus = "Analyzing text... (esc to cancel)"
-	m.llmReqID = 1
-	m.llmCancel = func() { cancelled = true }
+	m.llmReq.loading = true
+	m.llmReq.status = "Analyzing text... (esc to cancel)"
+	m.llmReq.id = 1
+	m.llmReq.cancel = func() { cancelled = true }
 
 	m = update(m, tea.KeyMsg{Type: tea.KeyEsc})
 
 	if !cancelled {
 		t.Fatal("Esc should have invoked the cancel func")
 	}
-	if m.llmLoading {
+	if m.llmReq.loading {
 		t.Fatal("loading flag should be cleared after cancel")
 	}
-	if m.llmReqID != 2 {
-		t.Fatalf("llmReqID = %d, want 2 (bumped to invalidate the in-flight response)", m.llmReqID)
+	if m.llmReq.id != 2 {
+		t.Fatalf("request id = %d, want 2 (bumped to invalidate the in-flight response)", m.llmReq.id)
 	}
 	if m.notice == "" {
 		t.Fatal("expected a cancellation notice")
 	}
 }
 
-// 3.1 — a response from a cancelled/superseded request (stale ReqID) is dropped
+// 3.1 — a response from a cancelled/superseded request (stale request id) is dropped
 // rather than shown, even for non-diff results.
-func TestLLMStaleResponseByReqIDDropped(t *testing.T) {
+func TestLLMStaleResponseByRequestIDDropped(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmReqID = 2 // current dispatch is #2 (e.g. after a cancel bumped it)
+	m.llmReq.id = 2 // current dispatch is #2 (e.g. after a cancel bumped it)
 
+	// From the cancelled request #1; every other part of its identity is current,
+	// so only the request id marks it stale.
 	m = update(m, llmcmd.ResponseMsg{
-		CommandID: "llm.continuity",
-		ReqID:     1, // from the cancelled request #1
+		Operation: operationFor(m, 1, command.BindSource),
 		Result: command.Result{
 			Type:    command.ResultText,
 			Content: "continuity report",
@@ -630,7 +637,7 @@ func TestLLMStaleResponseByReqIDDropped(t *testing.T) {
 	})
 
 	if m.results.Visible() {
-		t.Fatal("a response with a stale ReqID must not be shown")
+		t.Fatal("a response with a stale request id must not be shown")
 	}
 }
 
@@ -640,14 +647,12 @@ func TestLLMReconnectErrorShownInResultsPane(t *testing.T) {
 	m.width = 1000
 	m.height = 30
 	m.updateLayout()
-	m.llmReqID = 1
-	m.llmLoading = true
+	m.llmReq.id = 1
+	m.llmReq.loading = true
 
 	// When
 	m = update(m, llmcmd.ResponseMsg{
-		CommandID: "llm.voice-guide",
-		ReqID:     1,
-		Operation: llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
+		Operation: command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
 		Result: command.Result{
 			Type:    command.ResultError,
 			Content: "chatgpt auth unavailable; run :connect openai",
@@ -666,14 +671,12 @@ func TestLLMContractDriftErrorShownInResultsPane(t *testing.T) {
 	m.width = 1000
 	m.height = 30
 	m.updateLayout()
-	m.llmReqID = 1
-	m.llmLoading = true
+	m.llmReq.id = 1
+	m.llmReq.loading = true
 
 	// When
 	m = update(m, llmcmd.ResponseMsg{
-		CommandID: "llm.voice-guide",
-		ReqID:     1,
-		Operation: llmcmd.Operation{RequestID: 1, Kind: "llm.voice-guide", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
+		Operation: command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen},
 		Result: command.Result{
 			Type:    command.ResultError,
 			Content: "ChatGPT backend contract changed; update marginctl",
@@ -691,15 +694,15 @@ func TestLLMContractDriftErrorShownInResultsPane(t *testing.T) {
 // finishes or is superseded (so no stray tick chain lingers).
 func TestLLMSpinnerTick(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmLoading = true
-	m.llmReqID = 1
-	m.llmStatus = "Checking continuity"
-	m.llmStart = time.Now().Add(-3 * time.Second)
+	m.llmReq.loading = true
+	m.llmReq.id = 1
+	m.llmReq.status = "Checking continuity"
+	m.llmReq.start = time.Now().Add(-3 * time.Second)
 
-	before := m.llmSpinner
+	before := m.llmReq.spinner
 	m, cmd := updateCmd(m, llmTickMsg{reqID: 1})
-	if m.llmSpinner != before+1 {
-		t.Fatalf("spinner = %d, want %d", m.llmSpinner, before+1)
+	if m.llmReq.spinner != before+1 {
+		t.Fatalf("spinner = %d, want %d", m.llmReq.spinner, before+1)
 	}
 	if cmd == nil {
 		t.Fatal("a live tick should re-arm the next tick")
@@ -714,13 +717,13 @@ func TestLLMSpinnerTick(t *testing.T) {
 	}
 
 	// A tick from a superseded request (stale reqID) must not re-arm.
-	m.llmReqID = 2
+	m.llmReq.id = 2
 	if _, cmd := updateCmd(m, llmTickMsg{reqID: 1}); cmd != nil {
 		t.Fatal("a stale-reqID tick must not re-arm")
 	}
 
 	// A tick after the request finished must not re-arm.
-	m.llmLoading = false
+	m.llmReq.loading = false
 	if _, cmd := updateCmd(m, llmTickMsg{reqID: 2}); cmd != nil {
 		t.Fatal("a tick after loading ended must not re-arm")
 	}
@@ -731,34 +734,34 @@ func TestLLMSpinnerTick(t *testing.T) {
 // notice. A stale-reqID delta is ignored.
 func TestStreamingRendersIncrementally(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmLoading = true
-	m.llmReqID = 1
-	m.llmStatus = "Checking continuity"
-	m.llmStart = time.Now()
-	op := llmcmd.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
+	m.llmReq.loading = true
+	m.llmReq.id = 1
+	m.llmReq.status = "Checking continuity"
+	m.llmReq.start = time.Now()
+	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 
 	ch := make(chan llm.StreamEvent) // never actually read (cmds discarded in tests)
-	m = update(m, llmcmd.StreamStartMsg{ReqID: 1, Operation: op, Ch: ch, Prefix: "⚠ note\n\n"})
-	if !m.results.Visible() || m.streamBuf != "⚠ note\n\n" {
-		t.Fatalf("prefix not seeded: buf=%q visible=%v", m.streamBuf, m.results.Visible())
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: ch, Prefix: "⚠ note\n\n"})
+	if !m.results.Visible() || m.llmReq.streamBuf != "⚠ note\n\n" {
+		t.Fatalf("prefix not seeded: buf=%q visible=%v", m.llmReq.streamBuf, m.results.Visible())
 	}
 
 	m = update(m, streamDeltaMsg{operation: op, text: "No issues"})
 	m = update(m, streamDeltaMsg{operation: op, text: " found."})
-	if m.streamBuf != "⚠ note\n\nNo issues found." {
-		t.Fatalf("streamBuf = %q", m.streamBuf)
+	if m.llmReq.streamBuf != "⚠ note\n\nNo issues found." {
+		t.Fatalf("streamBuf = %q", m.llmReq.streamBuf)
 	}
 
 	// A delta from a superseded request must not mutate the buffer.
 	staleOp := op
 	staleOp.RequestID = 99
 	m = update(m, streamDeltaMsg{operation: staleOp, text: "GARBAGE"})
-	if strings.Contains(m.streamBuf, "GARBAGE") {
+	if strings.Contains(m.llmReq.streamBuf, "GARBAGE") {
 		t.Fatal("stale-reqID delta leaked into the buffer")
 	}
 
 	m = update(m, streamEndMsg{operation: op, usage: llm.Usage{InputTokens: 1500, OutputTokens: 340}})
-	if m.llmLoading {
+	if m.llmReq.loading {
 		t.Fatal("loading should clear on stream end")
 	}
 	if !strings.HasPrefix(m.notice, "✓") || !strings.Contains(m.notice, "1.5k in") {
@@ -787,13 +790,12 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 
 	m, _, _ := openTestModel(t)
 	m.llmClient = llm.NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: srv.URL})
-	m.llmLoading = true
-	m.llmReqID = 1
+	m.llmReq.loading = true
+	m.llmReq.id = 1
 
-	// Kick off the real streaming runner and stamp the reqID like startLLM does.
+	// Kick off the real streaming runner and stamp the operation like startLLM does.
 	start := llmcmd.ExecuteSummarize(m.llmClient, &command.Context{EditorContent: "Once upon a time."}, context.Background())().(llmcmd.StreamStartMsg)
-	start.ReqID = 1
-	start.Operation = llmcmd.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
+	start.Operation = command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 
 	var cmd tea.Cmd
 	m, cmd = updateCmd(m, start)
@@ -802,10 +804,10 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 		m, cmd = updateCmd(m, cmd())
 	}
 
-	if !strings.Contains(m.streamBuf, "beat one") || !strings.Contains(m.streamBuf, "beat two") {
-		t.Fatalf("assembled stream = %q", m.streamBuf)
+	if !strings.Contains(m.llmReq.streamBuf, "beat one") || !strings.Contains(m.llmReq.streamBuf, "beat two") {
+		t.Fatalf("assembled stream = %q", m.llmReq.streamBuf)
 	}
-	if m.llmLoading {
+	if m.llmReq.loading {
 		t.Fatal("loading should have cleared at stream end")
 	}
 	if !strings.HasPrefix(m.notice, "✓") {
@@ -816,13 +818,13 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 // 3.2 — a streaming error (non-cancel) replaces the pane with an error result.
 func TestStreamingErrorShown(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmLoading = true
-	m.llmReqID = 1
-	op := llmcmd.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
+	m.llmReq.loading = true
+	m.llmReq.id = 1
+	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	ch := make(chan llm.StreamEvent)
-	m = update(m, llmcmd.StreamStartMsg{ReqID: 1, Operation: op, Ch: ch})
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: ch})
 	m = update(m, streamEndMsg{operation: op, err: llm.ErrTruncated})
-	if m.llmLoading {
+	if m.llmReq.loading {
 		t.Fatal("loading should clear on error")
 	}
 	if !m.results.Visible() {
@@ -831,7 +833,7 @@ func TestStreamingErrorShown(t *testing.T) {
 }
 
 // 4.1 — :search spans all chapters and shows hits in the results pane; :compile
-// writes a single combined document; both are reachable as registry commands too.
+// writes a single combined document; both are named commands with ":" verbs too.
 func TestManuscriptSearchAndCompile(t *testing.T) {
 	m, ch1, _ := openTestModel(t)
 	root := filepath.Dir(filepath.Dir(ch1)) // ch1 is <root>/chapters/<file>
@@ -853,15 +855,19 @@ func TestManuscriptSearchAndCompile(t *testing.T) {
 		t.Fatal("a hit should open the results pane")
 	}
 
-	// The manuscript commands are registered for the palette.
+	// The manuscript commands are named commands with ":" verbs.
 	for _, id := range []string{"manuscript.wordcount", "manuscript.compile"} {
-		if m.registry.Get(id) == nil {
-			t.Fatalf("%s not registered", id)
+		found := false
+		for _, c := range verbIndex.named {
+			found = found || c.ID == id
+		}
+		if !found {
+			t.Fatalf("%s is not a named command", id)
 		}
 	}
 
-	// :compile writes a single combined document under the project root.
-	m = update(m, m.executeRegisteredCommandCmd("manuscript.compile")())
+	// :Compile writes a single combined document under the project root.
+	m = update(m, m.executeCommand("Compile")())
 	if _, err := os.Stat(filepath.Join(root, "manuscript.md")); err != nil {
 		t.Fatalf("compile did not write manuscript.md: %v", err)
 	}
@@ -1140,8 +1146,7 @@ func TestProjectNavRefreshesOnFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	next, _ := m.executeRegisteredCommand("chapter.list")
-	m = asModel(next)
+	_ = m.executeCommand("ShowChapters")
 
 	if got := len(m.project.ListChapters()); got != before+1 {
 		t.Fatalf("chapter count = %d, want %d after external add + open", got, before+1)
@@ -1342,11 +1347,11 @@ func TestTabInsertModeIndents(t *testing.T) {
 func TestPromptAcceptsSpace(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m.setPrompt(promptCommand)
-	m.commandBuffer = "w"
+	m.prompt.input.SetValue("w")
 	// handleCommandInput has a pointer receiver and mutates m in place.
 	m.handleCommandInput(tea.KeyMsg{Type: tea.KeySpace})
-	if m.commandBuffer != "w " {
-		t.Fatalf("commandBuffer = %q, want %q", m.commandBuffer, "w ")
+	if m.prompt.input.Value() != "w " {
+		t.Fatalf("prompt text = %q, want %q", m.prompt.input.Value(), "w ")
 	}
 }
 
@@ -1449,13 +1454,12 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.llmClient = llm.NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: srv.URL})
-	m.llmLoading = true
-	m.llmReqID = 1
+	m.llmReq.loading = true
+	m.llmReq.id = 1
 
 	// Run the real runner and feed the ResponseMsg through the app.
 	resp := llmcmd.ExecuteExtractState(m.llmClient, &command.Context{EditorContent: "Jack rode into Rookhaven."}, context.Background())().(llmcmd.ResponseMsg)
-	resp.ReqID = 1
-	resp.Operation = llmcmd.Operation{RequestID: 1, Kind: "llm.extract-state", ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: filepath.Join(m.project.Root, "state")}
+	resp.Operation = command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, resp)
 
 	if m.pendingAction == nil || len(m.pendingAction.Proposals) != 2 {

@@ -4,13 +4,6 @@ import (
 	"strings"
 )
 
-// Editor modes for command filtering
-const (
-	ModeAny    = -1 // Available in all modes
-	ModeNormal = 0  // Only in normal mode
-	ModeVisual = 2  // Only in visual mode
-)
-
 // ResultType indicates what kind of output a command produces
 type ResultType int
 
@@ -73,11 +66,7 @@ type Result struct {
 	DiffLabel  string
 	ReviewOnly bool
 
-	// Identity of the buffer this result was produced against. Used to discard
-	// a diff that would splice into a file/buffer that has since changed.
-	File      string
-	BufferGen int
-	Intent    Intent
+	Intent Intent
 }
 
 // Intent is a closed set of side-effect requests. Commands only validate an
@@ -85,37 +74,40 @@ type Result struct {
 // persistence, conflict handling, and asynchronous execution.
 type Intent interface{ commandIntent() }
 
+// PromptKind names the bottom-line prompt a PromptIntent opens.
+type PromptKind uint8
+
+const (
+	PromptNewProject PromptKind = iota + 1
+	PromptOpenProject
+	PromptNewChapter
+)
+
+// Pane names the left-pane navigator a PaneIntent shows.
+type Pane uint8
+
+const (
+	PaneOutline Pane = iota
+	PaneProject
+	PaneState
+)
+
 type (
-	SaveIntent struct {
-		Path, Content string
-		Force, Quit   bool
-	}
-	PromptIntent          struct{ Kind string }
-	PaneIntent            struct{ Mode string }
+	PromptIntent          struct{ Kind PromptKind }
+	PaneIntent            struct{ Pane Pane }
 	QuitIntent            struct{ Force bool }
 	CompileIntent         struct{ Force bool }
 	WordCountIntent       struct{}
-	HelpIntent            struct{}
-	SetupIntent           struct{}
-	ConnectIntent         struct{ Provider string }
-	DisconnectIntent      struct{}
-	AuthStatusIntent      struct{}
 	InitializeStateIntent struct{}
 	CreateStateIntent     struct{ Category, Name, Body string }
 	AppendStateIntent     struct{ Path, Text string }
 )
 
-func (SaveIntent) commandIntent()            {}
 func (PromptIntent) commandIntent()          {}
 func (PaneIntent) commandIntent()            {}
 func (QuitIntent) commandIntent()            {}
 func (CompileIntent) commandIntent()         {}
 func (WordCountIntent) commandIntent()       {}
-func (HelpIntent) commandIntent()            {}
-func (SetupIntent) commandIntent()           {}
-func (ConnectIntent) commandIntent()         {}
-func (DisconnectIntent) commandIntent()      {}
-func (AuthStatusIntent) commandIntent()      {}
 func (InitializeStateIntent) commandIntent() {}
 func (CreateStateIntent) commandIntent()     {}
 func (AppendStateIntent) commandIntent()     {}
@@ -126,7 +118,6 @@ type Context struct {
 	EditorContent string
 	EditorDirty   bool
 	CurrentFile   string
-	BufferGen     int
 	IsProject     bool
 	HasState      bool
 
@@ -139,7 +130,6 @@ type Context struct {
 	SelectionEndCol   int // column of the last selected char on SelectionEnd (inclusive)
 
 	// State files (for continuity checking)
-	StateFiles     map[string]string // filename -> content
 	StateFilePaths map[string]string // immutable logical name -> path snapshot
 	VoiceGuide     string
 	VoiceGuidePath string
@@ -150,47 +140,66 @@ type Context struct {
 // ExecuteFunc is the signature for command execution
 type ExecuteFunc func(ctx *Context) Result
 
-// Command represents an executable action
+// Info is what dispatch, completion, and :help know about a named command.
+// Registry commands here and the LLM commands in internal/llmcmd share it.
+type Info struct {
+	ID          string   // Unique identifier (e.g., "manuscript.compile")
+	Verb        string   // The ":" verb; it completes and :help lists it
+	Aliases     []string // Back-compat verbs: they dispatch but never complete
+	Name        string   // Display name (e.g., "Compile Manuscript")
+	Description string   // Short help text
+	Category    string   // For grouping (e.g., "Chapter", "State")
+}
+
+// Command is a synchronous named command: Execute validates an immutable Context
+// snapshot and returns a Result, usually carrying a typed Intent.
 type Command struct {
-	ID          string      // Unique identifier (e.g., "file.save")
-	Name        string      // Display name (e.g., "Save File")
-	Description string      // Short help text
-	Category    string      // For grouping (e.g., "File", "Chapter")
-	Modes       []int       // Which editor modes this command is available in (nil = all)
-	Execute     ExecuteFunc // The action
+	Info
+	Execute ExecuteFunc
+}
+
+// Binding says which buffer state an asynchronous result stays valid for.
+type Binding uint8
+
+const (
+	// BindRevision binds a result to the exact buffer revision it was requested
+	// against. Results that splice into the buffer (selection edits) use it. It is
+	// the zero value, so an operation without a binding gets the strict rule.
+	BindRevision Binding = iota
+	// BindSource lets a result survive edits made while its request ran. It stays
+	// bound to its request, project, and source file, and dies on a reload.
+	BindSource
+)
+
+// Operation identifies the immutable context in which asynchronous output was
+// requested. The app creates it at dispatch, and it travels with the request, its
+// result, and the accept message; the app validates it before both display and
+// acceptance. It is plain comparable data: request-side state that needs another
+// package (the target's file fingerprint) stays with the app's request state.
+type Operation struct {
+	RequestID      int
+	Binding        Binding
+	ProjectRoot    string
+	SourceFile     string
+	BufferRevision int
+	Target         string
+	Provider       string
+	Model          string
 }
 
 // Registry holds all registered commands
 type Registry struct {
 	commands []Command
-	// byID maps a command ID to its index in commands. Storing an index rather
-	// than a *Command avoids dangling pointers: appending to commands can move
-	// its backing array, which would invalidate any cached element pointers.
-	byID map[string]int
 }
 
 // NewRegistry creates a new command registry
 func NewRegistry() *Registry {
-	return &Registry{
-		commands: make([]Command, 0),
-		byID:     make(map[string]int),
-	}
+	return &Registry{commands: make([]Command, 0)}
 }
 
 // Register adds a command to the registry
 func (r *Registry) Register(cmd Command) {
 	r.commands = append(r.commands, cmd)
-	r.byID[cmd.ID] = len(r.commands) - 1
-}
-
-// Get retrieves a command by ID (nil if none). The pointer is computed from the
-// current backing array on each call, so it is always valid.
-func (r *Registry) Get(id string) *Command {
-	idx, ok := r.byID[id]
-	if !ok {
-		return nil
-	}
-	return &r.commands[idx]
 }
 
 // All returns all registered commands
@@ -198,123 +207,49 @@ func (r *Registry) All() []Command {
 	return r.commands
 }
 
-// Filter returns commands matching the search string
-// Matches against ID, Name, and Description (case-insensitive)
-func (r *Registry) Filter(search string) []Command {
-	if search == "" {
-		return r.commands
-	}
-
-	search = strings.ToLower(search)
-	var matches []Command
-
-	for _, cmd := range r.commands {
-		if strings.Contains(strings.ToLower(cmd.ID), search) ||
-			strings.Contains(strings.ToLower(cmd.Name), search) ||
-			strings.Contains(strings.ToLower(cmd.Description), search) {
-			matches = append(matches, cmd)
-		}
-	}
-
-	return matches
-}
-
-// FilterByMode returns commands matching the search string and available in the given mode
-func (r *Registry) FilterByMode(search string, mode int) []Command {
-	var matches []Command
-
-	for _, cmd := range r.commands {
-		// Check if command is available in this mode
-		if !commandAvailableInMode(cmd, mode) {
-			continue
-		}
-
-		// If no search, include all matching mode commands
-		if search == "" {
-			matches = append(matches, cmd)
-			continue
-		}
-
-		// Filter by search string
-		searchLower := strings.ToLower(search)
-		if strings.Contains(strings.ToLower(cmd.ID), searchLower) ||
-			strings.Contains(strings.ToLower(cmd.Name), searchLower) ||
-			strings.Contains(strings.ToLower(cmd.Description), searchLower) {
-			matches = append(matches, cmd)
-		}
-	}
-
-	return matches
-}
-
-// commandAvailableInMode checks if a command is available in the given mode
-func commandAvailableInMode(cmd Command, mode int) bool {
-	// nil or empty Modes means available in all modes
-	if len(cmd.Modes) == 0 {
-		return true
-	}
-
-	for _, m := range cmd.Modes {
-		if m == ModeAny || m == mode {
-			return true
-		}
-	}
-	return false
-}
-
 // RegisterDefaults adds the standard commands to the registry
 func (r *Registry) RegisterDefaults() {
-	// Project commands - normal mode only
+	// Project commands
 	r.Register(Command{
-		ID:          "project.new",
-		Name:        "New Project",
-		Description: "Create a new project at a path",
-		Category:    "Project",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "project.new",
+			Verb:        "NewProject",
+			Name:        "New Project",
+			Description: "Create a new project at a path",
+			Category:    "Project",
+		},
 		Execute: func(ctx *Context) Result {
 			if ctx.EditorDirty {
 				return Result{Type: ResultError, Content: "Unsaved changes. Save first or use :q!"}
 			}
-			return Result{Type: ResultNone, Intent: PromptIntent{Kind: "new-project"}}
+			return Result{Type: ResultNone, Intent: PromptIntent{Kind: PromptNewProject}}
 		},
 	})
 
 	r.Register(Command{
-		ID:          "project.open",
-		Name:        "Open Project",
-		Description: "Open an existing project or file",
-		Category:    "Project",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "project.open",
+			Verb:        "OpenProject",
+			Name:        "Open Project",
+			Description: "Open an existing project or file",
+			Category:    "Project",
+		},
 		Execute: func(ctx *Context) Result {
 			if ctx.EditorDirty {
 				return Result{Type: ResultError, Content: "Unsaved changes. Save first or use :q!"}
 			}
-			return Result{Type: ResultNone, Intent: PromptIntent{Kind: "open-project"}}
-		},
-	})
-
-	// File commands - normal mode only
-	r.Register(Command{
-		ID:          "file.save",
-		Name:        "Save File",
-		Description: "Save the current file",
-		Category:    "File",
-		Modes:       []int{ModeNormal},
-		Execute: func(ctx *Context) Result {
-			if ctx.CurrentFile == "" {
-				// Unnamed buffer — open the save-as prompt instead of failing.
-				return Result{Type: ResultNone, Intent: PromptIntent{Kind: "save"}}
-			}
-			return Result{Type: ResultNone, Intent: SaveIntent{Path: ctx.CurrentFile, Content: ctx.EditorContent}}
+			return Result{Type: ResultNone, Intent: PromptIntent{Kind: PromptOpenProject}}
 		},
 	})
 
 	r.Register(Command{
-		ID:          "file.close",
-		Name:        "Close File",
-		Description: "Close current file (with dirty check)",
-		Category:    "File",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "file.close",
+			Verb:        "CloseFile",
+			Name:        "Close File",
+			Description: "Close current file (with dirty check)",
+			Category:    "File",
+		},
 		Execute: func(ctx *Context) Result {
 			if ctx.EditorDirty {
 				return Result{Type: ResultError, Content: "Unsaved changes. Save first or use :q!"}
@@ -323,13 +258,15 @@ func (r *Registry) RegisterDefaults() {
 		},
 	})
 
-	// Chapter commands - normal mode only
+	// Chapter commands
 	r.Register(Command{
-		ID:          "chapter.new",
-		Name:        "New Chapter",
-		Description: "Create a new chapter",
-		Category:    "Chapter",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "chapter.new",
+			Verb:        "NewChapter",
+			Name:        "New Chapter",
+			Description: "Create a new chapter",
+			Category:    "Chapter",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
@@ -337,31 +274,36 @@ func (r *Registry) RegisterDefaults() {
 			if ctx.EditorDirty {
 				return Result{Type: ResultError, Content: "Unsaved changes"}
 			}
-			return Result{Type: ResultNone, Intent: PromptIntent{Kind: "new-chapter"}}
+			return Result{Type: ResultNone, Intent: PromptIntent{Kind: PromptNewChapter}}
 		},
 	})
 
 	r.Register(Command{
-		ID:          "chapter.list",
-		Name:        "Show Chapters",
-		Description: "Switch to project navigator",
-		Category:    "Chapter",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "chapter.list",
+			Verb:        "ShowChapters",
+			Name:        "Show Chapters",
+			Description: "Switch to project navigator",
+			Category:    "Chapter",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
 			}
-			return Result{Type: ResultNone, Intent: PaneIntent{Mode: "project"}}
+			return Result{Type: ResultNone, Intent: PaneIntent{Pane: PaneProject}}
 		},
 	})
 
-	// Whole-manuscript commands - normal mode only
+	// Whole-manuscript commands
 	r.Register(Command{
-		ID:          "manuscript.wordcount",
-		Name:        "Word Count",
-		Description: "Total and per-chapter word count for the whole manuscript",
-		Category:    "Manuscript",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "manuscript.wordcount",
+			Verb:        "WordCount",
+			Aliases:     []string{"words"},
+			Name:        "Word Count",
+			Description: "Total and per-chapter word count for the whole manuscript",
+			Category:    "Manuscript",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
@@ -371,11 +313,14 @@ func (r *Registry) RegisterDefaults() {
 	})
 
 	r.Register(Command{
-		ID:          "manuscript.compile",
-		Name:        "Compile Manuscript",
-		Description: "Concatenate all chapters into a single Markdown document",
-		Category:    "Manuscript",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "manuscript.compile",
+			Verb:        "Compile",
+			Aliases:     []string{"compile"},
+			Name:        "Compile Manuscript",
+			Description: "Concatenate all chapters into a single Markdown document",
+			Category:    "Manuscript",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
@@ -385,11 +330,13 @@ func (r *Registry) RegisterDefaults() {
 	})
 
 	r.Register(Command{
-		ID:          "manuscript.compile-force",
-		Name:        "Compile Manuscript (overwrite)",
-		Description: "Compile and replace a manuscript.md that :Compile did not write (keeps a .bak)",
-		Category:    "Manuscript",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "manuscript.compile-force",
+			Verb:        "Compile!",
+			Name:        "Compile Manuscript (overwrite)",
+			Description: "Compile and replace a manuscript.md that :Compile did not write (keeps a .bak)",
+			Category:    "Manuscript",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
@@ -398,79 +345,28 @@ func (r *Registry) RegisterDefaults() {
 		},
 	})
 
-	// Help & onboarding — available in every mode
+	// View commands
 	r.Register(Command{
-		ID:          "help.keys",
-		Name:        "Help: Keybindings",
-		Description: "Show the keybinding and command reference",
-		Category:    "Help",
+		Info: Info{
+			ID:          "outline.show",
+			Verb:        "ShowOutline",
+			Name:        "Show Outline",
+			Description: "Switch to document outline",
+			Category:    "View",
+		},
 		Execute: func(ctx *Context) Result {
-			return Result{Type: ResultNone, Intent: HelpIntent{}}
+			return Result{Type: ResultNone, Intent: PaneIntent{Pane: PaneOutline}}
 		},
 	})
 
 	r.Register(Command{
-		ID:          "app.setup",
-		Name:        "Configure LLM Provider",
-		Description: "First-time setup: choose a provider and save an API key",
-		Category:    "Help",
-		Modes:       []int{ModeNormal},
-		Execute: func(ctx *Context) Result {
-			return Result{Type: ResultNone, Intent: SetupIntent{}}
+		Info: Info{
+			ID:          "state.init",
+			Verb:        "InitState",
+			Name:        "Initialize State",
+			Description: "Create missing state directories and starter files",
+			Category:    "State",
 		},
-	})
-
-	r.Register(Command{
-		ID:          "auth.connect",
-		Name:        "Connect ChatGPT",
-		Description: "Connect ChatGPT/Codex OAuth auth (:connect openai)",
-		Category:    "Help",
-		Modes:       []int{ModeNormal},
-		Execute: func(ctx *Context) Result {
-			return Result{Type: ResultNone, Intent: ConnectIntent{Provider: "openai"}}
-		},
-	})
-
-	r.Register(Command{
-		ID:          "auth.disconnect",
-		Name:        "Disconnect ChatGPT",
-		Description: "Delete the local ChatGPT auth store without remote revocation",
-		Category:    "Help",
-		Modes:       []int{ModeNormal},
-		Execute: func(ctx *Context) Result {
-			return Result{Type: ResultNone, Intent: DisconnectIntent{}}
-		},
-	})
-
-	r.Register(Command{
-		ID:          "auth.status",
-		Name:        "ChatGPT Auth Status",
-		Description: "Show redacted ChatGPT auth-store and activation status",
-		Category:    "Help",
-		Modes:       []int{ModeNormal},
-		Execute: func(ctx *Context) Result {
-			return Result{Type: ResultNone, Intent: AuthStatusIntent{}}
-		},
-	})
-
-	// View commands - normal mode only
-	r.Register(Command{
-		ID:          "outline.show",
-		Name:        "Show Outline",
-		Description: "Switch to document outline",
-		Category:    "View",
-		Modes:       []int{ModeNormal},
-		Execute: func(ctx *Context) Result {
-			return Result{Type: ResultNone, Intent: PaneIntent{Mode: "outline"}}
-		},
-	})
-
-	r.Register(Command{
-		ID:          "state.init",
-		Name:        "Initialize State",
-		Description: "Create missing state directories and starter files",
-		Category:    "State",
-		Modes:       []int{ModeNormal},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
@@ -480,11 +376,13 @@ func (r *Registry) RegisterDefaults() {
 	})
 
 	r.Register(Command{
-		ID:          "state.show",
-		Name:        "Show State Files",
-		Description: "Switch to state navigator",
-		Category:    "State",
-		Modes:       []int{ModeNormal},
+		Info: Info{
+			ID:          "state.show",
+			Verb:        "ShowState",
+			Name:        "Show State Files",
+			Description: "Switch to state navigator",
+			Category:    "State",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.IsProject {
 				return Result{Type: ResultError, Content: "Not in a project"}
@@ -492,17 +390,19 @@ func (r *Registry) RegisterDefaults() {
 			if !ctx.HasState {
 				return Result{Type: ResultError, Content: "No state/ directory. Run :InitState first"}
 			}
-			return Result{Type: ResultNone, Intent: PaneIntent{Mode: "state"}}
+			return Result{Type: ResultNone, Intent: PaneIntent{Pane: PaneState}}
 		},
 	})
 
-	// Visual mode commands - state management from selection
+	// State management from the selection (":" from Visual mode keeps it)
 	r.Register(Command{
-		ID:          "state.add-character",
-		Name:        "Add as Character",
-		Description: "Create character from selected text",
-		Category:    "State",
-		Modes:       []int{ModeVisual},
+		Info: Info{
+			ID:          "state.add-character",
+			Verb:        "AddCharacter",
+			Name:        "Add as Character",
+			Description: "Create character from selected text",
+			Category:    "State",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.HasSelection || strings.TrimSpace(ctx.SelectedText) == "" {
 				return Result{Type: ResultError, Content: "No text selected"}
@@ -515,11 +415,13 @@ func (r *Registry) RegisterDefaults() {
 	})
 
 	r.Register(Command{
-		ID:          "state.add-location",
-		Name:        "Add as Location",
-		Description: "Create location from selected text",
-		Category:    "State",
-		Modes:       []int{ModeVisual},
+		Info: Info{
+			ID:          "state.add-location",
+			Verb:        "AddLocation",
+			Name:        "Add as Location",
+			Description: "Create location from selected text",
+			Category:    "State",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.HasSelection || strings.TrimSpace(ctx.SelectedText) == "" {
 				return Result{Type: ResultError, Content: "No text selected"}
@@ -532,11 +434,13 @@ func (r *Registry) RegisterDefaults() {
 	})
 
 	r.Register(Command{
-		ID:          "state.add-timeline",
-		Name:        "Add to Timeline",
-		Description: "Append selected text to timeline",
-		Category:    "State",
-		Modes:       []int{ModeVisual},
+		Info: Info{
+			ID:          "state.add-timeline",
+			Verb:        "AddTimeline",
+			Name:        "Add to Timeline",
+			Description: "Append selected text to timeline",
+			Category:    "State",
+		},
 		Execute: func(ctx *Context) Result {
 			if !ctx.HasSelection || strings.TrimSpace(ctx.SelectedText) == "" {
 				return Result{Type: ResultError, Content: "No text selected"}

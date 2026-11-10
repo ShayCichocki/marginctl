@@ -111,9 +111,9 @@ func TestCompileBangCompletesAndIsInHelp(t *testing.T) {
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
 	m = enterCommand(m, "Compile")
 	m = tab(m)
-	first := m.commandBuffer
+	first := m.prompt.input.Value()
 	m = tab(m)
-	second := m.commandBuffer
+	second := m.prompt.input.Value()
 	if first != "Compile" || second != "Compile!" {
 		t.Fatalf("Tab cycle = %q then %q, want Compile then Compile!", first, second)
 	}

@@ -8,7 +8,6 @@ import (
 
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/results"
 	"github.com/ShayCichocki/marginctl/internal/state"
 )
@@ -21,14 +20,14 @@ func pendingModel(t *testing.T) (Model, string, string) {
 	t.Helper()
 	isolateAppEnv(t)
 	m, ch1, ch2 := openTestModel(t)
-	m.llmReqID = pendingTestReqID
+	m.llmReq.id = pendingTestReqID
 	return m, ch1, ch2
 }
 
-func pendingOp(m *Model, kind string) llmcmd.Operation {
-	return llmcmd.Operation{
+func pendingOp(m *Model, binding command.Binding) command.Operation {
+	return command.Operation{
 		RequestID:      pendingTestReqID,
-		Kind:           kind,
+		Binding:        binding,
 		ProjectRoot:    m.project.Root,
 		SourceFile:     m.project.CurrentFile,
 		BufferRevision: m.bufferGen,
@@ -37,14 +36,13 @@ func pendingOp(m *Model, kind string) llmcmd.Operation {
 
 // ---- pendingLLMResult: diff accept ---------------------------------------
 
-func armDiff(m *Model) (llmcmd.Operation, results.DiffAcceptedMsg) {
-	op := pendingOp(m, "llm.tighten")
+func armDiff(m *Model) (command.Operation, results.DiffAcceptedMsg) {
+	op := pendingOp(m, command.BindRevision)
 	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff, OriginalText: "# Chapter 1", ProposedText: "XX"})
 	return op, results.DiffAcceptedMsg{
 		ActionID: m.pendingAction.ID, Operation: op,
 		OriginalText: "# Chapter 1", ProposedText: "XX",
 		StartLine: 0, EndLine: 0, StartCol: 0, EndCol: 9,
-		File: m.project.CurrentFile, BufferGen: m.bufferGen,
 	}
 }
 
@@ -60,8 +58,12 @@ func TestPendingIdentityDiffAcceptTable(t *testing.T) {
 		{"zero action id", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.ActionID = 0 }, false},
 		{"different operation", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.Operation.RequestID++ }, false},
 		{"different operation target", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.Operation.SourceFile = "/elsewhere.md" }, false},
-		{"different file in message", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.File = "/elsewhere.md" }, false},
-		{"older buffer revision in message", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.BufferGen-- }, false},
+		{"different file in message", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.Operation.SourceFile = "/elsewhere.md" }, false},
+		{"older buffer revision in message", func(_ *Model, msg *results.DiffAcceptedMsg) { msg.Operation.BufferRevision-- }, false},
+		{"pending and message agree on an older revision", func(m *Model, msg *results.DiffAcceptedMsg) {
+			m.pendingAction.Operation.BufferRevision--
+			msg.Operation.BufferRevision--
+		}, false},
 		{"buffer revision advanced after pending", func(m *Model, _ *results.DiffAcceptedMsg) { m.bufferGen++ }, false},
 	}
 	for _, c := range cases {
@@ -132,7 +134,7 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 		{"matching identity writes", func(*Model, *results.VoiceGuideAcceptedMsg, string) {}, true},
 		{"stale action id", func(_ *Model, msg *results.VoiceGuideAcceptedMsg, _ string) { msg.ActionID++ }, false},
 		{"zero action id", func(_ *Model, msg *results.VoiceGuideAcceptedMsg, _ string) { msg.ActionID = 0 }, false},
-		{"request superseded", func(m *Model, _ *results.VoiceGuideAcceptedMsg, _ string) { m.llmReqID++ }, false},
+		{"request superseded", func(m *Model, _ *results.VoiceGuideAcceptedMsg, _ string) { m.llmReq.id++ }, false},
 		{"buffer revision changed", func(m *Model, _ *results.VoiceGuideAcceptedMsg, _ string) { m.bufferGen++ }, false},
 		{"project changed", func(_ *Model, msg *results.VoiceGuideAcceptedMsg, _ string) {
 			msg.Operation.ProjectRoot = "/other/project"
@@ -150,9 +152,9 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(voice), 0755); err != nil {
 				t.Fatal(err)
 			}
-			op := pendingOp(&m, "llm.voice-guide")
+			op := pendingOp(&m, command.BindSource)
 			op.Target = voice
-			op.TargetFingerprint, _ = fsutil.FileFingerprint(voice)
+			m.llmReq.targetFingerprint, _ = fsutil.FileFingerprint(voice)
 			m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
 			msg := results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "NEW VOICE"}
 			c.mutate(&m, &msg, voice)
@@ -178,11 +180,27 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 	}
 }
 
+// The accept writes the file the operation names; an operation with no target has
+// nothing it vouches for and is discarded as stale.
+func TestPendingIdentityVoiceGuideAcceptWithoutTargetIsStale(t *testing.T) {
+	m, _, _ := pendingModel(t)
+	op := pendingOp(&m, command.BindSource)
+	op.Target = ""
+	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
+	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "NEW VOICE"})
+	if !strings.Contains(m.notice, "Stale voice guide discarded") || m.err != nil {
+		t.Fatalf("notice = %q, err = %v", m.notice, m.err)
+	}
+	if m.pendingAction != nil {
+		t.Fatal("pending action survived")
+	}
+}
+
 // ---- pendingStateProposals ----------------------------------------------
 
-func armPendingProposals(t *testing.T, m *Model) (llmcmd.Operation, uint64) {
+func armPendingProposals(t *testing.T, m *Model) (command.Operation, uint64) {
 	t.Helper()
-	op := pendingOp(m, "llm.extract-state")
+	op := pendingOp(m, command.BindSource)
 	props := []command.StateProposal{{Category: "characters", Name: "Zed", Summary: "a stranger", Action: "create"}}
 	m.nextActionID++
 	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: props}
@@ -200,7 +218,7 @@ func TestPendingIdentityStateProposalAcceptTable(t *testing.T) {
 		{"matching identity creates", func(*Model, *uint64) {}, true},
 		{"stale action id", func(_ *Model, id *uint64) { *id++ }, false},
 		{"zero action id", func(_ *Model, id *uint64) { *id = 0 }, false},
-		{"request superseded", func(m *Model, _ *uint64) { m.llmReqID++ }, false},
+		{"request superseded", func(m *Model, _ *uint64) { m.llmReq.id++ }, false},
 		{"buffer revision changed", func(m *Model, _ *uint64) { m.bufferGen++ }, false},
 		{"source file changed", func(m *Model, _ *uint64) {
 			m.project.SetCurrentFile(filepath.Join(m.project.Root, "chapters", "002_chapter_2.md"))

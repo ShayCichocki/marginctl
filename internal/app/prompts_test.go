@@ -3,11 +3,13 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/ShayCichocki/marginctl/internal/config"
 	"github.com/ShayCichocki/marginctl/internal/projectnav"
 	"github.com/ShayCichocki/marginctl/internal/state"
 	"github.com/ShayCichocki/marginctl/internal/statenav"
@@ -58,8 +60,8 @@ func TestSearchPromptEnterFindsMatch(t *testing.T) {
 	}
 	m = typeText(m, "Hello")
 	m = pressEnter(m)
-	if m.activePrompt() != promptNone || m.searchBuffer != "" {
-		t.Fatalf("prompt not closed: %v %q", m.activePrompt(), m.searchBuffer)
+	if m.activePrompt() != promptNone || m.prompt.input.Value() != "" {
+		t.Fatalf("prompt not closed: %v %q", m.activePrompt(), m.prompt.input.Value())
 	}
 	if m.noticeIsErr {
 		t.Fatalf("unexpected error notice %q", m.notice)
@@ -83,12 +85,12 @@ func TestSearchPromptEscClearsAndEmptyEnterIsSilent(t *testing.T) {
 	m, _ := promptModel(t)
 	m = update(m, keyRunes("/"))
 	m = typeText(m, "abc")
-	if m.searchBuffer != "abc" {
-		t.Fatalf("buffer = %q", m.searchBuffer)
+	if m.prompt.input.Value() != "abc" {
+		t.Fatalf("buffer = %q", m.prompt.input.Value())
 	}
 	m = pressEsc(m)
-	if m.activePrompt() != promptNone || m.searchBuffer != "" || m.notice != "" {
-		t.Fatalf("esc: prompt=%v buf=%q notice=%q", m.activePrompt(), m.searchBuffer, m.notice)
+	if m.activePrompt() != promptNone || m.prompt.input.Value() != "" || m.notice != "" {
+		t.Fatalf("esc: prompt=%v buf=%q notice=%q", m.activePrompt(), m.prompt.input.Value(), m.notice)
 	}
 	m = update(m, keyRunes("/"))
 	m = pressEnter(m)
@@ -101,12 +103,12 @@ func TestSearchPromptBackspaceAndSpace(t *testing.T) {
 	m, _ := promptModel(t)
 	m = update(m, keyRunes("/"))
 	m = typeText(m, "ab c")
-	if m.searchBuffer != "ab c" {
-		t.Fatalf("buffer = %q", m.searchBuffer)
+	if m.prompt.input.Value() != "ab c" {
+		t.Fatalf("buffer = %q", m.prompt.input.Value())
 	}
 	m = update(m, tea.KeyMsg{Type: tea.KeyBackspace})
-	if m.searchBuffer != "ab " {
-		t.Fatalf("buffer after backspace = %q", m.searchBuffer)
+	if m.prompt.input.Value() != "ab " {
+		t.Fatalf("buffer after backspace = %q", m.prompt.input.Value())
 	}
 }
 
@@ -140,8 +142,8 @@ func TestNewChapterPromptEmptyAndEscCancel(t *testing.T) {
 	m = openChapterPrompt(m)
 	m = typeText(m, "Draft")
 	m = pressEsc(m)
-	if m.activePrompt() != promptNone || m.chapterName != "" {
-		t.Fatalf("esc: prompt=%v name=%q", m.activePrompt(), m.chapterName)
+	if m.activePrompt() != promptNone || m.prompt.input.Value() != "" {
+		t.Fatalf("esc: prompt=%v name=%q", m.activePrompt(), m.prompt.input.Value())
 	}
 	if got := chapterFiles(t, m); strings.Join(got, ",") != strings.Join(before, ",") {
 		t.Fatalf("cancelled prompt created files: %v", got)
@@ -239,7 +241,7 @@ func TestNewStatePromptEmptyAndEscCancel(t *testing.T) {
 	m = openStatePrompt(m, state.StateCharacter, "")
 	m = typeText(m, "Ghost")
 	m = pressEsc(m)
-	if m.stateName != "" || m.state.EntryExists(state.StateCharacter, "", "Ghost") {
+	if m.prompt.input.Value() != "" || m.state.EntryExists(state.StateCharacter, "", "Ghost") {
 		t.Fatal("cancelled state prompt created an entry")
 	}
 }
@@ -259,8 +261,8 @@ func TestNewStatePromptCreatesAndRefreshesNav(t *testing.T) {
 	if !strings.HasPrefix(cur, filepath.Join(m.project.Root, "state")) || !fileExists(cur) {
 		t.Fatalf("new state file not loaded: %q", cur)
 	}
-	if m.focus != FocusEditor || m.stateCategory != "" || m.activePrompt() != promptNone {
-		t.Fatalf("focus=%v cat=%q prompt=%v", m.focus, m.stateCategory, m.activePrompt())
+	if m.focus != FocusEditor || m.prompt.stateCategory != "" || m.activePrompt() != promptNone {
+		t.Fatalf("focus=%v cat=%q prompt=%v", m.focus, m.prompt.stateCategory, m.activePrompt())
 	}
 }
 
@@ -372,23 +374,21 @@ func TestNewCategoryPromptTraversalAndUnusable(t *testing.T) {
 
 // ---- path input modes ----------------------------------------------------
 
-func openPathPrompt(m Model, mode string) Model {
-	m.setPrompt(promptPath)
-	m.pathInputMode = mode
-	m.pathBuffer = ""
-	m.prompt.Reset()
+func openPathPrompt(m Model, p pathPrompt) Model {
+	m.openPrompt(promptPath)
+	m.prompt.path = p
 	return m
 }
 
 func TestPathPromptEscAndEmptyEnterCancel(t *testing.T) {
 	m, ch1 := promptModel(t)
-	m = openPathPrompt(m, "open")
+	m = openPathPrompt(m, pathPrompt{purpose: pathOpen})
 	m = typeText(m, "/nowhere")
 	m = pressEsc(m)
-	if m.activePrompt() != promptNone || m.pathBuffer != "" || m.pathInputMode != "" {
-		t.Fatalf("esc: prompt=%v buf=%q mode=%q", m.activePrompt(), m.pathBuffer, m.pathInputMode)
+	if m.activePrompt() != promptNone || m.prompt.input.Value() != "" || m.prompt.path != (pathPrompt{}) {
+		t.Fatalf("esc: prompt=%v buf=%q path=%+v", m.activePrompt(), m.prompt.input.Value(), m.prompt.path)
 	}
-	m = openPathPrompt(m, "open")
+	m = openPathPrompt(m, pathPrompt{purpose: pathOpen})
 	m = pressEnter(m)
 	if m.activePrompt() != promptNone || m.err != nil || m.project.CurrentFile != ch1 {
 		t.Fatalf("empty enter: prompt=%v err=%v", m.activePrompt(), m.err)
@@ -399,14 +399,14 @@ func TestPathPromptOpenSwitchesProjectAndFailureIsAtomic(t *testing.T) {
 	m, ch1 := promptModel(t)
 	otherRoot, otherCh, _ := newTestProject(t)
 
-	m = openPathPrompt(m, "open")
+	m = openPathPrompt(m, pathPrompt{purpose: pathOpen})
 	m = typeText(m, filepath.Join(t.TempDir(), "missing"))
 	m = pressEnter(m)
 	if m.err == nil || m.project.CurrentFile != ch1 {
 		t.Fatalf("failed open: err=%v cur=%q", m.err, m.project.CurrentFile)
 	}
 
-	m = openPathPrompt(m, "open")
+	m = openPathPrompt(m, pathPrompt{purpose: pathOpen})
 	m = typeText(m, otherRoot)
 	m = pressEnter(m)
 	if m.err != nil || m.project.Root != otherRoot || m.project.CurrentFile != otherCh {
@@ -418,7 +418,7 @@ func TestPathPromptNewProject(t *testing.T) {
 	m, ch1 := promptModel(t)
 	fresh := filepath.Join(t.TempDir(), "novel")
 
-	m = openPathPrompt(m, "new")
+	m = openPathPrompt(m, pathPrompt{purpose: pathNewProject})
 	m = typeText(m, fresh)
 	m = pressEnter(m)
 	if m.err != nil {
@@ -433,7 +433,7 @@ func TestPathPromptNewProject(t *testing.T) {
 	occupied := t.TempDir()
 	marker := filepath.Join(occupied, "keep.txt")
 	_ = os.WriteFile(marker, []byte("keep"), 0644)
-	m2 = openPathPrompt(m2, "new")
+	m2 = openPathPrompt(m2, pathPrompt{purpose: pathNewProject})
 	m2 = typeText(m2, occupied)
 	m2 = pressEnter(m2)
 	if m2.err == nil {
@@ -455,7 +455,7 @@ func TestPathPromptSaveModes(t *testing.T) {
 	before, _ := os.ReadFile(existing)
 
 	// save onto an existing different file is refused without force.
-	m = openPathPrompt(m, "save")
+	m = openPathPrompt(m, pathPrompt{purpose: pathSaveAs})
 	m = typeText(m, existing)
 	m = pressEnter(m)
 	if m.err == nil {
@@ -470,7 +470,7 @@ func TestPathPromptSaveModes(t *testing.T) {
 
 	// New target succeeds and rebinds the buffer.
 	target := filepath.Join(m.project.Root, "chapters", "009_saved.md")
-	m = openPathPrompt(m, "save")
+	m = openPathPrompt(m, pathPrompt{purpose: pathSaveAs})
 	m = typeText(m, target)
 	m = pressEnter(m)
 	if m.err != nil {
@@ -484,7 +484,7 @@ func TestPathPromptSaveModes(t *testing.T) {
 	}
 
 	// saveforce overwrites.
-	m = openPathPrompt(m, "saveforce")
+	m = openPathPrompt(m, pathPrompt{purpose: pathSaveAs, force: true})
 	m = typeText(m, existing)
 	m = pressEnter(m)
 	if m.err != nil {
@@ -500,7 +500,7 @@ func TestPathPromptSaveRejectsPathOutsideProject(t *testing.T) {
 	m = dirtyEditor(t, m)
 	m = pressEsc(m)
 	outside := filepath.Join(t.TempDir(), "escape.md")
-	m = openPathPrompt(m, "save")
+	m = openPathPrompt(m, pathPrompt{purpose: pathSaveAs})
 	m = typeText(m, outside)
 	m = pressEnter(m)
 	if m.err == nil || fileExists(outside) {
@@ -513,7 +513,7 @@ func TestPathPromptSaveQuitQuits(t *testing.T) {
 	m = dirtyEditor(t, m)
 	m = pressEsc(m)
 	target := filepath.Join(m.project.Root, "chapters", "009_q.md")
-	m = openPathPrompt(m, "savequit")
+	m = openPathPrompt(m, pathPrompt{purpose: pathSaveAs, quit: true})
 	m = typeText(m, target)
 	_, cmd := updateCmd(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !isQuit(cmd) {
@@ -521,5 +521,117 @@ func TestPathPromptSaveQuitQuits(t *testing.T) {
 	}
 	if !fileExists(target) {
 		t.Fatal("savequit quit without saving")
+	}
+}
+
+// ---- prompt state ownership ----------------------------------------------
+
+// Up and Down recall ":" history in the ":" prompt only. Everywhere else they
+// must leave the typed text alone: in the masked API-key step, Up then Enter
+// used to save a past command as the key.
+func TestUpDownRecallHistoryOnlyInCommandPrompt(t *testing.T) {
+	m, _ := promptModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = update(m, keyRunes(":"))
+	m = typeText(m, "zzunknown")
+	m = pressEnter(m)
+
+	up := tea.KeyMsg{Type: tea.KeyUp}
+	for _, tc := range []struct {
+		name string
+		open func(Model) Model
+		row  string
+	}{
+		{"search", func(m Model) Model { return update(m, keyRunes("/")) }, "/"},
+		{"chapter", func(m Model) Model { return update(m, projectnav.ChapterCreateMsg{}) }, "New chapter:"},
+		{"state entry", func(m Model) Model { return update(m, statenav.StateCreateMsg{Type: state.StateCharacter}) }, "New character:"},
+		{"category", func(m Model) Model { return update(m, statenav.CategoryCreateMsg{}) }, "New category:"},
+		{"path", func(m Model) Model { return runColon(m, "OpenProject") }, "Open path:"},
+		{"connect", func(m Model) Model { return runColon(m, "connect") }, "Connect provider"},
+	} {
+		m = tc.open(m)
+		if !strings.HasPrefix(lastRow(m.View()), tc.row) {
+			t.Fatalf("%s: prompt not showing, last row %q", tc.name, lastRow(m.View()))
+		}
+		// Opening a prompt by ":" command commits that command to the history,
+		// so Up must leave the row exactly as it was, not merely free of
+		// "zzunknown".
+		before := lastRow(m.View())
+		m = update(m, up)
+		if row := lastRow(m.View()); row != before {
+			t.Fatalf("%s: Up recalled command history, last row %q, want %q", tc.name, row, before)
+		}
+		m = pressEsc(m)
+	}
+
+	// The masked API-key step: Up then Enter must not save a past command.
+	m = runColon(m, "setup")
+	m = update(m, keyRunes("2"))
+	m = pressEnter(m)
+	if m.activePrompt() != promptSetup {
+		t.Fatalf("setup key step not open, prompt=%v", m.activePrompt())
+	}
+	m = update(m, up)
+	m = pressEnter(m)
+	if m.notice != "API key required (esc to cancel)" {
+		t.Fatalf("Up filled the API key from history: notice %q", m.notice)
+	}
+	if config.FileExists() {
+		t.Fatal("a history entry was saved as the API key")
+	}
+	m = pressEsc(m)
+
+	// The ":" prompt still recalls, newest first, back to the oldest entry.
+	m = update(m, keyRunes(":"))
+	m = update(m, up)
+	if row := lastRow(m.View()); row != ":setup" {
+		t.Fatalf("Up in the ':' prompt: last row %q, want the newest entry", row)
+	}
+	for i := 0; i < 10; i++ {
+		m = update(m, up)
+	}
+	if row := lastRow(m.View()); row != ":zzunknown" {
+		t.Fatalf("Up in the ':' prompt never reached the oldest entry: last row %q", row)
+	}
+}
+
+// Drawing a prompt is a pure read: View must leave every piece of prompt state
+// (text, cursor, scroll offset, width, mask) exactly as the last key left it.
+func TestDrawingAPromptLeavesPromptStateUnchanged(t *testing.T) {
+	long := strings.Repeat("0123456789", 5)
+	for _, tc := range []struct {
+		name string
+		open func(Model) Model
+	}{
+		{"command", func(m Model) Model { return update(m, keyRunes(":")) }},
+		{"search", func(m Model) Model { return update(m, keyRunes("/")) }},
+		{"chapter", func(m Model) Model { return update(m, projectnav.ChapterCreateMsg{}) }},
+		{"state entry", func(m Model) Model { return update(m, statenav.StateCreateMsg{Type: state.StateCharacter}) }},
+		{"category", func(m Model) Model { return update(m, statenav.CategoryCreateMsg{}) }},
+		{"path", func(m Model) Model { return runColon(m, "OpenProject") }},
+		{"setup key step", func(m Model) Model {
+			m = runColon(m, "setup")
+			m = pressEnter(update(m, keyRunes("1")))
+			return pressEnter(m) // empty key: the hint narrows the row
+		}},
+		{"connect picker", func(m Model) Model { return runColon(m, "connect") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := promptModel(t)
+			m = update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+			m = tc.open(m)
+			if m.activePrompt() == promptNone {
+				t.Fatal("prompt did not open")
+			}
+			m = typeText(m, long)
+			// A resize leaves the input at a width other than the drawn one.
+			m = update(m, tea.WindowSizeMsg{Width: 70, Height: 20})
+			before := m.prompt
+			m.View()
+			m.View()
+			if !reflect.DeepEqual(before, m.prompt) {
+				t.Fatalf("View changed prompt state:\nbefore %+v\nafter  %+v", before, m.prompt)
+			}
+		})
 	}
 }

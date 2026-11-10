@@ -16,81 +16,69 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/llm"
 )
 
-// RegisterCommands adds LLM commands to the registry
-func RegisterCommands(registry *command.Registry, client *llm.Client) {
-	// Selection-based edit commands. Each rewrites the visual selection and returns
-	// a diff for accept/reject; they differ only in prompt, so they share
-	// ExecuteSelectionEdit (dispatched in app.executeRegisteredCommand).
-	for _, c := range []struct{ id, name, desc string }{
-		{"llm.tighten", "Tighten Text", "Tighten and improve selected text"},
-		{"llm.show-dont-tell", "Show, Don't Tell", "Dramatize telling in the selection through action and sensory detail"},
-		{"llm.dialogue", "Polish Dialogue", "Make selected dialogue natural and character-distinct"},
-		{"llm.expand", "Expand Prose", "Expand the selection with vivid, concrete detail"},
-		{"llm.rewrite-voice", "Rewrite in Voice", "Rewrite the selection to match the project voice guide"},
-	} {
-		registry.Register(command.Command{
-			ID:          c.id,
-			Name:        c.name,
-			Description: c.desc,
-			Category:    "LLM",
-			Modes:       []int{command.ModeVisual},
-			Execute: func(ctx *command.Context) command.Result {
-				// Placeholder — actual execution is async via ExecuteSelectionEdit.
-				return command.Result{Type: command.ResultError, Content: "Use async execution"}
-			},
-		})
+// RunFunc builds an LLM command's request. client is the app's live client at
+// dispatch (never one captured when the definitions were built), ctx is the
+// immutable snapshot taken at dispatch, and reqCtx bounds and cancels the call.
+type RunFunc func(client *llm.Client, ctx *command.Context, reqCtx context.Context) tea.Cmd
+
+// Command is an LLM command's one definition: what completion and :help show
+// (Info, Category "LLM"), and everything the app needs to start it. Unlike a
+// command.Command it has no synchronous Execute; it runs asynchronously through Run.
+type Command struct {
+	command.Info
+	// Status is the loading label shown while the request runs.
+	Status string
+	// Binding says which buffer state the result stays valid for.
+	Binding command.Binding
+	// Target is the project-relative file an accept writes and re-fingerprints
+	// ("" when the command writes none).
+	Target string
+	// Run starts the request.
+	Run RunFunc
+}
+
+// selectionEdit returns the runner for a selection-based edit: they differ only
+// in prompt, so they share ExecuteSelectionEdit.
+func selectionEdit(prompt PromptFunc) RunFunc {
+	return func(client *llm.Client, ctx *command.Context, reqCtx context.Context) tea.Cmd {
+		return ExecuteSelectionEdit(client, ctx, reqCtx, prompt)
 	}
+}
 
-	registry.Register(command.Command{
-		ID:          "llm.continuity",
-		Name:        "Check Continuity",
-		Description: "Check chapter for continuity issues",
-		Category:    "LLM",
-		// Operates on the whole chapter (not a selection), so it belongs in the
-		// Normal mode as well as Visual.
-		Modes: []int{command.ModeNormal, command.ModeVisual},
-		Execute: func(ctx *command.Context) command.Result {
-			// This is a placeholder - actual execution is async via ExecuteAsync
-			return command.Result{Type: command.ResultError, Content: "Use async execution"}
-		},
-	})
-
-	registry.Register(command.Command{
-		ID:          "llm.summarize",
-		Name:        "Summarize Chapter",
-		Description: "Summarize the current chapter",
-		Category:    "LLM",
-		// Whole-chapter operation, so available in Normal and Visual modes.
-		Modes: []int{command.ModeNormal, command.ModeVisual},
-		Execute: func(ctx *command.Context) command.Result {
-			// This is a placeholder - actual execution is async via ExecuteAsync
-			return command.Result{Type: command.ResultError, Content: "Use async execution"}
-		},
-	})
-
-	registry.Register(command.Command{
-		ID:          "llm.voice-guide",
-		Name:        "Generate Voice Guide",
-		Description: "Create or update the project voice guide from the current text",
-		Category:    "LLM",
-		Modes:       []int{command.ModeNormal, command.ModeVisual},
-		Execute: func(ctx *command.Context) command.Result {
-			// This is a placeholder - actual execution is async via ExecuteAsync
-			return command.Result{Type: command.ResultError, Content: "Use async execution"}
-		},
-	})
-
-	registry.Register(command.Command{
-		ID:          "llm.extract-state",
-		Name:        "Extract State",
-		Description: "Propose new character/location bible entries from the chapter or selection",
-		Category:    "LLM",
-		Modes:       []int{command.ModeNormal, command.ModeVisual},
-		Execute: func(ctx *command.Context) command.Result {
-			// Placeholder — actual execution is async via ExecuteExtractState.
-			return command.Result{Type: command.ResultError, Content: "Use async execution"}
-		},
-	})
+// Commands returns the LLM command definitions in :help order. Each call builds a
+// fresh slice; the definitions hold no client and no mutable state.
+func Commands() []Command {
+	edit := func(id, verb, name, desc, status string, prompt PromptFunc) Command {
+		return Command{
+			Info:    command.Info{ID: id, Verb: verb, Name: name, Description: desc, Category: "LLM"},
+			Status:  status,
+			Binding: command.BindRevision,
+			Run:     selectionEdit(prompt),
+		}
+	}
+	// whole builds a command over the whole chapter (or the selection), whose
+	// result survives edits made while the request runs.
+	whole := func(id, verb, name, desc, status string, run RunFunc) Command {
+		return Command{
+			Info:    command.Info{ID: id, Verb: verb, Name: name, Description: desc, Category: "LLM"},
+			Status:  status,
+			Binding: command.BindSource,
+			Run:     run,
+		}
+	}
+	voiceGuide := whole("llm.voice-guide", "VoiceGuide", "Generate Voice Guide", "Create or update the project voice guide from the current text", "Generating voice guide", ExecuteVoiceGuide)
+	voiceGuide.Target = "state/style/voice.md"
+	return []Command{
+		edit("llm.tighten", "Tighten", "Tighten Text", "Tighten and improve selected text", "Analyzing text", llm.TightenParagraphPrompt),
+		edit("llm.show-dont-tell", "ShowDontTell", "Show, Don't Tell", "Dramatize telling in the selection through action and sensory detail", "Rewriting (show, don't tell)", llm.ShowDontTellPrompt),
+		edit("llm.dialogue", "Dialogue", "Polish Dialogue", "Make selected dialogue natural and character-distinct", "Polishing dialogue", llm.PolishDialoguePrompt),
+		edit("llm.expand", "Expand", "Expand Prose", "Expand the selection with vivid, concrete detail", "Expanding prose", llm.ExpandProsePrompt),
+		edit("llm.rewrite-voice", "RewriteVoice", "Rewrite in Voice", "Rewrite the selection to match the project voice guide", "Rewriting in voice", llm.RewriteInVoicePrompt),
+		whole("llm.continuity", "Continuity", "Check Continuity", "Check chapter for continuity issues", "Checking continuity", ExecuteContinuityCheck),
+		whole("llm.summarize", "Summarize", "Summarize Chapter", "Summarize the current chapter", "Summarizing chapter", ExecuteSummarize),
+		voiceGuide,
+		whole("llm.extract-state", "ExtractState", "Extract State", "Propose new character/location bible entries from the chapter or selection", "Extracting state", ExecuteExtractState),
+	}
 }
 
 // ExecuteExtractState asks the model for candidate story-bible entries in the
@@ -99,7 +87,7 @@ func RegisterCommands(registry *command.Registry, client *llm.Client) {
 func ExecuteExtractState(client *llm.Client, ctx *command.Context, reqCtx context.Context) tea.Cmd {
 	return func() tea.Msg {
 		errResult := func(msg string) tea.Msg {
-			return ResponseMsg{CommandID: "llm.extract-state", Result: command.Result{Type: command.ResultError, Content: msg}}
+			return ResponseMsg{Result: command.Result{Type: command.ResultError, Content: msg}}
 		}
 		if !client.IsConfiguredContext(reqCtx) {
 			return errResult(client.UnconfiguredMessage(reqCtx))
@@ -122,9 +110,8 @@ func ExecuteExtractState(client *llm.Client, ctx *command.Context, reqCtx contex
 			return errResult("could not parse model response: " + perr.Error())
 		}
 		return ResponseMsg{
-			CommandID: "llm.extract-state",
-			Usage:     usage,
-			Result:    command.Result{Type: command.ResultStateProposals, StateProposals: props, StateSkipped: skipped},
+			Usage:  usage,
+			Result: command.Result{Type: command.ResultStateProposals, StateProposals: props, StateSkipped: skipped},
 		}
 	}
 }
@@ -195,15 +182,15 @@ type PromptFunc func(text, voiceGuide string) (system, user string)
 
 // ExecuteSelectionEdit runs any selection-based diff command (tighten, show-don't-tell,
 // polish-dialogue, expand) asynchronously. It requires a visual-mode selection and
-// returns a ResultDiff carrying character offsets + File/BufferGen so the accepted
-// edit splices back into exactly the selected range of the buffer it was computed
-// against (see the ResponseMsg/DiffAcceptedMsg staleness guards in handleLLMResponse and handleDiffAccepted in internal/app/llm_msgs.go). reqCtx
-// bounds and can cancel the underlying request (per-call timeout + user abort).
-func ExecuteSelectionEdit(client *llm.Client, ctx *command.Context, reqCtx context.Context, commandID string, prompt PromptFunc) tea.Cmd {
+// returns a ResultDiff carrying character offsets so the accepted edit splices back
+// into exactly the selected range of the buffer it was computed against. The app
+// stamps the request identity and applies the staleness rules (stillCurrent in
+// internal/app/pending.go). The selection-edit definitions in Commands dispatch it.
+// reqCtx bounds and can cancel the underlying request (per-call timeout + user abort).
+func ExecuteSelectionEdit(client *llm.Client, ctx *command.Context, reqCtx context.Context, prompt PromptFunc) tea.Cmd {
 	return func() tea.Msg {
 		if !client.IsConfiguredContext(reqCtx) {
 			return ResponseMsg{
-				CommandID: commandID,
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: client.UnconfiguredMessage(reqCtx),
@@ -213,7 +200,6 @@ func ExecuteSelectionEdit(client *llm.Client, ctx *command.Context, reqCtx conte
 
 		if !ctx.HasSelection {
 			return ResponseMsg{
-				CommandID: commandID,
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: "No text selected. Press 'v' to enter visual mode and select text first.",
@@ -226,7 +212,6 @@ func ExecuteSelectionEdit(client *llm.Client, ctx *command.Context, reqCtx conte
 		response, usage, err := client.Complete(reqCtx, system, user)
 		if err != nil {
 			return ResponseMsg{
-				CommandID: commandID,
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: err.Error(),
@@ -235,10 +220,7 @@ func ExecuteSelectionEdit(client *llm.Client, ctx *command.Context, reqCtx conte
 		}
 
 		return ResponseMsg{
-			CommandID: commandID,
-			File:      ctx.CurrentFile,
-			BufferGen: ctx.BufferGen,
-			Usage:     usage,
+			Usage: usage,
 			Result: command.Result{
 				Type:         command.ResultDiff,
 				OriginalText: ctx.SelectedText,
@@ -247,17 +229,9 @@ func ExecuteSelectionEdit(client *llm.Client, ctx *command.Context, reqCtx conte
 				EndLine:      ctx.SelectionEnd,
 				StartCol:     ctx.SelectionStartCol,
 				EndCol:       ctx.SelectionEndCol,
-				File:         ctx.CurrentFile,
-				BufferGen:    ctx.BufferGen,
 			},
 		}
 	}
-}
-
-// ExecuteTighten runs the tighten command asynchronously. Thin wrapper over
-// ExecuteSelectionEdit kept for its stable exported signature.
-func ExecuteTighten(client *llm.Client, ctx *command.Context, reqCtx context.Context) tea.Cmd {
-	return ExecuteSelectionEdit(client, ctx, reqCtx, "llm.tighten", llm.TightenParagraphPrompt)
 }
 
 // ExecuteVoiceGuide generates or updates the project's voice guide asynchronously.
@@ -265,7 +239,6 @@ func ExecuteVoiceGuide(client *llm.Client, ctx *command.Context, reqCtx context.
 	return func() tea.Msg {
 		if !client.IsConfiguredContext(reqCtx) {
 			return ResponseMsg{
-				CommandID: "llm.voice-guide",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: client.UnconfiguredMessage(reqCtx),
@@ -275,7 +248,6 @@ func ExecuteVoiceGuide(client *llm.Client, ctx *command.Context, reqCtx context.
 
 		if !ctx.IsProject {
 			return ResponseMsg{
-				CommandID: "llm.voice-guide",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: "Not in a project",
@@ -289,7 +261,6 @@ func ExecuteVoiceGuide(client *llm.Client, ctx *command.Context, reqCtx context.
 		}
 		if strings.TrimSpace(sample) == "" {
 			return ResponseMsg{
-				CommandID: "llm.voice-guide",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: "No writing sample available. Open a chapter or select prose first.",
@@ -301,7 +272,6 @@ func ExecuteVoiceGuide(client *llm.Client, ctx *command.Context, reqCtx context.
 		response, usage, err := client.Complete(reqCtx, system, user)
 		if err != nil {
 			return ResponseMsg{
-				CommandID: "llm.voice-guide",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: err.Error(),
@@ -312,8 +282,7 @@ func ExecuteVoiceGuide(client *llm.Client, ctx *command.Context, reqCtx context.
 		// Never write from this goroutine: return the proposal for review and let
 		// the app write it (atomically, keeping a .bak) only if the user accepts.
 		return ResponseMsg{
-			CommandID: "llm.voice-guide",
-			Usage:     usage,
+			Usage: usage,
 			Result: command.Result{
 				Type:         command.ResultVoiceGuide,
 				OriginalText: ctx.VoiceGuide,
@@ -331,7 +300,6 @@ func ExecuteSummarize(client *llm.Client, ctx *command.Context, reqCtx context.C
 	return func() tea.Msg {
 		if !client.IsConfiguredContext(reqCtx) {
 			return ResponseMsg{
-				CommandID: "llm.summarize",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: client.UnconfiguredMessage(reqCtx),
@@ -341,7 +309,6 @@ func ExecuteSummarize(client *llm.Client, ctx *command.Context, reqCtx context.C
 
 		if strings.TrimSpace(ctx.EditorContent) == "" {
 			return ResponseMsg{
-				CommandID: "llm.summarize",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: "Nothing to summarize — open a chapter first.",
@@ -351,8 +318,7 @@ func ExecuteSummarize(client *llm.Client, ctx *command.Context, reqCtx context.C
 
 		system, user := llm.SummarizeChapterPrompt(ctx.EditorContent)
 		return StreamStartMsg{
-			CommandID: "llm.summarize",
-			Ch:        client.CompleteStream(reqCtx, system, user),
+			Ch: client.CompleteStream(reqCtx, system, user),
 		}
 	}
 }
@@ -364,7 +330,6 @@ func ExecuteContinuityCheck(client *llm.Client, ctx *command.Context, reqCtx con
 	return func() tea.Msg {
 		if !client.IsConfiguredContext(reqCtx) {
 			return ResponseMsg{
-				CommandID: "llm.continuity",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: client.UnconfiguredMessage(reqCtx),
@@ -376,13 +341,12 @@ func ExecuteContinuityCheck(client *llm.Client, ctx *command.Context, reqCtx con
 		for name, path := range ctx.StateFilePaths {
 			data, err := os.ReadFile(path)
 			if err != nil {
-				return ResponseMsg{CommandID: "llm.continuity", Result: command.Result{Type: command.ResultError, Content: fmt.Sprintf("continuity aborted; unreadable state %s: %v", name, err)}}
+				return ResponseMsg{Result: command.Result{Type: command.ResultError, Content: fmt.Sprintf("continuity aborted; unreadable state %s: %v", name, err)}}
 			}
 			stateFiles[name] = string(data)
 		}
 		if len(stateFiles) == 0 {
 			return ResponseMsg{
-				CommandID: "llm.continuity",
 				Result: command.Result{
 					Type:    command.ResultError,
 					Content: "No state files found. Run :InitState to create world state.",
@@ -414,9 +378,8 @@ func ExecuteContinuityCheck(client *llm.Client, ctx *command.Context, reqCtx con
 		}
 		prefix += "\n"
 		return StreamStartMsg{
-			CommandID: "llm.continuity",
-			Ch:        client.CompleteStream(reqCtx, system, user),
-			Prefix:    prefix,
+			Ch:     client.CompleteStream(reqCtx, system, user),
+			Prefix: prefix,
 		}
 	}
 }

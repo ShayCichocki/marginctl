@@ -48,12 +48,12 @@ func TestReportStreamSurvivesTypingDuringRequest(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				m, _, _ := afterEditModel(t)
-				_ = m.startLLM("Working", kind, noopLLM)
-				op := m.llmOperation
+				_ = m.startLLM(llmDef(t, kind), noopLLM)
+				op := m.llmReq.operation
 				if typed {
 					m = typeIntoBuffer(m)
 				}
-				m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+				m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 				if !m.results.Streaming() {
 					t.Fatalf("stream did not start; notice=%q", m.notice)
 				}
@@ -73,7 +73,7 @@ func TestReportStreamSurvivesTypingDuringRequest(t *testing.T) {
 						t.Fatalf("view lacks %q:\n%s", want, view)
 					}
 				}
-				if m.llmLoading {
+				if m.llmReq.loading {
 					t.Fatal("request still loading after stream end")
 				}
 				if strings.Contains(view, "Stale") || strings.Contains(m.notice, "Stale") {
@@ -96,10 +96,10 @@ func TestVoiceGuideAcceptedAfterTypingDuringRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	voice := filepath.Join(m.project.Root, "state", "style", "voice.md")
-	_ = m.startLLM("Voice guide", "llm.voice-guide", noopLLM)
-	op := m.llmOperation
+	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
+	op := m.llmReq.operation
 	m = typeIntoBuffer(m)
-	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op,
+	m = update(m, llmcmd.ResponseMsg{Operation: op,
 		Result: command.Result{Type: command.ResultVoiceGuide, ProposedText: "GUIDE TEXT"}})
 
 	view := m.View()
@@ -122,10 +122,10 @@ func TestVoiceGuideAcceptedAfterTypingDuringRequest(t *testing.T) {
 
 func TestExtractStateAppliedAfterTypingDuringRequest(t *testing.T) {
 	m, _, _ := afterEditModel(t)
-	_ = m.startLLM("Extracting", "llm.extract-state", noopLLM)
-	op := m.llmOperation
+	_ = m.startLLM(llmDef(t, "llm.extract-state"), noopLLM)
+	op := m.llmReq.operation
 	m = typeIntoBuffer(m)
-	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op, Result: command.Result{
+	m = update(m, llmcmd.ResponseMsg{Operation: op, Result: command.Result{
 		Type: command.ResultStateProposals,
 		StateProposals: []command.StateProposal{
 			{Category: "characters", Name: "Mara", Summary: "x", Action: "create"},
@@ -146,18 +146,17 @@ func TestExtractStateAppliedAfterTypingDuringRequest(t *testing.T) {
 }
 
 func TestSelectionEditStillDiscardedAfterTyping(t *testing.T) {
-	m, ch1, _ := afterEditModel(t)
-	_ = m.startLLM("Tightening", "llm.tighten", noopLLM)
-	op := m.llmOperation
-	gen := m.bufferGen
+	m, _, _ := afterEditModel(t)
+	_ = m.startLLM(llmDef(t, "llm.tighten"), noopLLM)
+	op := m.llmReq.operation
 	m = typeIntoBuffer(m)
-	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op, File: ch1, BufferGen: gen,
+	m = update(m, llmcmd.ResponseMsg{Operation: op,
 		Result: command.Result{Type: command.ResultDiff, ProposedText: "tighter"}})
 	if m.pendingAction != nil || m.results.Visible() {
 		t.Fatalf("splice result survived an edit: pending=%v visible=%v", m.pendingAction, m.results.Visible())
 	}
-	if m.notice != staleNotice || m.llmLoading {
-		t.Fatalf("notice=%q loading=%v", m.notice, m.llmLoading)
+	if m.notice != staleNotice || m.llmReq.loading {
+		t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.loading)
 	}
 }
 
@@ -183,9 +182,8 @@ func TestFileSwitchDiscardsEveryKind(t *testing.T) {
 				if err := m.state.Initialize(); err != nil {
 					t.Fatal(err)
 				}
-				_ = m.startLLM("Working", k.kind, noopLLM)
-				op := m.llmOperation
-				gen := m.bufferGen
+				_ = m.startLLM(llmDef(t, k.kind), noopLLM)
+				op := m.llmReq.operation
 				if err := m.loadIntoEditor(ch2); err != nil {
 					t.Fatal(err)
 				}
@@ -195,7 +193,7 @@ func TestFileSwitchDiscardsEveryKind(t *testing.T) {
 					}
 				}
 				if k.stream {
-					m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+					m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 				} else {
 					res := command.Result{Type: command.ResultVoiceGuide, ProposedText: "G"}
 					switch k.kind {
@@ -205,13 +203,13 @@ func TestFileSwitchDiscardsEveryKind(t *testing.T) {
 					case "llm.tighten":
 						res = command.Result{Type: command.ResultDiff, ProposedText: "tighter"}
 					}
-					m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op, File: ch1, BufferGen: gen, Result: res})
+					m = update(m, llmcmd.ResponseMsg{Operation: op, Result: res})
 				}
 				if m.results.Visible() || m.results.Streaming() || m.pendingAction != nil {
 					t.Fatalf("result survived a file switch: visible=%v pending=%v", m.results.Visible(), m.pendingAction)
 				}
-				if m.notice != staleNotice || m.llmLoading {
-					t.Fatalf("notice=%q loading=%v", m.notice, m.llmLoading)
+				if m.notice != staleNotice || m.llmReq.loading {
+					t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.loading)
 				}
 			})
 		}
@@ -224,9 +222,9 @@ func TestEditAfterProposalShownStillInvalidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	voice := filepath.Join(m.project.Root, "state", "style", "voice.md")
-	_ = m.startLLM("Voice guide", "llm.voice-guide", noopLLM)
-	op := m.llmOperation
-	m = update(m, llmcmd.ResponseMsg{ReqID: op.RequestID, Operation: op,
+	_ = m.startLLM(llmDef(t, "llm.voice-guide"), noopLLM)
+	op := m.llmReq.operation
+	m = update(m, llmcmd.ResponseMsg{Operation: op,
 		Result: command.Result{Type: command.ResultVoiceGuide, ProposedText: "GUIDE TEXT"}})
 	if m.pendingAction == nil {
 		t.Fatal("proposal did not arrive")
@@ -252,10 +250,10 @@ func TestEditAfterProposalShownStillInvalidates(t *testing.T) {
 func TestStreamedReportDoesNotInheritEarlierResultState(t *testing.T) {
 	m, _, _ := afterEditModel(t)
 	m.results.ShowAction(command.Result{Type: command.ResultText, Content: "earlier report"}, 0,
-		llmcmd.Operation{RequestID: 777, Kind: "llm.voice-guide", SourceFile: "earlier.md"})
-	_ = m.startLLM("Working", "llm.summarize", noopLLM)
-	op := m.llmOperation
-	m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+		command.Operation{RequestID: 777, Binding: command.BindSource, SourceFile: "earlier.md"})
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
+	op := m.llmReq.operation
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
 	m.focus = FocusEditor
 	m.editor.Focus()
@@ -279,9 +277,9 @@ func TestStreamEndAfterFileSwitchIsDiscarded(t *testing.T) {
 	for _, kind := range []string{"llm.summarize", "llm.continuity"} {
 		t.Run(kind, func(t *testing.T) {
 			m, _, ch2 := afterEditModel(t)
-			_ = m.startLLM("Working", kind, noopLLM)
-			op := m.llmOperation
-			m = update(m, llmcmd.StreamStartMsg{ReqID: op.RequestID, Operation: op, Ch: make(chan llm.StreamEvent)})
+			_ = m.startLLM(llmDef(t, kind), noopLLM)
+			op := m.llmReq.operation
+			m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 			m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
 			if err := m.loadIntoEditor(ch2); err != nil {
 				t.Fatal(err)
@@ -290,8 +288,8 @@ func TestStreamEndAfterFileSwitchIsDiscarded(t *testing.T) {
 			if strings.Contains(m.View(), "LATE TAIL") {
 				t.Fatalf("terminal event appended a report beside another chapter:\n%s", m.View())
 			}
-			if m.notice != staleNotice || m.llmLoading {
-				t.Fatalf("notice=%q loading=%v", m.notice, m.llmLoading)
+			if m.notice != staleNotice || m.llmReq.loading {
+				t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.loading)
 			}
 		})
 	}

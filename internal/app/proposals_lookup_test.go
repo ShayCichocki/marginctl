@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 )
 
 func TestSectionHeadingProposalDoesNotOverwriteHandMadeEntry(t *testing.T) {
@@ -68,8 +67,8 @@ func TestConfirmationShowsExactFilesAndTruthfulCounts(t *testing.T) {
 		{Category: "characters", Name: "Alice", Action: "update", Summary: "changed", Proposed: "# Alice\nx\n"},
 		{Category: "timeline", Name: "t", Action: "append", Summary: "later", Proposed: "Day 2"},
 	}
-	m.llmReqID = 7
-	m.showStateProposals(props, 0, llmcmd.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Kind: "llm.extract-state"})
+	m.llmReq.id = 7
+	m.showStateProposals(props, 0, command.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Binding: command.BindSource})
 	if m.pendingAction == nil {
 		t.Fatalf("no confirmation; notice=%q", m.notice)
 	}

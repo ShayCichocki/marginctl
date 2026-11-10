@@ -24,19 +24,16 @@ func (m *Model) startSetup(force bool) tea.Cmd {
 		m.setErrorNotice("config already exists at " + config.Path() + " — :setup! to overwrite, or edit the file directly")
 		return nil
 	}
-	m.setPrompt(promptSetup)
-	m.setupStep = setupStepProvider
-	m.setupProvider = ""
-	m.setupBuffer = ""
-	m.prompt.Reset()
+	m.openPrompt(promptSetup)
+	m.prompt.setupStep = setupStepProvider
+	m.prompt.setupProvider = ""
 	return nil
 }
 
 func (m *Model) resetSetup() {
-	m.setPrompt(promptNone)
-	m.setupStep = setupStepProvider
-	m.setupProvider = ""
-	m.setupBuffer = ""
+	m.closePrompt()
+	m.prompt.setupStep = setupStepProvider
+	m.prompt.setupProvider = ""
 }
 
 // parseProviderChoice maps setup input (a menu number or a provider name) to a
@@ -61,30 +58,29 @@ func (m *Model) handleSetupInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyEnter:
-		if m.setupStep == setupStepProvider {
-			provider, ok := parseProviderChoice(m.setupBuffer)
+		if m.prompt.setupStep == setupStepProvider {
+			provider, ok := parseProviderChoice(m.prompt.input.Value())
 			if !ok {
-				m.setupBuffer = ""
+				m.prompt.input.SetValue("")
 				m.setErrorNotice("Choose a provider: 1 anthropic · 2 openai · 3 vercel (esc to cancel)")
 				return m, nil
 			}
-			m.setupProvider = provider
-			m.setupStep = setupStepKey
-			m.setupBuffer = ""
-			m.prompt.Reset()
+			m.prompt.setupProvider = provider
+			m.prompt.setupStep = setupStepKey
+			m.prompt.input.Reset()
 			return m, nil
 		}
-		key := strings.TrimSpace(m.setupBuffer)
+		key := strings.TrimSpace(m.prompt.input.Value())
 		if key == "" {
 			m.setErrorNotice("API key required (esc to cancel)")
 			return m, nil
 		}
-		provider := m.setupProvider
+		provider := m.prompt.setupProvider
 		m.resetSetup()
 		return m, m.finishSetup(provider, key)
 
 	default:
-		m.editPrompt(&m.setupBuffer, msg, nil)
+		m.editPrompt(msg)
 		return m, nil
 	}
 }
@@ -120,16 +116,11 @@ func (m *Model) finishSetup(provider, key string) tea.Cmd {
 // setupPromptLine renders the bottom-bar prompt for the current setup step.
 // The API key is masked; only its length shows.
 func (m *Model) setupPromptLine() string {
-	m.syncPrompt(&m.setupBuffer)
-	width := m.width
-	if width <= 0 {
-		width = 120
+	in := m.prompt.input
+	in.SetWidth(m.promptInputWidth())
+	if m.prompt.setupStep == setupStepProvider {
+		return "LLM provider - 1 anthropic / 2 openai / 3 vercel: " + in.View()
 	}
-	m.prompt.SetWidth(width)
-	if m.setupStep == setupStepProvider {
-		return "LLM provider - 1 anthropic / 2 openai / 3 vercel: " + m.prompt.View()
-	}
-	m.prompt.SetMasked(true)
-	defer m.prompt.SetMasked(false)
-	return fmt.Sprintf("%s API key (enter to save / esc to cancel): %s", m.setupProvider, m.prompt.View())
+	in.SetMasked(true)
+	return fmt.Sprintf("%s API key (enter to save / esc to cancel): %s", m.prompt.setupProvider, in.View())
 }

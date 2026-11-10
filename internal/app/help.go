@@ -20,9 +20,21 @@ func (m *Model) showHelp() tea.Cmd {
 	return nil
 }
 
+// helpAfterVerb holds the static ": commands" lines that sit between builtin
+// rows, keyed by the first verb of the row they follow.
+var helpAfterVerb = map[string]string{
+	"ChapterRename": "  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator\n",
+	"recover": `  Tab / Shift+Tab  cycle command-name completions
+  Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
+  Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
+  From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
+  :Continuity aborts on unreadable state and reports checked/omitted state entries.
+`,
+}
+
 // helpText builds the in-app reference: global keys, editor basics, ":"
-// commands, and every registered command grouped by category (pulled live from
-// the registry so new commands appear without touching this file).
+// commands, and every named command grouped by category (pulled live from the
+// verb index so new commands appear without touching this file).
 func (m *Model) helpText() string {
 	var b strings.Builder
 	b.WriteString(`MARGINCTL HELP
@@ -43,33 +55,14 @@ Editor (vim-like)
   counts compose: 3j, 2dd, d3w
 
 : commands
-  :w [path]    save (path = save-as)     :w! overwrite changed/existing target
-  :q :q!       quit / force quit         :wq :wq! save and quit
-  :help        this screen               :setup   configure API-key provider
-  :connect openai  browser ChatGPT OAuth login   :connect openai --device  device login
-  :auth        show local ChatGPT auth status     :disconnect  delete local auth store
-  :model [id]  show / switch model       :search <text>  search all chapters
-  :replace old/new  replace across chapters (confirm first)
-  :note <text>  attach a note to the Visual selection   :notes [open|resolved|orphans]
-  :note-edit N text   :note-resolve N   :note-delete N   :notes-project [filter]
-  :ChapterRename name   :ChapterReorder N   :ChapterInsert N name
-  :ChapterDuplicate [name]   :ChapterArchive   :ChapterTrash   :ChapterRestore path
-  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator
-  :ToggleNav / :panes  hide/show navigator   :DistractionFree  editor-only canvas
-  :navwidth N / :resultswidth N  resize panes (persisted per project)
-  :notifications inspect persistent failure  :ack acknowledge it
-  :recover     restore crash-recovered changes   :discard  delete them
-  Tab / Shift+Tab  cycle command-name completions
-  Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
-  Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
-  From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
-  :Continuity aborts on unreadable state and reports checked/omitted state entries.
-  :ExtractState proposals: y apply all, n discard all, or ":" from the results pane
-  (only while proposals are pending; just these, :w and :q run there):
-  :proposal-review N   :proposal-accept N   :proposal-edit N text   :proposal-merge N
-  :proposal-skip N     :proposals  show the list again
-  In a review: y accept it, n skip it, Esc or q back to the list (nothing is discarded).
-
+`)
+	// The builtin commands are listed from their definitions, in table order,
+	// with the hand-maintained lines of helpAfterVerb after the row of their verb.
+	for _, h := range verbIndex.builtinHelp {
+		b.WriteString(h.text + "\n")
+		b.WriteString(helpAfterVerb[h.verb])
+	}
+	b.WriteString(`
 LLM auth
   :setup keeps API-key providers separate: anthropic, openai, and vercel.
   :connect openai activates provider chatgpt and stores ChatGPT OAuth locally.
@@ -84,27 +77,20 @@ LLM auth
 : named commands (PascalCase verbs)
 `)
 
-	// List the PascalCase aliases (sorted) with the registry command they run, so
-	// this stays in sync with colonAliases.
-	aliasVerbs := make([]string, 0, len(colonAliases))
-	for v := range colonAliases {
-		aliasVerbs = append(aliasVerbs, v)
-	}
-	sort.Strings(aliasVerbs)
-	for _, v := range aliasVerbs {
-		name := colonAliases[v]
-		if c := m.registry.Get(colonAliases[v]); c != nil {
-			name = c.Name
-		}
-		fmt.Fprintf(&b, "  :%-14s %s\n", v, name)
+	// List the PascalCase verbs (sorted) with their command names, so this stays in
+	// sync with the command definitions.
+	named := append([]command.Info(nil), verbIndex.named...)
+	sort.Slice(named, func(i, j int) bool { return named[i].Verb < named[j].Verb })
+	for _, c := range named {
+		fmt.Fprintf(&b, "  :%-14s %s\n", c.Verb, c.Name)
 	}
 
 	b.WriteString("\nAll commands (run via : or the matching PascalCase verb)\n")
 
-	// Group registry commands by category, preserving registration order.
+	// Group the named commands by category, preserving definition order.
 	var categories []string
-	byCategory := make(map[string][]command.Command)
-	for _, c := range m.registry.All() {
+	byCategory := make(map[string][]command.Info)
+	for _, c := range verbIndex.named {
 		if _, seen := byCategory[c.Category]; !seen {
 			categories = append(categories, c.Category)
 		}

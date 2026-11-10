@@ -44,9 +44,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// While an LLM request is in flight, Esc aborts it. Handled before the
 	// overlay/prompt/editor routing so a long call is always cancelable.
 	// "q" on a focused streaming report pane is the same cancel.
-	if m.llmLoading && (msg.String() == "esc" ||
+	if m.llmReq.loading && (msg.String() == "esc" ||
 		(msg.String() == "q" && m.focus == FocusResults && m.results.Streaming() && m.activePrompt() == promptNone)) {
-		m.results.StreamFailed(m.streamBuf, "Cancelled by user")
+		m.results.StreamFailed(m.llmReq.streamBuf, "Cancelled by user")
 		m.cancelLLM()
 		m.setNotice("LLM request cancelled")
 		m.updateStatusBar()
@@ -70,11 +70,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case promptSearch:
 		return m.handleSearchInput(msg)
 	case promptChapter:
-		return m.handleNewChapterInput(msg)
+		return m.handleNamePrompt(msg, m.submitNewChapter)
 	case promptStateName:
-		return m.handleNewStateInput(msg)
+		return m.handleNamePrompt(msg, m.submitNewStateEntry)
 	case promptCategory:
-		return m.handleNewCategoryInput(msg)
+		return m.handleNamePrompt(msg, m.submitNewCategory)
 	case promptPath:
 		return m.handlePathInput(msg)
 	case promptSetup:
@@ -98,21 +98,15 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Focus is never moved, so closing the prompt leaves it where it was.
 		fromResults := m.focus == FocusResults && m.results.Visible() && m.proposalsPending()
 		if fromResults || (m.focus == FocusEditor && (m.editor.Mode == editor.ModeNormal || m.editor.Mode == editor.ModeVisual)) {
-			m.setPrompt(promptCommand)
-			m.commandFromResults = fromResults
-			m.commandBuffer = ""
-			m.prompt.Reset()
-			m.prompt.SetHistory(m.commandHistory)
-			m.resetCompletion()
+			m.openPrompt(promptCommand)
+			m.prompt.fromResults = fromResults
 			return m, nil
 		}
 
 	case "/":
 		// Enter search input (only from the editor in normal mode)
 		if m.editor.Mode == editor.ModeNormal && m.focus == FocusEditor {
-			m.setPrompt(promptSearch)
-			m.searchBuffer = ""
-			m.prompt.Reset()
+			m.openPrompt(promptSearch)
 			return m, nil
 		}
 

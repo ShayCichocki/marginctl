@@ -1,9 +1,9 @@
 package app
 
 import (
+	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/outline"
 	"github.com/ShayCichocki/marginctl/internal/project"
 	"github.com/ShayCichocki/marginctl/internal/projectnav"
@@ -33,13 +33,7 @@ func (m *Model) OpenPath(path string) error {
 	staged.lastSwapWritten = false
 	staged.loadedFingerprint = fsutil.Fingerprint{}
 	staged.leftPaneMode = PaneModeOutline
-	staged.llmCancel = nil
-	staged.llmLoading = false
-	staged.llmStatus = ""
-	staged.streamCh = nil
-	staged.streamBuf = ""
-	staged.llmReqID = m.llmReqID + 1
-	staged.llmOperation = llmcmd.Operation{}
+	staged.llmReq = llmRequest{id: m.llmReq.id + 1}
 
 	if err := staged.project.Open(path); err != nil {
 		return err
@@ -135,7 +129,7 @@ func (m *Model) applyLoadedFile(loaded loadResult) {
 	m.parseOutlineNow(content)
 	m.bufferGen++ // new buffer identity — invalidates any in-flight LLM diff
 	m.bufferLoadGen = m.bufferGen
-	if op := m.results.Operation(); op.RequestID != 0 && (op.SourceFile != path || op.BufferRevision != m.bufferGen) {
+	if op := m.results.Operation(); op != (command.Operation{}) && !m.stillCurrent(op, deciding) {
 		m.results.MarkStale()
 		m.results.InvalidateAction()
 		m.clearPendingAction()
