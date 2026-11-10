@@ -12,7 +12,7 @@ import (
 func TestInitStateRegisteredAndSafeGuards(t *testing.T) {
 	r := NewRegistry()
 	r.RegisterDefaults()
-	cmd := r.Get("state.init")
+	cmd := getCommand(r, "state.init")
 	if cmd == nil {
 		t.Fatal("state.init not registered")
 	}

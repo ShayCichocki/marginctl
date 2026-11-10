@@ -26,6 +26,7 @@ type colonIndex struct {
 	verbs       map[string]colonVerb
 	completable []string       // sorted completable verbs
 	named       []command.Info // registry definitions, then LLM definitions, in definition order
+	builtinHelp []string       // each builtin row's :help lines, in table order
 }
 
 // verbIndex is read-only after init.
@@ -62,6 +63,7 @@ func buildColonIndex(rows []builtinCommand, registry []command.Command, llmDefs 
 		return nil
 	}
 	for _, bc := range rows {
+		idx.builtinHelp = append(idx.builtinHelp, bc.help)
 		for _, verb := range bc.verbs {
 			if err := add(verb, colonVerb{run: bc.run, completes: true, fromResults: bc.fromResults}); err != nil {
 				return colonIndex{}, err

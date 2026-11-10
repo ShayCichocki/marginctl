@@ -43,33 +43,17 @@ Editor (vim-like)
   counts compose: 3j, 2dd, d3w
 
 : commands
-  :w [path]    save (path = save-as)     :w! overwrite changed/existing target
-  :q :q!       quit / force quit         :wq :wq! save and quit
-  :help        this screen               :setup   configure API-key provider
-  :setup!      change provider or key when a config file exists
-  :connect openai  browser ChatGPT OAuth login   :connect openai --device  device login
-  :auth        show local ChatGPT auth status     :disconnect  delete local auth store
-  :model [id]  show / switch model       :search <text>  search all chapters
-  :replace old/new  replace across chapters (confirm first)
-  :note <text>  attach a note to the Visual selection   :notes [open|resolved|orphans]
-  :note-edit N text   :note-resolve N   :note-delete N   :notes-project [filter]
-  :ChapterRename name   :ChapterReorder N   :ChapterInsert N name
-  :ChapterDuplicate [name]   :ChapterArchive   :ChapterTrash   :ChapterRestore path
-  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator
-  :ToggleNav / :panes  hide/show navigator   :DistractionFree  editor-only canvas
-  :navwidth N / :resultswidth N  resize panes (persisted per project)
-  :notifications inspect persistent failure  :ack acknowledge it
-  :recover     restore crash-recovered changes   :discard  delete them
+`)
+	// The builtin commands are listed from their definitions, in table order.
+	for _, h := range verbIndex.builtinHelp {
+		b.WriteString(h + "\n")
+	}
+	b.WriteString(`  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator
   Tab / Shift+Tab  cycle command-name completions
   Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
   Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
   From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
   :Continuity aborts on unreadable state and reports checked/omitted state entries.
-  :ExtractState proposals: y apply all, n discard all, or ":" from the results pane
-  (only while proposals are pending; just these, :w and :q run there):
-  :proposal-review N   :proposal-accept N   :proposal-edit N text   :proposal-merge N
-  :proposal-skip N     :proposals  show the list again
-  In a review: y accept it, n skip it, Esc or q back to the list (nothing is discarded).
 
 LLM auth
   :setup keeps API-key providers separate: anthropic, openai, and vercel.

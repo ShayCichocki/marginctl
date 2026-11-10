@@ -189,11 +189,16 @@ func (m *Model) handleCommandInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // resultsPaneVerbAllowed reports whether a ":" command typed from the results
-// pane may run: the proposal commands plus the :w/:q family.
+// pane may run: the proposal commands plus the :w/:q family. A mistyped
+// proposal-* verb is let through so it reports "unknown command" rather than a
+// restriction its prefix appears to satisfy.
 func resultsPaneVerbAllowed(text string) bool {
 	verb, _, _ := strings.Cut(strings.TrimSpace(text), " ")
 	v, ok := verbIndex.verbs[verb]
-	return ok && v.fromResults
+	if !ok {
+		return strings.HasPrefix(verb, "proposal-")
+	}
+	return v.fromResults
 }
 
 // resetCompletion clears any in-progress Tab-completion cycle. Called on every

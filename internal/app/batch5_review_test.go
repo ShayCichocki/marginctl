@@ -100,7 +100,7 @@ func proposalPane(t *testing.T) Model {
 }
 
 func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
-	for _, cmd := range []string{"help", "WordCount", "Tighten", "search x", "Compile", "proposal-bogus 1"} {
+	for _, cmd := range []string{"help", "WordCount", "Tighten", "search x", "Compile"} {
 		m := proposalPane(t)
 		id := m.pendingAction.ID
 		m = runColon(m, cmd)
@@ -129,6 +129,20 @@ func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
 	m = runColon(m, "help")
 	if !strings.Contains(m.results.View(), "Editor") && !strings.Contains(m.results.View(), "help") {
 		t.Fatalf("editor-origin :help should run:\n%s", m.results.View())
+	}
+}
+
+// A mistyped proposal verb reports "unknown command", as it does everywhere
+// else, and leaves the batch alone.
+func TestResultsColonReportsMistypedProposalVerbAsUnknown(t *testing.T) {
+	m := proposalPane(t)
+	id := m.pendingAction.ID
+	m = runColon(m, "proposal-acept 1")
+	if m.notice != "unknown command: :proposal-acept" {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.Proposals) != 2 {
+		t.Fatal("a mistyped proposal verb disturbed the batch")
 	}
 }
 

@@ -393,7 +393,7 @@ func (m *Model) handleDiffAccepted(msg results.DiffAcceptedMsg) (tea.Model, tea.
 func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea.Model, tea.Cmd) {
 	// Write on accept only, on the live model (never from a tea.Cmd
 	// goroutine). WriteVoiceGuide is atomic and keeps a .bak of the prior guide.
-	if !m.pendingMatches(msg.ActionID, msg.Operation) || !m.stillCurrent(msg.Operation, deciding) {
+	if msg.Operation.Target == "" || !m.pendingMatches(msg.ActionID, msg.Operation) || !m.stillCurrent(msg.Operation, deciding) {
 		m.setErrorNotice("Stale voice guide discarded — project or target changed")
 		m.clearPendingAction()
 		return m, nil
@@ -402,7 +402,8 @@ func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea
 	if m.state == nil {
 		m.state = state.New(msg.Operation.ProjectRoot)
 	}
-	path := filepath.Join(msg.Operation.ProjectRoot, "state", "style", "voice.md")
+	// Write the file the operation's fingerprint guards, not a second spelling of it.
+	path := msg.Operation.Target
 	fp, _ := fsutil.FileFingerprint(path)
 	if err := m.writeExternalDocument(path, msg.Content, fp); err != nil {
 		m.err = err

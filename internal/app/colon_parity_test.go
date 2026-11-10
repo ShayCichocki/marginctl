@@ -125,7 +125,7 @@ func TestEveryNamedCommandHasOneReachableDefinition(t *testing.T) {
 
 func TestColonIndexRejectsDuplicateAndEmptyVerbs(t *testing.T) {
 	noop := func(*Model, string, string) tea.Cmd { return nil }
-	rows := []builtinCommand{{[]string{"w"}, noop, false}}
+	rows := []builtinCommand{{[]string{"w"}, noop, false, ""}}
 	reg := func(verb string, aliases ...string) command.Command {
 		return command.Command{Info: command.Info{ID: "x." + verb, Verb: verb, Aliases: aliases}}
 	}
@@ -396,5 +396,39 @@ func TestLLMCommandRunsOnTheClientLiveAtDispatch(t *testing.T) {
 	}
 	if hits.Load() != 1 || resp.Result.ProposedText != "tightened" {
 		t.Fatalf("server hits = %d, proposed = %q (result %+v)", hits.Load(), resp.Result.ProposedText, resp.Result)
+	}
+}
+
+// A builtin row's own help text is what :help shows for it: a row added to the
+// table appears in :help without touching help.go.
+func TestHelpRendersBuiltinRowHelp(t *testing.T) {
+	isolateAppEnv(t)
+	m, _, _ := openTestModel(t)
+	noop := func(*Model, string, string) tea.Cmd { return nil }
+	rows := append([]builtinCommand{{[]string{"zzprobe"}, noop, false, "  :zzprobe     probe help line"}}, builtinCommands...)
+	idx, err := buildColonIndex(rows, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := verbIndex
+	verbIndex = idx
+	t.Cleanup(func() { verbIndex = saved })
+	if help := m.helpText(); !strings.Contains(help, "  :zzprobe     probe help line\n") {
+		t.Errorf(":help does not show the help of a builtin row:\n%s", help)
+	}
+}
+
+// Every builtin row documents itself, and its help names every verb it runs.
+func TestEveryBuiltinRowHasHelpNamingItsVerbs(t *testing.T) {
+	for _, bc := range builtinCommands {
+		if strings.TrimSpace(bc.help) == "" {
+			t.Errorf("builtinCommands row %v has no help text", bc.verbs)
+			continue
+		}
+		for _, v := range bc.verbs {
+			if !regexp.MustCompile(`(?:^|[\s(/])` + regexp.QuoteMeta(":"+v) + `(?:$|[\s/])`).MatchString(bc.help) {
+				t.Errorf("help of row %v does not name :%s", bc.verbs, v)
+			}
+		}
 	}
 }

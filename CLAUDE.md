@@ -98,10 +98,13 @@ Panes communicate upward by returning typed messages (`ChapterSelectedMsg`,
   by value through `Update`.
 - Panes never reach into `app`; they emit messages.
 - Keep `README.md` accurate when you change user-visible keys, commands, or configuration.
-  `:help` (`internal/app/help.go`) has a hand-maintained static section followed by lists
-  generated from the named commands in `verbIndex` (each `Verb` with its `Name`, then every
-  command by `Category`); update the static section when you add a builtin `:` verb or key.
-  `TestHelpListsExactlyTheReachableCommands` fails when the two drift.
+  `:help` (`internal/app/help.go`) has a hand-maintained static section for keys and
+  explanations. Each `builtinCommands` row carries its own `help` lines, which `:help` prints in
+  table order under ": commands", followed by lists generated from the named commands in
+  `verbIndex` (each `Verb` with its `Name`, then every command by `Category`). Update the static
+  section when you add a key; a new builtin verb needs only its row, and its `help` must name
+  every verb the row runs. `TestHelpListsExactlyTheReachableCommands` and
+  `TestEveryBuiltinRowHasHelpNamingItsVerbs` fail when they drift.
 
 ## Integrity invariants
 
@@ -182,7 +185,7 @@ Chapter display titles use the same rule through `internal/mdtitle`. The navigat
 up in `verbIndex` (`colon.go`) and nowhere else. `init` builds that index from three kinds of
 definition and fails on a verb defined twice: rows of the `builtinCommands` table (app-side
 verbs; related verbs share a handler that receives the verb, and `fromResults` marks the rows
-allowed at the prompt opened from the results pane), the registry commands from
+allowed at the prompt opened from the results pane, and `help` is the row's `:help` text), the registry commands from
 `command.RegisterDefaults`, and the LLM commands from `llmcmd.Commands()`. A registry or LLM
 command carries its PascalCase `Verb`; registry commands run through `runRegistryCommand` and
 LLM commands through `runLLMCommand`, which passes the live client to the definition's runner.

@@ -190,34 +190,16 @@ type Operation struct {
 // Registry holds all registered commands
 type Registry struct {
 	commands []Command
-	// byID maps a command ID to its index in commands. Storing an index rather
-	// than a *Command avoids dangling pointers: appending to commands can move
-	// its backing array, which would invalidate any cached element pointers.
-	byID map[string]int
 }
 
 // NewRegistry creates a new command registry
 func NewRegistry() *Registry {
-	return &Registry{
-		commands: make([]Command, 0),
-		byID:     make(map[string]int),
-	}
+	return &Registry{commands: make([]Command, 0)}
 }
 
 // Register adds a command to the registry
 func (r *Registry) Register(cmd Command) {
 	r.commands = append(r.commands, cmd)
-	r.byID[cmd.ID] = len(r.commands) - 1
-}
-
-// Get retrieves a command by ID (nil if none). The pointer is computed from the
-// current backing array on each call, so it is always valid.
-func (r *Registry) Get(id string) *Command {
-	idx, ok := r.byID[id]
-	if !ok {
-		return nil
-	}
-	return &r.commands[idx]
 }
 
 // All returns all registered commands

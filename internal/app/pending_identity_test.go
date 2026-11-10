@@ -180,6 +180,22 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 	}
 }
 
+// The accept writes the file the operation names; an operation with no target has
+// nothing it vouches for and is discarded as stale.
+func TestPendingIdentityVoiceGuideAcceptWithoutTargetIsStale(t *testing.T) {
+	m, _, _ := pendingModel(t)
+	op := pendingOp(&m, command.BindSource)
+	op.Target = ""
+	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
+	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "NEW VOICE"})
+	if !strings.Contains(m.notice, "Stale voice guide discarded") || m.err != nil {
+		t.Fatalf("notice = %q, err = %v", m.notice, m.err)
+	}
+	if m.pendingAction != nil {
+		t.Fatal("pending action survived")
+	}
+}
+
 // ---- pendingStateProposals ----------------------------------------------
 
 func armPendingProposals(t *testing.T, m *Model) (command.Operation, uint64) {
