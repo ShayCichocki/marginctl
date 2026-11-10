@@ -79,3 +79,33 @@ func TestPromptTypingReusesFrame(t *testing.T) {
 		t.Fatalf("any other message must invalidate the cached frame")
 	}
 }
+
+// Reopening the ":" prompt without touching the editor in between must still
+// render the full editor frame. The main-pane cache is blanked when no prompt is
+// active; if its key were left pointing at the stale "" view, the next prompt
+// opened in the same editor state would match that key and reuse the empty
+// string — collapsing the main pane so the ":" bar renders up under the header.
+func TestReopenCommandPromptKeepsEditorFrame(t *testing.T) {
+	m, _, _ := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	// First ":" session, then Esc — leaves the editor state untouched.
+	m = update(m, keyRunes(":"))
+	if out := m.View(); !strings.Contains(out, "EDITOR") {
+		t.Fatalf("first command prompt dropped the editor frame:\n%s", out)
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyEsc})
+
+	// A normal editor frame renders between prompts (the TUI redraws every frame).
+	// This is what blanks the cached prompt view while leaving its key behind.
+	if out := m.View(); !strings.Contains(out, "EDITOR") {
+		t.Fatalf("editor frame missing after closing the prompt:\n%s", out)
+	}
+
+	// Reopen ":" with the editor in the identical revision/cursor/layout state.
+	m = update(m, keyRunes(":"))
+	out := m.View()
+	if !strings.Contains(out, "EDITOR") {
+		t.Fatalf("reopening the command prompt collapsed the editor frame:\n%s", out)
+	}
+}

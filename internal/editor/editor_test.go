@@ -3,6 +3,8 @@ package editor
 import (
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestViewSanitizesControlsWithoutChangingContentOrCursor(t *testing.T) {
@@ -179,4 +181,17 @@ func TestGetSelectionSurvivesBufferShrink(t *testing.T) {
 		t.Fatalf("lines out of range: start=%d end=%d len=%d", startLine, endLine, len(m.lines))
 	}
 	_ = text
+}
+
+func press(m Model, keys ...string) Model {
+	for _, key := range keys {
+		var msg tea.KeyMsg
+		if key == "esc" {
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		} else {
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+		}
+		m, _ = m.Update(msg)
+	}
+	return m
 }

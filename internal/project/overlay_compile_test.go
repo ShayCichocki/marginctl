@@ -45,3 +45,22 @@ func TestCompileToFileWithOverlayAndIsChapter(t *testing.T) {
 		t.Fatalf("missing .bak of prior compile: %v", err)
 	}
 }
+
+func TestWholeManuscriptOverlayAndReadFailure(t *testing.T) {
+	p := workflowProject(t)
+	first := p.ListChapters()[0].Path
+	total, _, err := p.WordCountWithOverlay(first, "unsaved words here")
+	if err != nil || total != 5 {
+		t.Fatalf("count=%d err=%v", total, err)
+	}
+	compiled, err := p.CompileWithOverlay(first, "unsaved prose")
+	if err != nil || !strings.Contains(compiled, "unsaved prose") || strings.Contains(compiled, "one disk") {
+		t.Fatalf("compile=%q err=%v", compiled, err)
+	}
+	if err = os.Remove(p.ListChapters()[1].Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = p.WordCountWithOverlay(first, "draft"); err == nil {
+		t.Fatal("unreadable chapter was silently counted")
+	}
+}

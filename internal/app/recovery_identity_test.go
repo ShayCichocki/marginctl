@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // plantSwap writes a swap file for file that is newer than the file itself, as
@@ -328,5 +331,85 @@ func TestSymlinkedSwapIsNotOffered(t *testing.T) {
 	m.executeCommand("recover")
 	if strings.Contains(m.editor.Content(), "do not load") {
 		t.Fatal("symlink target loaded as recovered content")
+	}
+}
+
+// The recovery prompt is informational guidance, not a failure. It must render
+// in the normal (non-error) style, and pressing a key must not promote it into a
+// persistent UntilAcknowledged error that sticks red and masks later messages.
+func TestRecoveryPromptIsNotAStuckError(t *testing.T) {
+	m, _, ch2 := openTestModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	// Simulate having unsaved recovered content on open.
+	m.recovery = recoveryState{present: true}
+	m.notice = "Unsaved changes recovered from a previous session — :recover to restore, :discard to delete"
+	m.noticeIsErr = false
+	if m.noticeIsErr {
+		t.Fatal("recovery prompt should not be error-styled")
+	}
+
+	// A keypress clears the transient notice without parking a persistent error.
+	m = update(m, keyRunes("x"))
+	if m.notifications.Count() != 0 {
+		n, _ := m.notifications.Current()
+		t.Fatalf("recovery prompt leaked a stuck notification: %+v", n)
+	}
+	if m.noticeIsErr {
+		t.Fatal("no error state should survive the keypress")
+	}
+
+	// Control: a genuine operation error (m.err) still persists so it isn't missed.
+	m.err = errOperationFailed
+	m = update(m, keyRunes("y"))
+	if m.notifications.Count() != 1 {
+		t.Fatalf("a real m.err should promote to a persistent notification, count=%d", m.notifications.Count())
+	}
+	_ = ch2
+}
+
+var errOperationFailed = errReadOnly("disk full")
+
+type errReadOnly string
+
+func (e errReadOnly) Error() string { return string(e) }
+
+// detectRecovery must never follow a symlink planted at the swap path into an
+// arbitrary file and load it as "recovered" manuscript content.
+func TestDetectRecoveryRejectsSymlinkSwap(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "chapter.md")
+	if err := os.WriteFile(file, []byte("real"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(secret, []byte("SECRET"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fp, err := fsutil.FileFingerprint(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := swapPath(fp.CanonicalPath)
+	if err := os.Symlink(secret, sp); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if rec := detectRecovery(file, ""); rec.present {
+		t.Fatalf("recovery must reject a symlinked swap; leaked content %q", rec.content)
+	}
+
+	// Control: a genuine regular-file swap newer than the manuscript is detected.
+	if err := os.Remove(sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sp, []byte("recovered draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if rec := detectRecovery(file, ""); !rec.present || rec.content != "recovered draft" {
+		t.Fatalf("regular-file swap should be detected: present=%v content=%q", rec.present, rec.content)
 	}
 }

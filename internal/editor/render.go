@@ -179,7 +179,7 @@ func (m *Model) renderMarkdownLine(dl displayLine) string {
 	// than stripping the "#" and re-indenting. Stripping only happened on
 	// non-cursor lines, so a heading jumped 1–5 columns whenever the cursor
 	// entered or left it. Keeping the text as-is means the columns are identical
-	// in every render path (v2 #63).
+	// in every render path.
 	state := m.renderState(dl.logicalRow)
 	start := dl.startCol
 	end := min(start+len(dl.clusters), len(state.clusters))

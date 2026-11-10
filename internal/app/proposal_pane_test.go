@@ -1,0 +1,123 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func TestProposalReviewHelpEscDoesNotResurrectList(t *testing.T) {
+	m := proposalPane(t)
+	m = runColon(m, "proposal-review 1")
+	if !m.reviewingProposal() {
+		t.Fatal("review not active")
+	}
+	m = key(m, "y") // accepts proposal 1; list refreshes with the rest
+	if m.reviewingProposal() || len(m.pendingAction.Proposals) != 1 {
+		t.Fatalf("y should accept the reviewed proposal: %+v", m.pendingAction)
+	}
+	m = runColon(m, "proposal-review 1")
+	// Another command replaces the pane (the prompt guard is bypassed on purpose).
+	m.executeCommand("help")
+	if m.reviewingProposal() {
+		t.Fatal("review flag must end when the pane is replaced")
+	}
+	m = pressEsc(m)
+	if m.results.Visible() || m.pendingAction != nil || m.focus != FocusEditor {
+		t.Fatalf("esc should close help without resurrecting the list: visible=%v pending=%v", m.results.Visible(), m.pendingAction)
+	}
+	if m.proposalReviewN != 0 {
+		t.Fatal("review state leaked")
+	}
+}
+
+func TestProposalReviewKeys(t *testing.T) {
+	// q returns to the list and keeps the batch.
+	m := proposalPane(t)
+	m = runColon(m, "proposal-review 2")
+	view := m.results.View()
+	if !strings.Contains(view, "y accept  n skip  q/Esc back to list") || strings.Contains(view, "reject") {
+		t.Fatalf("review footer wrong:\n%s", view)
+	}
+	m = key(m, "q")
+	if m.pendingAction == nil || len(m.pendingAction.Proposals) != 2 || !m.results.Visible() ||
+		!strings.Contains(m.results.View(), "1. create characters/Zed") || m.reviewingProposal() {
+		t.Fatal("q should return to the list with the batch intact")
+	}
+
+	// n skips the reviewed proposal and shows the renumbered list.
+	m = runColon(m, "proposal-review 2")
+	m = key(m, "n")
+	if len(m.pendingAction.Proposals) != 1 || m.pendingAction.Proposals[0].Name != "Zed" || !m.results.Visible() {
+		t.Fatalf("n should skip proposal 2: %+v", m.pendingAction)
+	}
+	if v := m.results.View(); !strings.Contains(v, "y apply all") || strings.Contains(v, "back to list") {
+		t.Fatalf("list footer/body wrong:\n%s", v)
+	}
+
+	// y applies the reviewed proposal; the last one closes the pane.
+	m = runColon(m, "proposal-review 1")
+	m = key(m, "y")
+	if m.pendingAction != nil || m.results.Visible() {
+		t.Fatal("last accept should clear and close")
+	}
+	if _, err := os.Stat(filepath.Join(m.project.Root, "state", "characters", "zed.md")); err != nil {
+		t.Fatalf("y did not write the proposal: %v", err)
+	}
+
+	// Esc in review also goes back to the list.
+	m = proposalPane(t)
+	m = runColon(m, "proposal-review 1")
+	m = pressEsc(m)
+	if m.pendingAction == nil || !strings.Contains(m.results.View(), "1. create characters/Zed") {
+		t.Fatal("esc should return to the list")
+	}
+}
+
+func TestProposalReviewNarrowHeaderLabel(t *testing.T) {
+	m := proposalPane(t)
+	m = update(m, tea.WindowSizeMsg{Width: 90, Height: 40})
+	m = runColon(m, "proposal-review 1")
+	v := m.results.View()
+	if strings.Contains(v, "selection") {
+		t.Fatalf("misleading selection header:\n%s", v)
+	}
+}
+
+func TestStaleProposalAcceptHidesPane(t *testing.T) {
+	m := proposalPane(t)
+	m.bufferGen++ // the buffer changed since extraction
+	m = runColon(m, "proposal-accept 1")
+	if m.pendingAction != nil || m.results.Visible() {
+		t.Fatalf("stale list must not stay actionable: pending=%v visible=%v", m.pendingAction, m.results.Visible())
+	}
+	if !strings.Contains(m.notice, "Stale result") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	if m.focus != FocusEditor {
+		t.Fatal("focus should return to the editor")
+	}
+}
+
+func TestProposalReviewCarriesOperationAndClosesWithBatch(t *testing.T) {
+	m := proposalPane(t)
+	m = runColon(m, "proposal-review 1")
+	if !m.reviewingProposal() || m.results.Operation() != m.pendingAction.Operation {
+		t.Fatalf("review operation = %+v, want %+v", m.results.Operation(), m.pendingAction.Operation)
+	}
+	m.clearPendingAction()
+	if m.results.Visible() || m.focus == FocusResults {
+		t.Fatal("review pane must close when the batch is cleared")
+	}
+	// The too-small Esc path clears the batch the same way.
+	m = proposalPane(t)
+	m = runColon(m, "proposal-review 1")
+	m = update(m, tea.WindowSizeMsg{Width: 10, Height: 5})
+	m = pressEsc(m)
+	if m.results.ReviewOnly() {
+		t.Fatal("review pane survived batch clear")
+	}
+}

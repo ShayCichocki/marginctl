@@ -6,7 +6,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// 5.4 — Apply switches the concrete color vars, and presets differ from the
+// Apply switches the concrete color vars, and presets differ from the
 // default. Restores the default afterward so other tests see the normal palette.
 func TestApplyPresetsAndOverrides(t *testing.T) {
 	t.Cleanup(func() { Apply(Default()) })

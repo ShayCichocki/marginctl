@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// v2 #63 — a heading occupies the same columns whether or not the cursor is on
+// A heading occupies the same columns whether or not the cursor is on
 // it (no more 1–5 column jump when entering/leaving the line).
 func TestHeadingDoesNotShiftUnderCursor(t *testing.T) {
 	m := New()
@@ -69,7 +69,7 @@ func stripANSI(s string) string {
 	return b.String()
 }
 
-// v2 #63 — the line-number gutter widens for ≥1000-line buffers so 4-digit
+// The line-number gutter widens for ≥1000-line buffers so 4-digit
 // numbers align with the continuation-line blanks.
 func TestGutterWidensForLargeBuffers(t *testing.T) {
 	small := New()
@@ -100,7 +100,7 @@ func TestGutterWidensForLargeBuffers(t *testing.T) {
 	}
 }
 
-// v2 #63 — in Visual mode a single g waits for a second g (gg) rather than
+// In Visual mode a single g waits for a second g (gg) rather than
 // jumping to the top immediately.
 func TestVisualGRequiresDoubleG(t *testing.T) {
 	m := New()

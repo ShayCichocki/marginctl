@@ -121,7 +121,7 @@ func hasNote(notes []string, substr string) bool {
 	return false
 }
 
-// 4.2 — a character referenced in the chapter only by a front-matter alias is
+// A character referenced in the chapter only by a front-matter alias is
 // still ranked relevant (name-level boost), so it survives a tight budget over
 // an entry that isn't mentioned at all.
 func TestBudgetUsesFrontMatterAliases(t *testing.T) {

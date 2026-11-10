@@ -296,3 +296,121 @@ func TestExpandHome(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeNameWindowsHardening(t *testing.T) {
+	cases := map[string]string{
+		"a:b":      "ab",      // ':' (ADS / drive sep) dropped
+		"a<b>c":    "abc",     // illegal chars dropped
+		"na?me*":   "name",    // illegal chars dropped
+		"trail. ":  "trail",   // trailing dot/space stripped
+		"CON":      "_CON",    // reserved device name neutralized
+		"con.md":   "_con.md", // reserved base, case-insensitive, extension kept
+		"COM3":     "_COM3",   // COM1-9 reserved
+		"LPT9.txt": "_LPT9.txt",
+		"COM10":    "COM10", // not reserved (two digits)
+		"normal":   "normal",
+	}
+	for in, want := range cases {
+		got, err := SanitizeName(in)
+		if err != nil {
+			t.Errorf("SanitizeName(%q) error: %v", in, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("SanitizeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func covWrite(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func covNoTemps(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Fatalf("leftover temp file %s", e.Name())
+		}
+	}
+}
+
+func TestWriteIntoReadOnlyDirLeavesOriginalUntouched(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "ch.md")
+	covWrite(t, target, "original", 0644)
+	if err := os.Chmod(dir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
+
+	if err := WriteFile(target, []byte("new"), 0644); err == nil {
+		t.Fatal("WriteFile into read-only dir succeeded")
+	}
+	if err := WriteFilePrivate(target, []byte("new")); err == nil {
+		t.Fatal("WriteFilePrivate into read-only dir succeeded")
+	}
+	if err := WriteFileWithBackup(target, []byte("new"), 0644); err == nil {
+		t.Fatal("WriteFileWithBackup into read-only dir succeeded")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "original" {
+		t.Fatalf("original changed: %q", b)
+	}
+	if _, err := os.Stat(target + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("backup appeared despite failed write: %v", err)
+	}
+	covNoTemps(t, dir)
+}
+
+func TestWriteFileFailedRenameLeavesNoTemp(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "occupied")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(target, []byte("x"), 0644); err == nil {
+		t.Fatal("renaming a file over a non-empty directory succeeded")
+	}
+	covNoTemps(t, dir)
+}
+
+func TestWriteFileBackupPreservesModeAndOriginalContent(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "ch.md")
+	covWrite(t, target, "v1", 0640)
+	if err := WriteFileWithBackup(target, []byte("v2"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{target: "v2", target + ".bak": "v1"} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0640 {
+			t.Errorf("%s mode = %v, want 0640", filepath.Base(path), info.Mode().Perm())
+		}
+		if b, _ := os.ReadFile(path); string(b) != want {
+			t.Errorf("%s = %q, want %q", filepath.Base(path), b, want)
+		}
+	}
+	covNoTemps(t, dir)
+}
+
+func TestWriteFileMissingParentFails(t *testing.T) {
+	if err := WriteFile(filepath.Join(t.TempDir(), "nope", "f"), []byte("x"), 0644); err == nil {
+		t.Fatal("expected error for missing parent directory")
+	}
+}

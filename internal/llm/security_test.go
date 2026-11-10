@@ -56,3 +56,35 @@ func TestRequestUsesImmutableConfigurationSnapshot(t *testing.T) {
 	close(release)
 	wg.Wait()
 }
+
+func TestValidateEndpointMatrix(t *testing.T) {
+	ok := []string{
+		"https://api.openai.com/v1/chat/completions",
+		"http://localhost:11434/v1/chat/completions",
+		"http://127.0.0.1:8080/x",
+		"http://[::1]:8080/x",
+		"http://127.1.2.3/x",
+	}
+	bad := []string{
+		"http://api.openai.com/v1",
+		"http://example.com",
+		"http://10.0.0.5:8080/x",
+		"http://0.0.0.0/x",
+		"http://localhost.evil.com/x",
+		"ftp://localhost/x",
+		"localhost:8080/x",
+		"https://",
+		"",
+		"://bad",
+	}
+	for _, e := range ok {
+		if err := validateEndpoint(e); err != nil {
+			t.Errorf("validateEndpoint(%q) = %v, want ok", e, err)
+		}
+	}
+	for _, e := range bad {
+		if err := validateEndpoint(e); err == nil {
+			t.Errorf("validateEndpoint(%q) accepted", e)
+		}
+	}
+}

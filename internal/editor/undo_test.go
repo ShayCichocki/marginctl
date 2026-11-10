@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -157,5 +158,17 @@ func TestDirtyIsSymmetricWithinInsertSessionAndRecovery(t *testing.T) {
 	m.ReplaceRange(Position{Row: 0, Col: 0}, Position{Row: 0, Col: 6}, "disk")
 	if m.Dirty {
 		t.Fatal("replacing recovered content with disk baseline must be clean")
+	}
+}
+
+func TestUndoHistoryHasByteBudget(t *testing.T) {
+	m := New()
+	large := strings.Repeat("x", maxHistoryBytes/2)
+	for i := 0; i < 5; i++ {
+		m.SetContent(large)
+		m.pushUndo()
+	}
+	if m.undoBytes > maxHistoryBytes {
+		t.Fatalf("undo history uses %d bytes, budget %d", m.undoBytes, maxHistoryBytes)
 	}
 }

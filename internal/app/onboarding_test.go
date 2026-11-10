@@ -32,7 +32,7 @@ func isolateConfigEnv(t *testing.T) string {
 func pressEnter(m Model) Model { return update(m, tea.KeyMsg{Type: tea.KeyEnter}) }
 func pressEsc(m Model) Model   { return update(m, tea.KeyMsg{Type: tea.KeyEscape}) }
 
-// 5.2 — a brand-new user (no config file, no env key) gets a visible pointer to
+// A brand-new user (no config file, no env key) gets a visible pointer to
 // :setup instead of a silently unconfigured LLM.
 func TestFirstRunNoticeSuggestsSetup(t *testing.T) {
 	isolateConfigEnv(t)
@@ -45,7 +45,7 @@ func TestFirstRunNoticeSuggestsSetup(t *testing.T) {
 	}
 }
 
-// 5.2 — the full :setup flow: choose a provider, paste a key, and the config is
+// The full :setup flow: choose a provider, paste a key, and the config is
 // written (0600) while the live client is reconfigured — no restart needed.
 func TestSetupFlowWritesConfigAndReconfiguresClient(t *testing.T) {
 	cfgPath := isolateConfigEnv(t)
@@ -107,7 +107,7 @@ func TestSetupFlowWritesConfigAndReconfiguresClient(t *testing.T) {
 	}
 }
 
-// 5.2 — :setup never clobbers an existing config file; :setup! is the explicit
+// :setup never clobbers an existing config file; :setup! is the explicit
 // override. Esc cancels without writing anything.
 func TestSetupRefusesExistingConfigAndEscCancels(t *testing.T) {
 	cfgPath := isolateConfigEnv(t)
@@ -147,7 +147,7 @@ func TestSetupRefusesExistingConfigAndEscCancels(t *testing.T) {
 	}
 }
 
-// 5.2 — :help renders the keybinding reference, including the named commands
+// :help renders the keybinding reference, including the named commands
 // pulled live from the verb index.
 func TestHelpShowsKeybindingReference(t *testing.T) {
 	isolateConfigEnv(t)

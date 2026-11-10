@@ -296,7 +296,7 @@ func projectWithChapters(t *testing.T, chapters map[string]string) *Project {
 	return p
 }
 
-// 4.1 — project-wide search spans all chapters, is case-insensitive, and reports
+// Project-wide search spans all chapters, is case-insensitive, and reports
 // chapter + 1-based line, ordered by chapter then line.
 func TestSearchChapters(t *testing.T) {
 	p := projectWithChapters(t, map[string]string{
@@ -327,7 +327,7 @@ func TestSearchChapters(t *testing.T) {
 	}
 }
 
-// 4.1 — word count totals across chapters with a per-chapter breakdown in order.
+// Word count totals across chapters with a per-chapter breakdown in order.
 func TestWordCount(t *testing.T) {
 	p := projectWithChapters(t, map[string]string{
 		"001_a.md": "one two three",    // 3
@@ -342,7 +342,7 @@ func TestWordCount(t *testing.T) {
 	}
 }
 
-// 4.1 — compile concatenates chapters in order into one document and writes it to
+// Compile concatenates chapters in order into one document and writes it to
 // the project root (not chapters/, so a recompile never ingests its own output).
 func TestCompileToFile(t *testing.T) {
 	p := projectWithChapters(t, map[string]string{
@@ -414,7 +414,7 @@ func TestChaptersSkipDirectoryNamedMd(t *testing.T) {
 	}
 }
 
-// 4.1 — cross-file replace counts and rewrites literal matches across chapters.
+// Cross-file replace counts and rewrites literal matches across chapters.
 func TestReplaceInChapters(t *testing.T) {
 	root := t.TempDir()
 	ch := filepath.Join(root, "chapters")
@@ -592,4 +592,62 @@ func TestReplaceInChaptersRevalidatesContainment(t *testing.T) {
 		t.Fatalf("ReplaceInChapters() error = %v, want ErrUnsafePath", err)
 	}
 	assertFileContent(t, outside, "dragon outside")
+}
+
+func TestListRefreshAndPathHelpers(t *testing.T) {
+	p := workflowProject(t)
+	root := p.Root
+	covWrite(t, filepath.Join(root, "notes.md"), "n", 0644)
+	covWrite(t, filepath.Join(root, "skip.txt"), "n", 0644)
+	covWrite(t, filepath.Join(root, ".hidden.md"), "n", 0644)
+	if err := os.Mkdir(filepath.Join(root, "zdir"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(root, filepath.Join(root, "link")) // must be skipped when supported
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range p.ListFiles() {
+		names = append(names, e.Name)
+	}
+	if got := strings.Join(names, ","); got != "chapters,zdir,notes.md" {
+		t.Fatalf("ListFiles = %s (dirs first; no hidden/symlink/non-md)", got)
+	}
+	// An externally added chapter appears only after Refresh.
+	covWrite(t, filepath.Join(root, "chapters", "003_Three.md"), "3", 0644)
+	if len(p.ListChapters()) != 2 {
+		t.Fatal("chapters changed without Refresh")
+	}
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.ListChapters()) != 3 {
+		t.Fatalf("chapters after Refresh = %v", covNames(p))
+	}
+
+	ch := filepath.Join(root, "chapters", "001_One.md")
+	if got := p.RelativePath(ch); got != filepath.Join("chapters", "001_One.md") {
+		t.Fatalf("RelativePath = %s", got)
+	}
+	if got := p.ChapterRelativePath(ch); got != "001_One.md" {
+		t.Fatalf("ChapterRelativePath = %s", got)
+	}
+	p.SetCurrentFile(ch)
+	if p.CurrentFile != ch {
+		t.Fatalf("CurrentFile = %s", p.CurrentFile)
+	}
+	if got := (&Project{}).RelativePath("/x/y"); got != "/x/y" {
+		t.Fatalf("empty-root RelativePath = %s", got)
+	}
+}
+
+func TestRefreshDetectsRemovedChaptersDir(t *testing.T) {
+	p := workflowProject(t)
+	if err := os.RemoveAll(filepath.Join(p.Root, "chapters")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Refresh(); err == nil {
+		t.Fatal("Refresh should report the missing chapters directory")
+	}
 }

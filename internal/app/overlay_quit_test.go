@@ -135,3 +135,16 @@ func TestCloseFileCleanRemovesStaleSwapAndDirtyBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanBufferDoesNotOverlayDisk(t *testing.T) {
+	m, ch1, _ := pendingModel(t)
+	m.editor.SetContent("STALE in-memory words")
+	m.editor.Dirty = false
+	if err := os.WriteFile(ch1, []byte("# Chapter 1\n\nNEWER disk text"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got := runCompile(t, m, m.project.Root)
+	if strings.Contains(got, "STALE") || !strings.Contains(got, "NEWER disk text") {
+		t.Fatalf("clean buffer overrode disk:\n%s", got)
+	}
+}

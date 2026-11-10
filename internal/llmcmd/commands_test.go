@@ -15,7 +15,7 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/llm"
 )
 
-// 4.3 — parseStateProposals tolerates surrounding prose/code fences and keeps
+// parseStateProposals tolerates surrounding prose/code fences and keeps
 // only well-formed character/location entries.
 func TestParseStateProposals(t *testing.T) {
 	resp := "Here you go:\n```json\n" +
@@ -43,9 +43,9 @@ func TestParseStateProposals(t *testing.T) {
 	}
 }
 
-// TestExecuteTightenSurfacesGuardError verifies a truncated/empty completion is
+// TestSelectionEditSurfacesTruncatedCompletionAsError verifies a truncated/empty completion is
 // surfaced to the user as a ResultError rather than landing as a silent diff.
-func TestExecuteTightenSurfacesGuardError(t *testing.T) {
+func TestSelectionEditSurfacesTruncatedCompletionAsError(t *testing.T) {
 	server := respondWith(`{"content":[{"type":"text","text":"partial"}],"stop_reason":"max_tokens"}`)
 	defer server.Close()
 
@@ -74,7 +74,7 @@ func TestExecuteTightenSurfacesGuardError(t *testing.T) {
 	}
 }
 
-// 3.5 / 3.2 — the summarizer is wired: registered, guards an empty buffer with a
+// The summarizer is wired: registered, guards an empty buffer with a
 // one-shot error, and otherwise streams (returns a StreamStartMsg the app drains).
 func TestSummarizeRegisteredAndRuns(t *testing.T) {
 	def := definition(t, "llm.summarize")
@@ -121,7 +121,7 @@ func definition(t *testing.T, id string) Command {
 	return Command{}
 }
 
-// 3.5 — the additional selection-edit writing commands are defined with a verb,
+// The additional selection-edit writing commands are defined with a verb,
 // a status, and a revision binding, and run through the shared
 // ExecuteSelectionEdit, returning a diff on success while guarding the "no
 // selection" case.
@@ -169,7 +169,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 	}
 }
 
-// 3.6 — every selection-edit prompt fences the untrusted selection and folds in the
+// Every selection-edit prompt fences the untrusted selection and folds in the
 // voice guide, not just tighten.
 func TestSelectionEditPromptsFenceAndCarryVoiceGuide(t *testing.T) {
 	for _, prompt := range []PromptFunc{llm.TightenParagraphPrompt, llm.ShowDontTellPrompt, llm.PolishDialoguePrompt, llm.ExpandProsePrompt, llm.RewriteInVoicePrompt} {
@@ -186,7 +186,7 @@ func TestSelectionEditPromptsFenceAndCarryVoiceGuide(t *testing.T) {
 	}
 }
 
-// 3.8 — continuity operates on the whole chapter, so its result survives edits
+// Continuity operates on the whole chapter, so its result survives edits
 // made while the request runs (bound to the source, not the buffer revision).
 func TestContinuityRegisteredForNormalMode(t *testing.T) {
 	d := definition(t, "llm.continuity")

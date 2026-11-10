@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 5.2 — the usage text documents every accepted flag and invocation form.
+// The usage text documents every accepted flag and invocation form.
 func TestUsageMentionsFlagsAndForms(t *testing.T) {
 	u := usage()
 	for _, want := range []string{"--help", "--version", "<dir>", "<file.md>", ":setup", ":help", ":connect openai", ":connect openai --device", ":auth", ":disconnect", "ChatGPT OAuth", "private", "opencode"} {
@@ -15,7 +15,7 @@ func TestUsageMentionsFlagsAndForms(t *testing.T) {
 	}
 }
 
-// 5.2 — an ldflags-stamped version wins; otherwise a sane fallback, never empty.
+// An ldflags-stamped version wins; otherwise a sane fallback, never empty.
 func TestResolveVersion(t *testing.T) {
 	orig := version
 	defer func() { version = orig }()
