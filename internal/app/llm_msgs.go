@@ -72,7 +72,7 @@ func (m *Model) llmStatusLine() string {
 }
 
 // streamDeltaMsg carries one chunk of streamed text; streamEndMsg is the terminal
-// event. Both carry the dispatch reqID so a cancelled/superseded stream is dropped.
+// event. Both carry the dispatch operation so a cancelled/superseded stream is dropped.
 type (
 	streamDeltaMsg struct {
 		operation command.Operation
@@ -214,7 +214,7 @@ func (m *Model) cancelLLM() {
 
 func (m *Model) handleLLMTick(msg llmTickMsg) (tea.Model, tea.Cmd) {
 	// Advance the spinner while the request is in flight. Stop when the
-	// request finished (llmLoading false) or was superseded (reqID moved on),
+	// request finished (llmReq.loading false) or was superseded (reqID moved on),
 	// so at most one tick chain is ever alive.
 	if !m.llmReq.loading || msg.reqID != m.llmReq.id {
 		return m, nil
@@ -230,7 +230,7 @@ func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd
 		return m, nil
 	}
 	// Begin incremental rendering: seed with any prefix (e.g. continuity
-	// budget notes) and subscribe to the token channel. llmLoading stays true
+	// budget notes) and subscribe to the token channel. llmReq.loading stays true
 	// so the spinner keeps animating alongside the streamed text.
 	m.llmReq.streamBuf = msg.Prefix
 	m.llmReq.streamCh = msg.Ch

@@ -544,6 +544,7 @@ func TestUpDownRecallHistoryOnlyInCommandPrompt(t *testing.T) {
 	}{
 		{"search", func(m Model) Model { return update(m, keyRunes("/")) }, "/"},
 		{"chapter", func(m Model) Model { return update(m, projectnav.ChapterCreateMsg{}) }, "New chapter:"},
+		{"state entry", func(m Model) Model { return update(m, statenav.StateCreateMsg{Type: state.StateCharacter}) }, "New character:"},
 		{"category", func(m Model) Model { return update(m, statenav.CategoryCreateMsg{}) }, "New category:"},
 		{"path", func(m Model) Model { return runColon(m, "OpenProject") }, "Open path:"},
 		{"connect", func(m Model) Model { return runColon(m, "connect") }, "Connect provider"},
@@ -552,9 +553,13 @@ func TestUpDownRecallHistoryOnlyInCommandPrompt(t *testing.T) {
 		if !strings.HasPrefix(lastRow(m.View()), tc.row) {
 			t.Fatalf("%s: prompt not showing, last row %q", tc.name, lastRow(m.View()))
 		}
+		// Opening a prompt by ":" command commits that command to the history,
+		// so Up must leave the row exactly as it was, not merely free of
+		// "zzunknown".
+		before := lastRow(m.View())
 		m = update(m, up)
-		if row := lastRow(m.View()); strings.Contains(row, "zzunknown") || !strings.HasPrefix(row, tc.row) {
-			t.Fatalf("%s: Up recalled command history, last row %q", tc.name, row)
+		if row := lastRow(m.View()); row != before {
+			t.Fatalf("%s: Up recalled command history, last row %q, want %q", tc.name, row, before)
 		}
 		m = pressEsc(m)
 	}
