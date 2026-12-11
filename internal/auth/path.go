@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/ShayCichocki/marginctl/internal/userdirs"
 )
 
 type PathEnv struct {
@@ -30,26 +32,16 @@ func AuthStorePath() (string, error) {
 }
 
 func AuthStorePathFor(env PathEnv) (string, error) {
-	switch env.GOOS {
-	case "windows":
-		if env.AppData == "" {
-			return "", authStorePathError("APPDATA is unset")
-		}
-		return filepath.Join(env.AppData, "marginctl", "auth.json"), nil
-	case "darwin":
-		if env.HomeDir == "" {
-			return "", authStorePathError("home directory is unavailable")
-		}
-		return filepath.Join(env.HomeDir, "Library", "Application Support", "marginctl", "auth.json"), nil
-	default:
-		if env.XDGDataHome != "" {
-			return filepath.Join(env.XDGDataHome, "marginctl", "auth.json"), nil
-		}
-		if env.HomeDir == "" {
-			return "", authStorePathError("XDG_DATA_HOME is unset and home directory is unavailable")
-		}
-		return filepath.Join(env.HomeDir, ".local", "share", "marginctl", "auth.json"), nil
+	dir, reason := userdirs.AuthDirFor(userdirs.Env{
+		GOOS:        env.GOOS,
+		Home:        env.HomeDir,
+		XDGDataHome: env.XDGDataHome,
+		AppData:     env.AppData,
+	})
+	if reason != "" {
+		return "", authStorePathError(reason)
 	}
+	return filepath.Join(dir, "auth.json"), nil
 }
 
 func authStorePathError(reason string) error {

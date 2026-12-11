@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/notification"
+	"github.com/ShayCichocki/marginctl/internal/userdirs"
 )
 
 const autosaveInterval = 2 * time.Second
@@ -99,16 +100,7 @@ func swapPath(file string) string {
 	return filepath.Join(filepath.Dir(file), "."+filepath.Base(file)+".swp")
 }
 
-func dataDir() string {
-	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-		return filepath.Join(xdg, "marginctl")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "share", "marginctl")
-}
+func dataDir() string { return userdirs.DataDir() }
 
 func loadUnnamedBufferID() string {
 	dir := dataDir()
