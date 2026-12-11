@@ -62,10 +62,13 @@ type deviceStatusError struct {
 	action string
 	status int
 	body   []byte
+	// sent holds the secrets the request carried (device_auth_id), removed from
+	// the error text in any encoding.
+	sent []string
 }
 
 func (e *deviceStatusError) Error() string {
-	return fmt.Sprintf("%s failed: HTTP %d: %s", e.action, e.status, sanitizeOAuthErrorText(string(e.body)))
+	return fmt.Sprintf("%s failed: HTTP %d: %s", e.action, e.status, sanitizeOAuthErrorText(removeSecrets(string(e.body), e.sent)))
 }
 
 // deviceBodyCode extracts the status or error code a device endpoint put in a
@@ -250,7 +253,7 @@ func (c *OAuthClient) pollDeviceOnce(ctx context.Context, start DeviceStart) (De
 	case "denied", "declined", "expired", "access_denied":
 		return DeviceAuthorization{}, "", fmt.Errorf("device authorization denied or expired; restart :connect openai")
 	default:
-		return DeviceAuthorization{}, "", fmt.Errorf("device authorization returned status %q; restart :connect openai", sanitizeOAuthErrorText(response.Status))
+		return DeviceAuthorization{}, "", fmt.Errorf("device authorization returned status %q; restart :connect openai", sanitizeOAuthErrorText(removeSecrets(response.Status, []string{start.DeviceAuthID})))
 	}
 }
 
@@ -311,7 +314,8 @@ func (c *OAuthClient) postDeviceJSON(ctx context.Context, request deviceJSONRequ
 		return nil, fmt.Errorf("read %s response: %w", request.Action, err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, &deviceStatusError{action: request.Action, status: resp.StatusCode, body: responseBody}
+		return nil, &deviceStatusError{action: request.Action, status: resp.StatusCode, body: responseBody,
+			sent: []string{request.Payload["device_auth_id"]}}
 	}
 	return responseBody, nil
 }

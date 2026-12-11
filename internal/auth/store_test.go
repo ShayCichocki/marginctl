@@ -119,7 +119,7 @@ func TestTokenStoreStatus_redactsTokenLikeValues(t *testing.T) {
 	// When
 	status := TokenStoreStatus(path)
 	formatted := status.Format()
-	redacted := RedactSecrets("Bearer " + token.AccessToken + " refresh " + token.RefreshToken)
+	redacted := RedactSecrets("Bearer " + token.AccessToken + ` {"refresh_token":"` + token.RefreshToken + `"}`)
 
 	// Then
 	for _, secret := range []string{token.AccessToken, token.RefreshToken} {

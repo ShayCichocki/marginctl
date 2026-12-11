@@ -118,7 +118,7 @@ func TestErrorLabelOnRealLLMErrors(t *testing.T) {
 	}
 }
 
-// A one-shot timeout should label as "Timed out" once internal/llm wraps
+// A one-shot timeout labels as "Timed out": internal/llm wraps
 // context.DeadlineExceeded for non-streaming calls.
 func TestErrorLabelOnRealOneShotTimeout(t *testing.T) {
 	client := llm.NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: "http://127.0.0.1:1"})
@@ -127,6 +127,6 @@ func TestErrorLabelOnRealOneShotTimeout(t *testing.T) {
 	<-ctx.Done()
 	msg := definition(t, "llm.tighten").Run(client, &command.Context{HasSelection: true, SelectedText: "x"}, ctx)().(ResponseMsg)
 	if got := ErrorLabel(msg.Err); got != "Timed out" {
-		t.Skipf("one-shot deadline is labelled %q until client.go wraps context.DeadlineExceeded", got)
+		t.Fatalf("one-shot deadline is labelled %q (err %v), want \"Timed out\"", got, msg.Err)
 	}
 }

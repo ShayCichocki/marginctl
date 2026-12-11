@@ -15,13 +15,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 )
 
-const (
-	ProviderAnthropic = "anthropic"
-	ProviderOpenAI    = "openai"
-	ProviderVercel    = "vercel"
-	ProviderChatGPT   = "chatgpt"
-)
-
 // Config holds all configuration options
 type Config struct {
 	LLM   LLMConfig   `toml:"llm"`
@@ -184,20 +177,17 @@ func normalizeProvider(provider string) string {
 	return strings.ToLower(strings.TrimSpace(provider))
 }
 
+// providerAPIKey returns the provider's key from its own environment variables
+// only. An empty or unknown provider has none.
 func providerAPIKey(provider string) string {
-	switch normalizeProvider(provider) {
-	case ProviderAnthropic:
-		return os.Getenv("ANTHROPIC_API_KEY")
-	case ProviderOpenAI:
-		return os.Getenv("OPENAI_API_KEY")
-	case ProviderVercel:
-		if apiKey := os.Getenv("AI_GATEWAY_API_KEY"); apiKey != "" {
-			return apiKey
-		}
-		return os.Getenv("VERCEL_AI_GATEWAY_API_KEY")
-	default:
+	if normalizeProvider(provider) == "" {
 		return ""
 	}
+	spec, ok := LookupProvider(provider)
+	if !ok {
+		return ""
+	}
+	return spec.envAPIKey()
 }
 
 func inferProviderFromEnv(llm *LLMConfig) {
@@ -208,25 +198,15 @@ func inferProviderFromEnv(llm *LLMConfig) {
 	}
 }
 
+// inferProviderKeyFromEnv picks the first provider, in table order, whose own
+// API-key variable is set.
 func inferProviderKeyFromEnv(llm *LLMConfig) {
-	if apiKey := os.Getenv("ANTHROPIC_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderAnthropic
-		llm.APIKey = apiKey
-		return
-	}
-	if apiKey := os.Getenv("OPENAI_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderOpenAI
-		llm.APIKey = apiKey
-		return
-	}
-	if apiKey := os.Getenv("AI_GATEWAY_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderVercel
-		llm.APIKey = apiKey
-		return
-	}
-	if apiKey := os.Getenv("VERCEL_AI_GATEWAY_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderVercel
-		llm.APIKey = apiKey
+	for _, spec := range providers {
+		if apiKey := spec.envAPIKey(); apiKey != "" {
+			llm.Provider = spec.ID
+			llm.APIKey = apiKey
+			return
+		}
 	}
 }
 

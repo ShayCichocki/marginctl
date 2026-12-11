@@ -6,16 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 )
-
-const redactionMarker = "[redacted]"
-
-var tokenPattern = regexp.MustCompile(`(?i)(sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._-]{6,}|vck_[A-Za-z0-9_-]{6,}|AI[A-Za-z0-9_-]{20,}|(?:access|refresh)[-_]token[-_A-Za-z0-9]{6,}|fake-(?:access|refresh)-token[-_A-Za-z0-9]{6,})`)
 
 type TokenStore struct {
 	AuthMode     string    `json:"auth_mode"`
@@ -133,10 +128,4 @@ func (s TokenStatus) Format() string {
 		parts = append(parts, "expires="+s.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	return RedactSecrets(strings.Join(parts, "; "))
-}
-
-func RedactSecrets(text string) string {
-	text = strings.Join(strings.Fields(text), " ")
-	text = tokenPattern.ReplaceAllString(text, redactionMarker)
-	return strings.TrimSpace(text)
 }
