@@ -9,10 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -28,10 +26,6 @@ const (
 	deviceTokenPath    = "/api/accounts/deviceauth/token"
 	maxOAuthBodyBytes  = 1 << 20
 )
-
-var oauthSecretPattern = regexp.MustCompile(`(?i)(sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._-]{6,}|fake-(?:access|refresh)-token[-_A-Za-z0-9]{6,}|[A-Za-z0-9_-]{6,}\.[A-Za-z0-9._-]{6,}\.[A-Za-z0-9._-]*)`)
-
-var oauthJSONSecretFieldPattern = regexp.MustCompile(`(?i)"(code_verifier|access_token|refresh_token|id_token|authorization_code|authorization|code)"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"`)
 
 var ErrOAuthInvalidGrant = errors.New("oauth invalid_grant")
 
@@ -87,8 +81,7 @@ func NewOAuthClient(config OAuthConfig) (*OAuthClient, error) {
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return nil, fmt.Errorf("parse OAuth issuer %q: %w", issuer, errors.New("issuer must be an absolute URL"))
 	}
-	ip := net.ParseIP(parsed.Hostname())
-	loopbackHTTP := parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || ip != nil && ip.IsLoopback())
+	loopbackHTTP := parsed.Scheme == "http" && IsLoopbackHost(parsed.Hostname())
 	if parsed.Scheme != "https" && !loopbackHTTP {
 		return nil, errors.New("OAuth issuer must use HTTPS (HTTP is allowed only for loopback development endpoints)")
 	}
@@ -103,37 +96,12 @@ func NewOAuthClient(config OAuthConfig) (*OAuthClient, error) {
 		clone := *httpClient
 		httpClient = &clone
 	}
-	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) == 0 {
-			return nil
-		}
-		prev := via[len(via)-1].URL
-		if !strings.EqualFold(req.URL.Scheme, prev.Scheme) ||
-			!strings.EqualFold(req.URL.Hostname(), prev.Hostname()) ||
-			effectivePort(req.URL) != effectivePort(prev) {
-			return errors.New("credentialed redirect refused: scheme/host/port changed")
-		}
-		return nil
-	}
+	httpClient.CheckRedirect = RefuseCrossOriginRedirect
 	random := config.Random
 	if random == nil {
 		random = rand.Reader
 	}
 	return &OAuthClient{issuer: parsed, clientID: clientID, httpClient: httpClient, random: random}, nil
-}
-
-// effectivePort returns the URL's explicit port or the scheme default.
-func effectivePort(u *url.URL) string {
-	if p := u.Port(); p != "" {
-		return p
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return "443"
-	case "http":
-		return "80"
-	}
-	return ""
 }
 
 func (c *OAuthClient) GeneratePKCE() (PKCE, error) {
@@ -199,7 +167,21 @@ func (c *OAuthClient) postTokenForm(ctx context.Context, form url.Values, action
 		return TokenSet{}, fmt.Errorf("%s request: %w", action, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return decodeTokenResponse(resp, action)
+	// The secrets this request sent are removed from any error text verbatim,
+	// whatever their shape, since a server may echo them in prose.
+	sent := []string{form.Get("refresh_token"), form.Get("code"), form.Get("code_verifier")}
+	return decodeTokenResponse(resp, action, sent)
+}
+
+// removeSecrets replaces each non-trivial secret's occurrences in s with
+// RedactionMarker.
+func removeSecrets(s string, secrets []string) string {
+	for _, secret := range secrets {
+		if len(strings.TrimSpace(secret)) >= 6 {
+			s = strings.ReplaceAll(s, secret, RedactionMarker)
+		}
+	}
+	return s
 }
 
 func (c *OAuthClient) codeExchangeForm(exchange CodeExchange) url.Values {
@@ -212,13 +194,13 @@ func (c *OAuthClient) codeExchangeForm(exchange CodeExchange) url.Values {
 	}
 }
 
-func decodeTokenResponse(resp *http.Response, action string) (TokenSet, error) {
+func decodeTokenResponse(resp *http.Response, action string, sent []string) (TokenSet, error) {
 	body, err := readOAuthBody(resp.Body)
 	if err != nil {
 		return TokenSet{}, fmt.Errorf("read %s response: %w", action, err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		message := sanitizeOAuthErrorText(string(body))
+		message := sanitizeOAuthErrorText(removeSecrets(string(body), sent))
 		if isOAuthInvalidGrant(body) {
 			return TokenSet{}, fmt.Errorf("%s failed: HTTP %d: %w: %s", action, resp.StatusCode, ErrOAuthInvalidGrant, message)
 		}
@@ -269,23 +251,17 @@ func (c *OAuthClient) endpointString(path string) string {
 }
 
 func sanitizeOAuthErrorText(s string) string {
-	s = redactOAuthSecrets(s)
+	s = RedactSecrets(s)
 	var parsed struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if json.Unmarshal([]byte(s), &parsed) == nil && strings.TrimSpace(parsed.Error.Message) != "" {
-		s = redactOAuthSecrets(parsed.Error.Message)
+		s = RedactSecrets(parsed.Error.Message)
 	}
-	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > 240 {
 		s = string(r[:240])
 	}
 	return s
-}
-
-func redactOAuthSecrets(s string) string {
-	s = oauthJSONSecretFieldPattern.ReplaceAllString(s, `"$1":"[redacted]"`)
-	return oauthSecretPattern.ReplaceAllString(s, "[redacted]")
 }
