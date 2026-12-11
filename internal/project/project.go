@@ -386,17 +386,12 @@ type ChapterWords struct {
 	Words   int
 }
 
-// WordCount returns the total manuscript word count plus a per-chapter breakdown
-// in chapter order. Words are whitespace-separated tokens (a rough goal metric,
-// markdown syntax included).
-func (p *Project) WordCount() (int, []ChapterWords) {
-	total, per, _ := p.WordCountWithOverlay("", "")
-	return total, per
-}
-
-// WordCountWithOverlay counts every chapter, substituting overlayContent for
-// overlayPath. It fails rather than silently treating an unreadable chapter as
-// empty. The overlay lets callers include a dirty in-memory current chapter.
+// WordCountWithOverlay returns the total manuscript word count plus a
+// per-chapter breakdown in chapter order, substituting overlayContent for
+// overlayPath. Words are whitespace-separated tokens (a rough goal metric,
+// markdown syntax included). It fails rather than silently treating an
+// unreadable chapter as empty. The overlay lets callers include a dirty
+// in-memory current chapter.
 func (p *Project) WordCountWithOverlay(overlayPath, overlayContent string) (int, []ChapterWords, error) {
 	total := 0
 	per := make([]ChapterWords, 0, len(p.chapters))

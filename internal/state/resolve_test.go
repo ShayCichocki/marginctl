@@ -73,3 +73,20 @@ func TestCreateEntryRefusesASymlinkedStateDirectory(t *testing.T) {
 		t.Fatalf("wrote through the link: %v", entries)
 	}
 }
+
+// A manager whose project root could not be resolved must create nothing: its
+// paths would otherwise be relative to the process's working directory.
+func TestCreateEntryWithAnUnresolvableRootWritesNothing(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	m := New(filepath.Join(t.TempDir(), "gone"))
+	if _, err := m.CreateStateFileWithBody("Mara", StateCharacter, "", ""); err == nil {
+		t.Fatal("CreateStateFileWithBody succeeded without a project root")
+	}
+	if _, err := m.CreateStateFileFromScan("Mara", StateCharacter, "", ""); err == nil {
+		t.Fatal("CreateStateFileFromScan succeeded without a project root")
+	}
+	if entries, _ := os.ReadDir(cwd); len(entries) != 0 {
+		t.Fatalf("wrote into the working directory: %v", entries)
+	}
+}

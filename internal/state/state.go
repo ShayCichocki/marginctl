@@ -334,33 +334,6 @@ func DefaultVoiceGuideContent() string {
 	return voiceGuideContent
 }
 
-// ReadVoiceGuide returns the project voice guide if it exists.
-func (m *Manager) ReadVoiceGuide() (string, error) {
-	data, err := fsutil.ReadFileUnderRoot(m.root, filepath.Join(m.root, "state", "style", "voice.md"))
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-// WriteVoiceGuide saves the project voice guide.
-func (m *Manager) WriteVoiceGuide(content string) error {
-	path := filepath.Join(m.root, "state", "style", "voice.md")
-	if err := fsutil.MkdirAllUnderRoot(m.root, filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-	// Keep a .bak of the prior voice guide so an LLM overwrite is recoverable.
-	if err := fsutil.WriteFileUnderRoot(m.root, path, []byte(content), 0644, true); err != nil {
-		return err
-	}
-	return m.Refresh()
-}
-
-// CreateStateFile creates a new state file of the given type
-func (m *Manager) CreateStateFile(name string, stateType StateType) (string, error) {
-	return m.CreateStateFileInCategory(name, stateType, "")
-}
-
 // maxDisplayNameRunes caps an entry's real name as stored in its heading.
 const maxDisplayNameRunes = 200
 
@@ -457,21 +430,31 @@ func (m *Manager) EntryExists(stateType StateType, category, name string) bool {
 	return m.FindEntry(stateType, category, name) != nil
 }
 
-// CreateStateFileInCategory creates a new state file in a specific category
+// CreateStateFileInCategory is CreateStateFileWithBody with no body.
+//
+// Deprecated: call CreateStateFileWithBody(name, stateType, category, "").
+// It remains only for its last caller in internal/app/prompts.go.
 func (m *Manager) CreateStateFileInCategory(name string, stateType StateType, category string) (string, error) {
 	return m.CreateStateFileWithBody(name, stateType, category, "")
 }
 
 // CreateStateFileWithBody rescans, then creates a new state file, appending an
 // optional prose body (e.g. an extracted summary) after the template. It
-// refuses to overwrite an existing entry (os.ErrExist).
+// refuses to overwrite an existing entry (os.ErrExist), and refuses to create
+// anything when the rescan fails, since a duplicate check against a failed
+// scan proves nothing. A failed rescan after the write returns the new path
+// together with the error: the entry exists, but the list may be stale.
 func (m *Manager) CreateStateFileWithBody(name string, stateType StateType, category, body string) (string, error) {
-	_ = m.Refresh()
+	if err := m.Refresh(); err != nil {
+		return "", fmt.Errorf("cannot scan state/: %w", err)
+	}
 	path, err := m.CreateStateFileFromScan(name, stateType, category, body)
 	if err != nil || path == "" {
 		return path, err
 	}
-	_ = m.Refresh()
+	if err := m.Refresh(); err != nil {
+		return path, fmt.Errorf("created %s but could not rescan state/: %w", filepath.Base(path), err)
+	}
 	return path, nil
 }
 
@@ -479,6 +462,11 @@ func (m *Manager) CreateStateFileWithBody(name string, stateType StateType, cate
 // in-memory scan, for batches that Refresh once up front. The new entry is
 // recorded in memory so later creates in the batch see it; it does not rescan.
 func (m *Manager) CreateStateFileFromScan(name string, stateType StateType, category, body string) (string, error) {
+	if m.rootErr != nil {
+		// With no project root every path below would be relative to the
+		// process's working directory.
+		return "", m.rootErr
+	}
 	display, err := cleanDisplayName(name)
 	if err != nil {
 		return "", err

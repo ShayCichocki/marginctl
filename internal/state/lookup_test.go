@@ -57,17 +57,17 @@ func TestTitleHeadingMustBeFirstNonBlankLine(t *testing.T) {
 func TestNormalizedDuplicateDetection(t *testing.T) {
 	m := newInitializedManager(t)
 	nfc, nfd := "Zo\u00eb", "Zoe\u0308"
-	if _, err := m.CreateStateFile(nfc, StateCharacter); err != nil {
+	if _, err := m.CreateStateFileWithBody(nfc, StateCharacter, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateStateFile("Alice", StateCharacter); err != nil {
+	if _, err := m.CreateStateFileWithBody("Alice", StateCharacter, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{nfd, "ZOË", "Al\u200bice", "Al\u00adice", "\ufeffalice", "Al\u200dic\u200ce"} {
 		if !m.EntryExists(StateCharacter, "", n) {
 			t.Errorf("%q not detected as duplicate", n)
 		}
-		if _, err := m.CreateStateFile(n, StateCharacter); !os.IsExist(err) {
+		if _, err := m.CreateStateFileWithBody(n, StateCharacter, "", ""); !os.IsExist(err) {
 			t.Errorf("%q create err = %v, want ErrExist", n, err)
 		}
 	}
@@ -75,13 +75,13 @@ func TestNormalizedDuplicateDetection(t *testing.T) {
 
 func TestSlugCollisionOnDifferentNameGetsSuffix(t *testing.T) {
 	m := newInitializedManager(t)
-	if _, err := m.CreateStateFile("O'Brien", StateCharacter); err != nil {
+	if _, err := m.CreateStateFileWithBody("O'Brien", StateCharacter, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if m.EntryExists(StateCharacter, "", "O-Brien") {
 		t.Fatal("different name reported as existing")
 	}
-	path, err := m.CreateStateFile("O-Brien", StateCharacter)
+	path, err := m.CreateStateFileWithBody("O-Brien", StateCharacter, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

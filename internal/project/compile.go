@@ -13,13 +13,10 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 )
 
-// Compile concatenates all chapters (in order) into a single Markdown document,
-// each separated by a blank line.
-func (p *Project) Compile() (string, error) {
-	return p.CompileWithOverlay("", "")
-}
-
-// CompileWithOverlay is Compile with an optional in-memory chapter overlay.
+// CompileWithOverlay concatenates all chapters (in order) into a single
+// Markdown document, each separated by a blank line, substituting
+// overlayContent for the chapter at overlayPath (a dirty open buffer). An empty
+// overlayPath compiles what is on disk.
 func (p *Project) CompileWithOverlay(overlayPath, overlayContent string) (string, error) {
 	var b strings.Builder
 	for i, ch := range p.chapters {
@@ -40,17 +37,10 @@ func (p *Project) CompileWithOverlay(overlayPath, overlayContent string) (string
 	return b.String(), nil
 }
 
-// CompiledPath is where CompileToFile writes the combined manuscript. It lives in
+// CompiledPath is where CompileToFileWithOverlay writes the combined manuscript. It lives in
 // the project root (not chapters/), so recompiling never reads its own output.
 func (p *Project) CompiledPath() string {
 	return filepath.Join(p.Root, "manuscript.md")
-}
-
-// CompileToFile compiles all chapters and writes them to CompiledPath, keeping a
-// .bak of any prior compile, and returns the path written. It refuses to replace
-// a manuscript.md that the last compile did not write (see CompileRefusedError).
-func (p *Project) CompileToFile() (string, error) {
-	return p.CompileToFileWithOverlay("", "", false)
 }
 
 // compileRecordPath is the hidden sidecar that holds the hash of the bytes the
@@ -127,8 +117,9 @@ func (p *Project) writeCompileRecord(text []byte) error {
 	return fsutil.WriteFilePrivate(path, append(data, '\n'))
 }
 
-// CompileToFileWithOverlay is CompileToFile with an in-memory chapter overlay.
-// An existing manuscript.md is replaced only when its hash matches the record
+// CompileToFileWithOverlay compiles all chapters (see CompileWithOverlay) and
+// writes them to CompiledPath, keeping a .bak of any prior compile, and returns
+// the path written. An existing manuscript.md is replaced only when its hash matches the record
 // of the last compile, or when force is set; otherwise a *CompileRefusedError
 // comes back and nothing is written.
 func (p *Project) CompileToFileWithOverlay(overlayPath, overlayContent string, force bool) (string, error) {
