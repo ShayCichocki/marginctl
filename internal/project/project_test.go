@@ -511,7 +511,7 @@ func TestReplaceInChaptersStagingFailureWritesNothing(t *testing.T) {
 	}
 	assertFileContent(t, a, "dragon one")
 	assertFileContent(t, b, "dragon two")
-	matches, globErr := filepath.Glob(filepath.Join(filepath.Dir(a), ".*.replace-*"))
+	matches, globErr := filepath.Glob(filepath.Join(filepath.Dir(a), ".*.tmp-*"))
 	if globErr != nil || len(matches) != 0 {
 		t.Fatalf("staging files left behind: %v, %v", matches, globErr)
 	}

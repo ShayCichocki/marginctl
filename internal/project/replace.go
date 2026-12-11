@@ -1,6 +1,8 @@
 package project
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,7 +49,8 @@ type replaceJournalEntry struct {
 	path         string
 	original     []byte
 	mode         os.FileMode
-	stagedPath   string
+	fingerprint  fsutil.Fingerprint // the file as read; re-checked before commit
+	staged       fsutil.StagedFile
 	replacements int
 	read         string
 	stage        string
@@ -74,7 +77,10 @@ func (p *Project) CountReplacements(old string) (int, error) {
 
 // ReplaceInChapters replaces every literal occurrence of old as one transaction.
 // Every target is read and validated before outputs are staged; commits are
-// rolled back from the in-memory journal if any later commit fails.
+// rolled back from the in-memory journal if any later commit fails. Each
+// chapter's strong fingerprint is compared again immediately before its commit,
+// so a chapter edited outside marginctl after it was read is never overwritten:
+// the transaction stops and rolls back instead.
 func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, error) {
 	var res ReplaceResult
 	if old == "" {
@@ -97,10 +103,6 @@ func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, err
 		if err != nil {
 			return fail(fmt.Errorf("read %s: %w", ch.Name, err))
 		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return fail(fmt.Errorf("read %s: %w", ch.Name, err))
-		}
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			if err == nil {
@@ -108,9 +110,21 @@ func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, err
 			}
 			return fail(fmt.Errorf("validate %s: %w", ch.Name, err))
 		}
+		fp, err := fsutil.FileFingerprint(path)
+		if err != nil {
+			return fail(fmt.Errorf("read %s: %w", ch.Name, err))
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return fail(fmt.Errorf("read %s: %w", ch.Name, err))
+		}
+		if !fp.Exists || sha256.Sum256(content) != fp.SHA256 {
+			return fail(fmt.Errorf("read %s: %w", ch.Name, errChangedOnDisk))
+		}
 		journal[i].path = path
 		journal[i].original = content
 		journal[i].mode = info.Mode()
+		journal[i].fingerprint = fp
 		journal[i].read = "ok"
 		n := strings.Count(string(content), old)
 		journal[i].replacements = n
@@ -129,14 +143,14 @@ func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, err
 			cleanupReplaceStages(journal)
 			return fail(fmt.Errorf("stage %s: %w", filepath.Base(entry.path), err))
 		}
-		staged, err := stageReplacement(entry.path,
-			[]byte(strings.ReplaceAll(string(entry.original), old, replacement)), entry.mode)
+		staged, err := fsutil.StageFile(entry.path,
+			[]byte(strings.ReplaceAll(string(entry.original), old, replacement)), entry.mode.Perm())
 		if err != nil {
 			entry.stage = "failed: " + err.Error()
 			cleanupReplaceStages(journal)
 			return fail(fmt.Errorf("stage %s: %w", filepath.Base(entry.path), err))
 		}
-		entry.stagedPath = staged
+		entry.staged = staged
 		entry.stage = "ok"
 		entry.commit = "not attempted"
 	}
@@ -147,27 +161,23 @@ func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, err
 		if entry.replacements == 0 {
 			continue
 		}
-		if _, err := fsutil.ContainedPath(p.Root, entry.path, false); err == nil {
-			err = p.injectReplaceFault("commit", entry.path)
-			if err == nil {
-				err = os.Rename(entry.stagedPath, entry.path)
-			}
-			if err == nil {
-				entry.stagedPath = ""
-				entry.commit = "committed"
-				committed = append(committed, i)
-				continue
-			}
-			cleanupReplaceStages(journal)
-			entry.commit = "failed: " + err.Error()
-			rollbackReplace(p, journal, committed)
-			return fail(fmt.Errorf("commit %s: %w", filepath.Base(entry.path), err))
-		} else {
-			cleanupReplaceStages(journal)
-			entry.commit = "failed: " + err.Error()
-			rollbackReplace(p, journal, committed)
-			return fail(fmt.Errorf("commit %s: %w", filepath.Base(entry.path), err))
+		err := p.commitReplacement(entry)
+		if fsutil.Renamed(err) {
+			// The new text is in place (even if its directory sync failed),
+			// so a rollback must restore it.
+			entry.staged = fsutil.StagedFile{}
+			entry.commit = "committed"
+			committed = append(committed, i)
 		}
+		if err == nil {
+			continue
+		}
+		cleanupReplaceStages(journal)
+		if !fsutil.Renamed(err) {
+			entry.commit = "failed: " + err.Error()
+		}
+		rollbackReplace(p, journal, committed)
+		return fail(fmt.Errorf("commit %s: %w", filepath.Base(entry.path), err))
 	}
 	res.Chapters = len(committed)
 	for _, i := range committed {
@@ -184,40 +194,33 @@ func (p *Project) injectReplaceFault(phase, path string) error {
 	return nil
 }
 
-func stageReplacement(path string, data []byte, mode os.FileMode) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".replace-*")
+// errChangedOnDisk reports a chapter that changed between being read and being
+// committed (or while it was being read).
+var errChangedOnDisk = errors.New("changed on disk since it was read; nothing of it was overwritten")
+
+// commitReplacement re-checks one staged chapter's containment and strong
+// fingerprint, then renames the staged text over it. The check and the rename
+// are not atomic, but nothing slower than a rename sits between them.
+func (p *Project) commitReplacement(entry *replaceJournalEntry) error {
+	if _, err := fsutil.ContainedPath(p.Root, entry.path, false); err != nil {
+		return err
+	}
+	if err := p.injectReplaceFault("commit", entry.path); err != nil {
+		return err
+	}
+	current, err := fsutil.FileFingerprint(entry.path)
 	if err != nil {
-		return "", err
+		return err
 	}
-	name := tmp.Name()
-	ok := false
-	defer func() {
-		_ = tmp.Close()
-		if !ok {
-			_ = os.Remove(name)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return "", err
+	if !current.Equal(entry.fingerprint) {
+		return errChangedOnDisk
 	}
-	if err := tmp.Sync(); err != nil {
-		return "", err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	ok = true
-	return name, nil
+	return entry.staged.Commit()
 }
 
 func cleanupReplaceStages(journal []replaceJournalEntry) {
 	for _, entry := range journal {
-		if entry.stagedPath != "" {
-			_ = os.Remove(entry.stagedPath)
-		}
+		_ = entry.staged.Discard()
 	}
 }
 
