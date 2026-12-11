@@ -52,20 +52,13 @@ const (
 )
 
 func (t StateType) String() string {
-	switch t {
-	case StateTimeline:
-		return "Timeline"
-	case StateCharacter:
-		return "Characters"
-	case StateLocation:
-		return "Locations"
-	case StateThreads:
-		return "Threads"
-	case StateCustom:
-		return "Custom"
-	default:
-		return "Unknown"
+	if c, ok := CategoryFor(t); ok {
+		return c.Label
 	}
+	if t == StateCustom {
+		return "Custom"
+	}
+	return "Unknown"
 }
 
 // StateFile represents a single state file
@@ -126,27 +119,22 @@ func (m *Manager) Refresh() error {
 	}
 	m.exists = true
 
-	// Check for top-level state files
-	if f := m.checkFile(stateDir, "timeline.md", StateTimeline, ""); f != nil {
-		m.files = append(m.files, *f)
+	// Built-in categories: single files at the top of state/, then entry
+	// directories in navigator order.
+	for _, c := range Categories() {
+		if c.Dir {
+			m.categories = append(m.categories, c.Path)
+			m.scanSubdir(stateDir, c.Path, c.Type)
+		} else if f := m.checkFile(stateDir, c.Path, c.Type, ""); f != nil {
+			m.files = append(m.files, *f)
+		}
 	}
-	if f := m.checkFile(stateDir, "open_threads.md", StateThreads, ""); f != nil {
-		m.files = append(m.files, *f)
-	}
-
-	// Scan characters/ subdirectory
-	m.categories = append(m.categories, "characters")
-	m.scanSubdir(stateDir, "characters", StateCharacter)
-
-	// Scan locations/ subdirectory
-	m.categories = append(m.categories, "locations")
-	m.scanSubdir(stateDir, "locations", StateLocation)
 
 	// Scan any other subdirectories as custom categories
 	entries, err := os.ReadDir(stateDir)
 	if err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && entry.Name() != "characters" && entry.Name() != "locations" {
+			if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && !IsBuiltinDir(entry.Name()) {
 				m.categories = append(m.categories, entry.Name())
 				m.scanSubdir(stateDir, entry.Name(), StateCustom)
 			}
@@ -213,7 +201,7 @@ func (m *Manager) scanSubdir(stateDir, subdir string, stateType StateType) {
 		displayName, fromStem := stem, true
 		// The style/ directory holds the voice guide, which is addressed by
 		// its filename; every other entry shows its title when it has one.
-		if subdir != "style" {
+		if subdir != StyleDir {
 			if h := readTitle(entryPath); h != "" {
 				displayName, fromStem = h, false
 			}
@@ -293,8 +281,18 @@ func (m *Manager) Initialize() error {
 		return err
 	}
 
-	// Create subdirectories
-	subdirs := []string{"characters", "locations", "style"}
+	// Create the entry directories and the starter files the category table
+	// names, plus the voice guide.
+	subdirs := []string{StyleDir}
+	defaultFiles := []struct{ name, content string }{}
+	for _, c := range Categories() {
+		if c.Dir {
+			subdirs = append(subdirs, c.Path)
+		} else {
+			defaultFiles = append(defaultFiles, struct{ name, content string }{c.Path, c.Seed})
+		}
+	}
+	defaultFiles = append(defaultFiles, struct{ name, content string }{VoiceGuidePath, voiceGuideContent})
 	for _, subdir := range subdirs {
 		path := filepath.Join(stateDir, subdir)
 		if err := fsutil.MkdirAllUnderRoot(m.root, path, 0755); err != nil {
@@ -303,14 +301,8 @@ func (m *Manager) Initialize() error {
 	}
 
 	// Create default files if they don't exist
-	defaultFiles := []struct{ name, content string }{
-		{"timeline.md", "# Timeline\n\n"},
-		{"open_threads.md", "# Open Threads\n\n"},
-		{"style/voice.md", voiceGuideContent},
-	}
-
 	for _, file := range defaultFiles {
-		path := filepath.Join(stateDir, file.name)
+		path := filepath.Join(stateDir, filepath.FromSlash(file.name))
 		if info, err := os.Lstat(path); err == nil {
 			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("state path collision: %s", path)
@@ -363,12 +355,7 @@ func cleanDisplayName(name string) (string, error) {
 // when the combination is invalid (e.g. a custom type with no category).
 func (m *Manager) entryDir(stateType StateType, category string) (string, error) {
 	stateDir := filepath.Join(m.root, "state")
-	switch stateType {
-	case StateCharacter:
-		return filepath.Join(stateDir, "characters"), nil
-	case StateLocation:
-		return filepath.Join(stateDir, "locations"), nil
-	case StateCustom:
+	if stateType == StateCustom {
 		if category == "" {
 			return "", nil
 		}
@@ -377,9 +364,11 @@ func (m *Manager) entryDir(stateType StateType, category string) (string, error)
 			return "", err
 		}
 		return filepath.Join(stateDir, category), nil
-	default:
-		return "", nil
 	}
+	if c, ok := CategoryFor(stateType); ok && c.Dir {
+		return filepath.Join(stateDir, c.Path), nil
+	}
+	return "", nil
 }
 
 // entryTemplate returns the default content for a new entry; the real name is
@@ -403,7 +392,7 @@ func entryTemplate(name string, stateType StateType) string {
 // category. It is a pure lookup over the last scan: call Refresh first to see
 // files changed on disk. A path is never built from name.
 func (m *Manager) FindEntry(stateType StateType, category, name string) *StateFile {
-	if stateType != StateCharacter && stateType != StateLocation && stateType != StateCustom {
+	if !HoldsEntries(stateType) {
 		return nil
 	}
 	display, err := cleanDisplayName(name)
@@ -503,12 +492,9 @@ func (m *Manager) CreateStateFileFromScan(name string, stateType StateType, cate
 	}
 
 	var cat string
-	switch stateType {
-	case StateCharacter:
-		cat = "characters"
-	case StateLocation:
-		cat = "locations"
-	default:
+	if c, ok := CategoryFor(stateType); ok {
+		cat = c.Path
+	} else {
 		cat, _ = fsutil.SanitizeName(category)
 	}
 	stem := strings.TrimSuffix(filepath.Base(path), ".md")
