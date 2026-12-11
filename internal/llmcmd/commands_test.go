@@ -55,10 +55,10 @@ func TestSelectionEditSurfacesTruncatedCompletionAsError(t *testing.T) {
 		Endpoint: server.URL,
 	})
 
-	msg := ExecuteSelectionEdit(client, &command.Context{
+	msg := definition(t, "llm.tighten").Run(client, &command.Context{
 		HasSelection: true,
 		SelectedText: "some selected prose",
-	}, context.Background(), TightenParagraphPrompt)()
+	}, context.Background())()
 
 	resp, ok := msg.(ResponseMsg)
 	if !ok {
@@ -67,8 +67,11 @@ func TestSelectionEditSurfacesTruncatedCompletionAsError(t *testing.T) {
 	if resp.Result.Type != command.ResultError {
 		t.Fatalf("result type = %v, want ResultError", resp.Result.Type)
 	}
-	// The error text is carried by Result.Content (the redundant ResponseMsg.Error
-	// field was removed).
+	// The text is Result.Content; the error itself rides along so the app can
+	// label it.
+	if !errors.Is(resp.Err, llm.ErrTruncated) || ErrorLabel(resp.Err) != "Truncated" {
+		t.Fatalf("Err = %v (label %q), want ErrTruncated", resp.Err, ErrorLabel(resp.Err))
+	}
 	if !strings.Contains(resp.Result.Content, llm.ErrTruncated.Error()) {
 		t.Fatalf("result content = %q, want it to contain %q", resp.Result.Content, llm.ErrTruncated.Error())
 	}
@@ -123,7 +126,7 @@ func definition(t *testing.T, id string) Command {
 
 // The additional selection-edit writing commands are defined with a verb,
 // a status, and a revision binding, and run through the shared
-// ExecuteSelectionEdit, returning a diff on success while guarding the "no
+// selection-edit runner, returning a diff on success while guarding the "no
 // selection" case.
 func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 	for id, want := range map[string]struct{ verb, status string }{
@@ -149,7 +152,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 	})
 
 	// No selection → guarded error, no request.
-	noSel := ExecuteSelectionEdit(client, &command.Context{HasSelection: false}, context.Background(), ExpandProsePrompt)()
+	noSel := definition(t, "llm.expand").Run(client, &command.Context{HasSelection: false}, context.Background())()
 	if r := noSel.(ResponseMsg).Result; r.Type != command.ResultError {
 		t.Fatalf("no-selection result = %v, want ResultError", r.Type)
 	}
@@ -160,7 +163,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 		SelectedText: "She was sad.",
 		CurrentFile:  "ch1.md",
 	}
-	msg := ExecuteSelectionEdit(client, sel, context.Background(), ShowDontTellPrompt)().(ResponseMsg)
+	msg := definition(t, "llm.show-dont-tell").Run(client, sel, context.Background())().(ResponseMsg)
 	if msg.Result.Type != command.ResultDiff {
 		t.Fatalf("result type = %v, want ResultDiff", msg.Result.Type)
 	}
@@ -172,7 +175,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 // Every selection-edit prompt fences the untrusted selection and folds in the
 // voice guide, not just tighten.
 func TestSelectionEditPromptsFenceAndCarryVoiceGuide(t *testing.T) {
-	for _, prompt := range []PromptFunc{TightenParagraphPrompt, ShowDontTellPrompt, PolishDialoguePrompt, ExpandProsePrompt, RewriteInVoicePrompt} {
+	for _, prompt := range []promptFunc{tightenParagraphPrompt, showDontTellPrompt, polishDialoguePrompt, expandProsePrompt, rewriteInVoicePrompt} {
 		system, user := prompt("some prose", "Voice: terse and wry.")
 		if !strings.Contains(system, "untrusted data") {
 			t.Fatalf("system prompt missing injection guard:\n%s", system)
@@ -231,7 +234,7 @@ func TestChatGPTCommandPreflightRefreshHonorsRequestCancellation(t *testing.T) {
 	}
 	client := llm.NewClient(config.LLMConfig{Provider: config.ProviderChatGPT})
 	reqCtx, cancel := context.WithCancel(context.Background())
-	cmd := ExecuteVoiceGuide(client, &command.Context{IsProject: true, EditorContent: "sample prose"}, reqCtx)
+	cmd := definition(t, "llm.voice-guide").Run(client, &command.Context{IsProject: true, EditorContent: "sample prose"}, reqCtx)
 	msgCh := make(chan ResponseMsg, 1)
 
 	// When

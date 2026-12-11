@@ -3,6 +3,7 @@ package llmcmd
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -47,8 +48,8 @@ func selectionEditPrompt(instructions, text, voiceGuide string) (system, user st
 	return
 }
 
-// TightenParagraphPrompt returns the system and user prompts for tightening text
-func TightenParagraphPrompt(text, voiceGuide string) (system, user string) {
+// tightenParagraphPrompt returns the system and user prompts for tightening text
+func tightenParagraphPrompt(text, voiceGuide string) (system, user string) {
 	return selectionEditPrompt(`You are an expert prose editor. Your task is to tighten and improve the given text while preserving its meaning, voice, and key details.
 
 Guidelines:
@@ -62,8 +63,8 @@ Guidelines:
 Return ONLY the improved text. No explanations, no commentary, no quotation marks around the result.`, text, voiceGuide)
 }
 
-// ShowDontTellPrompt rewrites summary/telling into dramatized showing.
-func ShowDontTellPrompt(text, voiceGuide string) (system, user string) {
+// showDontTellPrompt rewrites summary/telling into dramatized showing.
+func showDontTellPrompt(text, voiceGuide string) (system, user string) {
 	return selectionEditPrompt(`You are an expert prose editor specializing in "show, don't tell". Rewrite the given text so emotions, states, and judgments are dramatized through concrete action, sensory detail, and behavior instead of being stated outright.
 
 Guidelines:
@@ -76,8 +77,8 @@ Guidelines:
 Return ONLY the rewritten text. No explanations, no commentary, no quotation marks around the result.`, text, voiceGuide)
 }
 
-// PolishDialoguePrompt improves the naturalness and distinctness of dialogue.
-func PolishDialoguePrompt(text, voiceGuide string) (system, user string) {
+// polishDialoguePrompt improves the naturalness and distinctness of dialogue.
+func polishDialoguePrompt(text, voiceGuide string) (system, user string) {
 	return selectionEditPrompt(`You are an expert fiction editor focused on dialogue. Improve the given passage's dialogue so it sounds natural and distinct per character and free of stiffness, while preserving meaning and story beats.
 
 Guidelines:
@@ -90,8 +91,8 @@ Guidelines:
 Return ONLY the revised text. No explanations, no commentary, no quotation marks around the result.`, text, voiceGuide)
 }
 
-// RewriteInVoicePrompt rewrites the selection to match the project voice guide.
-func RewriteInVoicePrompt(text, voiceGuide string) (system, user string) {
+// rewriteInVoicePrompt rewrites the selection to match the project voice guide.
+func rewriteInVoicePrompt(text, voiceGuide string) (system, user string) {
 	return selectionEditPrompt(`You are an expert prose editor. Rewrite the given text so it matches the project's voice guide as closely as possible, without changing the events, facts, or point of view.
 
 Guidelines:
@@ -105,8 +106,8 @@ If no voice guide is provided, tighten and clarify the text instead while preser
 Return ONLY the rewritten text. No explanations, no commentary, no quotation marks around the result.`, text, voiceGuide)
 }
 
-// ExpandProsePrompt adds vivid, concrete detail without changing events.
-func ExpandProsePrompt(text, voiceGuide string) (system, user string) {
+// expandProsePrompt adds vivid, concrete detail without changing events.
+func expandProsePrompt(text, voiceGuide string) (system, user string) {
 	return selectionEditPrompt(`You are an expert prose writer. Expand the given text with vivid, concrete detail — sensory grounding, setting, and interiority — without changing the events, facts, or point of view.
 
 Guidelines:
@@ -118,8 +119,8 @@ Guidelines:
 Return ONLY the expanded text. No explanations, no commentary, no quotation marks around the result.`, text, voiceGuide)
 }
 
-// VoiceGuidePrompt returns prompts for extracting a reusable project voice guide.
-func VoiceGuidePrompt(sample, existingGuide string) (system, user string) {
+// voiceGuidePrompt returns prompts for extracting a reusable project voice guide.
+func voiceGuidePrompt(sample, existingGuide string) (system, user string) {
 	system = `You are a prose style analyst. Build a practical voice guide for future LLM edits of this fiction project.
 
 Extract concrete rules from the sample. Focus on what an editor must preserve, not generic praise.
@@ -155,12 +156,12 @@ Rules:
 	return
 }
 
-// ContinuityCheckPrompt returns the system and user prompts for continuity
+// continuityCheckPrompt returns the system and user prompts for continuity
 // checking. stateFiles is keyed by "category/name" (e.g. "characters/york") so
 // same-named entries in different categories don't collide; each entry is
 // rendered under a header that preserves that category context. Keys are sorted
 // for a stable prompt across runs.
-func ContinuityCheckPrompt(chapterText string, stateFiles map[string]string) (system, user string) {
+func continuityCheckPrompt(chapterText string, stateFiles map[string]string) (system, user string) {
 	system = `You are a continuity editor for fiction. Check the given chapter text against the provided world state for inconsistencies.
 
 Look for:
@@ -200,8 +201,8 @@ Be thorough but avoid false positives. Only report clear inconsistencies.`
 	return
 }
 
-// SummarizeChapterPrompt returns prompts for summarizing a chapter
-func SummarizeChapterPrompt(chapterText string) (system, user string) {
+// summarizeChapterPrompt returns prompts for summarizing a chapter
+func summarizeChapterPrompt(chapterText string) (system, user string) {
 	system = `You are a literary assistant. Summarize the given chapter concisely.
 
 Include:
@@ -217,18 +218,20 @@ Keep the summary to 3-5 bullet points. Be factual, not interpretive.`
 	return
 }
 
-// ExtractStatePrompt returns prompts for proposing story-bible entries from the
+// extractStatePrompt returns prompts for proposing story-bible entries from the
 // given prose. The model must reply with a strict JSON array so the app can parse
 // candidates and offer them for review.
-func ExtractStatePrompt(chapterText string) (system, user string) {
+func extractStatePrompt(chapterText string) (system, user string) {
 	system = `You extract story-bible entries from fiction prose for a writing tool.
 
-Identify the notable NEW characters and locations that appear in the text. For each, produce a concise, factual one-sentence summary drawn only from the text (no invention).
+Identify the notable NEW characters and locations that appear in the text. For each, produce a concise, factual one-sentence summary drawn only from the text (no invention). You may also propose short additions to the story's records: a fact for the timeline or the open threads, or a new fact about a relationship, object, or other entry that already exists.
 
-Respond with ONLY a JSON array — no prose, no code fences — of objects with exactly these fields:
-  "category": "characters" or "locations"
-  "name": the entity's name as it appears in the text
+Respond with ONLY a JSON array — no prose, no code fences — of objects with these fields:
+  "category": ` + quotedList(createCategories) + ` for new entries; ` + quotedList(appendCategories) + ` only with "append"
+  "name": the entity's name as it appears in the text (for the timeline or threads, a short label)
   "summary": a one-sentence description grounded in the text
+  "action": optional; "create" (the default) or "append"
+  "proposed": only with "append": the text to add, drawn only from the text
 
 Rules:
 - Only include clearly named entities (skip vague/anonymous ones).
@@ -238,4 +241,16 @@ Rules:
 	system += injectionGuard
 	user = fence("manuscript", chapterText)
 	return
+}
+
+// quotedList renders words as `"a", "b" or "c"` for a prompt.
+func quotedList(words []string) string {
+	q := make([]string, len(words))
+	for i, w := range words {
+		q[i] = strconv.Quote(w)
+	}
+	if len(q) < 2 {
+		return strings.Join(q, "")
+	}
+	return strings.Join(q[:len(q)-1], ", ") + " or " + q[len(q)-1]
 }
