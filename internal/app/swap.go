@@ -397,9 +397,20 @@ func (m *Model) recoverSwap() tea.Cmd {
 	// The file on disk is the baseline the recovered text is compared with.
 	// A file that is gone compares as empty; one that cannot be read refuses
 	// the recovery rather than pretend the file is empty.
+	// Read it the way the buffer was loaded: contained in the project when
+	// the buffer belongs to one, from its own path for a loose buffer, which
+	// may have been saved anywhere.
 	orig := ""
 	if m.project.CurrentFile != "" {
-		content, err := m.project.ReadFile(m.project.CurrentFile)
+		var content string
+		var err error
+		if m.project.IsProject {
+			content, err = m.project.ReadFile(m.project.CurrentFile)
+		} else {
+			var res loadResult
+			res, err = m.persistence.load(m.project.CurrentFile)
+			content = res.content
+		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			m.setErrorNotice("Recovery refused: could not read " + filepath.Base(m.project.CurrentFile) + ": " + err.Error())
 			return nil

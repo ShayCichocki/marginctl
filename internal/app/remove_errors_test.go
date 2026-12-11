@@ -111,4 +111,48 @@ func TestRecoverRefusesWhenTheFileCannotBeRead(t *testing.T) {
 	if !m.noticeIsErr || !strings.Contains(m.View(), "Recovery refused: could not read") {
 		t.Fatalf("view:\n%s", m.View())
 	}
+	if !fileExists(swapPath(ch1)) {
+		t.Fatal("a refused recovery removed the swap")
+	}
+}
+
+// A loose buffer may be saved anywhere. After a save-as outside its first
+// directory, a crash draft beside the new file is offered, and :recover must
+// apply it: the baseline is read from the buffer's own path, not contained in
+// the old root.
+func TestRecoverAppliesForALooseBufferSavedOutsideItsRoot(t *testing.T) {
+	isolateAppEnv(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, two := filepath.Join(base, "one"), filepath.Join(base, "two")
+	for _, d := range []string{one, two} {
+		if err := os.Mkdir(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := filepath.Join(one, "a.md"), filepath.Join(two, "b.md")
+	if err := os.WriteFile(a, []byte("loose a"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b, []byte("old b"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	draft := swapGen(b, 2)
+	if err := os.WriteFile(draft, []byte("CRASH DRAFT"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := startRecoverySession(t, a)
+	m.executeCommand("w! " + b)
+	if m.project.CurrentFile != b || !m.recovery.present || m.recovery.swapPath != draft {
+		t.Fatalf("after save-as: file %q, offer %+v, err %v", m.project.CurrentFile, m.recovery, m.err)
+	}
+	m.executeCommand("recover")
+	if !m.recovery.applied || m.editor.Content() != "CRASH DRAFT" {
+		t.Fatalf("recover not applied: buffer %q, view:\n%s", m.editor.Content(), m.View())
+	}
+	if readFileString(t, draft) != "CRASH DRAFT" {
+		t.Fatal(":recover removed the draft before it was saved")
+	}
 }
