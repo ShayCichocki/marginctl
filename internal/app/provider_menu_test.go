@@ -118,20 +118,18 @@ func TestREADMEProviderTableMatchesConfigProviders(t *testing.T) {
 	}
 }
 
-// Each static help line is placed after the builtin row of a verb. Renaming that
-// row's first verb must fail here instead of silently dropping the line.
-func TestHelpAfterVerbAnchorsNameRealRows(t *testing.T) {
-	rows := map[string]bool{}
-	for _, h := range verbIndex.builtinHelp {
-		rows[h.verb] = true
-	}
+// Static help lines ride on a builtin row (helpAfter), and :help prints them
+// only after that row's own help, so a row with helpAfter but no help would
+// drop them: the index refuses such a row, and every helpAfter reaches :help.
+func TestHelpAfterRidesOnARowWithHelp(t *testing.T) {
 	help := (&Model{}).helpText()
-	for verb, text := range helpAfterVerb {
-		if !rows[verb] {
-			t.Errorf("helpAfterVerb anchors on %q, which is not the first verb of a builtin row with :help text", verb)
+	for _, bc := range builtinCommands {
+		if bc.helpAfter != "" && !strings.Contains(help, bc.help+"\n"+bc.helpAfter+"\n") {
+			t.Errorf("helpAfter of %v is not printed right after its row", bc.verbs)
 		}
-		if !strings.Contains(help, text) {
-			t.Errorf("static help line after %q is missing from :help", verb)
-		}
+	}
+	rows := []builtinCommand{{verbs: []string{"x"}, helpAfter: "  orphan"}}
+	if _, err := buildColonIndex(rows, nil, nil); err == nil {
+		t.Error("a row with helpAfter but no help was indexed")
 	}
 }

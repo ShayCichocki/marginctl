@@ -34,44 +34,51 @@ type builtinCommand struct {
 	run         func(m *Model, verb, arg string) tea.Cmd
 	fromResults bool
 	help        string
+	// helpAfter is static ": commands" text :help prints after this row's help
+	// (lines about something other than the row's verbs). It needs non-empty help.
+	helpAfter string
 }
 
 var builtinCommands = []builtinCommand{
-	{[]string{"w", "w!", "wq", "wq!"}, (*Model).cmdWrite, true, `  :w [path]    save (path = save-as)     :w! overwrite changed/existing target`},
-	{[]string{"q"}, (*Model).cmdQuit, true, `  :q :q!       quit / force quit         :wq :wq! save and quit`},
-	{[]string{"q!"}, (*Model).cmdForceQuit, true, ``},
-	{[]string{"help"}, func(m *Model, _, _ string) tea.Cmd { return m.showHelp() }, false, `  :help        this screen               :setup   configure API-key provider`},
-	{[]string{"setup"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(false) }, false, ``},
-	{[]string{"setup!"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(true) }, false, `  :setup!      change provider or key when a config file exists`},
-	{[]string{"connect"}, func(m *Model, _, arg string) tea.Cmd { return m.startConnect(arg) }, false, `  :connect openai  browser ChatGPT OAuth login   :connect openai --device  device login`},
-	{[]string{"auth"}, func(m *Model, _, arg string) tea.Cmd { return m.showAuthStatus(arg) }, false, `  :auth        show local ChatGPT auth status     :disconnect  delete local auth store`},
-	{[]string{"disconnect"}, func(m *Model, _, _ string) tea.Cmd { m.disconnectAuth(); return nil }, false, ``},
-	{[]string{"model"}, (*Model).cmdModel, false, `  :model [id]  show / switch model       :search <text>  search all chapters`},
-	{[]string{"search"}, func(m *Model, _, arg string) tea.Cmd { return m.searchManuscript(arg) }, false, ``},
-	{[]string{"replace"}, func(m *Model, _, arg string) tea.Cmd { return m.replaceCommand(arg) }, false, `  :replace old/new  replace across chapters (confirm first)`},
-	{[]string{"note"}, func(m *Model, _, arg string) tea.Cmd { return m.addNoteCommand(arg) }, false, `  :note <text>  attach a note to the Visual selection   :notes [open|resolved|orphans]`},
-	{[]string{"notes"}, func(m *Model, _, arg string) tea.Cmd { return m.listNotesCommand(arg) }, false, ``},
-	{[]string{"note-edit"}, (*Model).cmdNoteEdit, false, `  :note-edit N text   :note-resolve N   :note-delete N   :notes-project [filter]`},
-	{[]string{"note-resolve"}, (*Model).cmdNoteResolve, false, ``},
-	{[]string{"note-delete"}, (*Model).cmdNoteDelete, false, ``},
-	{[]string{"notes-project"}, func(m *Model, _, arg string) tea.Cmd { return m.listProjectNotesCommand(arg) }, false, ``},
+	{[]string{"w", "w!", "wq", "wq!"}, (*Model).cmdWrite, true, `  :w [path]    save (path = save-as)     :w! overwrite changed/existing target`, ``},
+	{[]string{"q"}, (*Model).cmdQuit, true, `  :q :q!       quit / force quit         :wq :wq! save and quit`, ``},
+	{[]string{"q!"}, (*Model).cmdForceQuit, true, ``, ``},
+	{[]string{"help"}, func(m *Model, _, _ string) tea.Cmd { return m.showHelp() }, false, `  :help        this screen               :setup   configure API-key provider`, ``},
+	{[]string{"setup"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(false) }, false, ``, ``},
+	{[]string{"setup!"}, func(m *Model, _, _ string) tea.Cmd { return m.startSetup(true) }, false, `  :setup!      change provider or key when a config file exists`, ``},
+	{[]string{"connect"}, func(m *Model, _, arg string) tea.Cmd { return m.startConnect(arg) }, false, `  :connect openai  browser ChatGPT OAuth login   :connect openai --device  device login`, ``},
+	{[]string{"auth"}, func(m *Model, _, arg string) tea.Cmd { return m.showAuthStatus(arg) }, false, `  :auth        show local ChatGPT auth status     :disconnect  delete local auth store`, ``},
+	{[]string{"disconnect"}, func(m *Model, _, _ string) tea.Cmd { m.disconnectAuth(); return nil }, false, ``, ``},
+	{[]string{"model"}, (*Model).cmdModel, false, `  :model [id]  show / switch model       :search <text>  search all chapters`, ``},
+	{[]string{"search"}, func(m *Model, _, arg string) tea.Cmd { return m.searchManuscript(arg) }, false, ``, ``},
+	{[]string{"replace"}, func(m *Model, _, arg string) tea.Cmd { return m.replaceCommand(arg) }, false, `  :replace old/new  replace across chapters (confirm first)`, ``},
+	{[]string{"note"}, func(m *Model, _, arg string) tea.Cmd { return m.addNoteCommand(arg) }, false, `  :note <text>  attach a note to the Visual selection   :notes [open|resolved|orphans]`, ``},
+	{[]string{"notes"}, func(m *Model, _, arg string) tea.Cmd { return m.listNotesCommand(arg) }, false, ``, ``},
+	{[]string{"note-edit"}, (*Model).cmdNoteEdit, false, `  :note-edit N text   :note-resolve N   :note-delete N   :notes-project [filter]`, ``},
+	{[]string{"note-resolve"}, (*Model).cmdNoteResolve, false, ``, ``},
+	{[]string{"note-delete"}, (*Model).cmdNoteDelete, false, ``, ``},
+	{[]string{"notes-project"}, func(m *Model, _, arg string) tea.Cmd { return m.listProjectNotesCommand(arg) }, false, ``, ``},
 	{[]string{"ChapterRename", "ChapterDuplicate", "ChapterArchive", "ChapterTrash", "ChapterRestore", "ChapterReorder", "ChapterInsert"},
 		func(m *Model, verb, arg string) tea.Cmd { return m.chapterLifecycleCommand(verb, arg) }, false, `  :ChapterRename name   :ChapterReorder N   :ChapterInsert N name
-  :ChapterDuplicate [name]   :ChapterArchive   :ChapterTrash   :ChapterRestore path`},
-	{[]string{"panes", "ToggleNav"}, func(m *Model, _, _ string) tea.Cmd { m.toggleLeftPane(); return nil }, false, `  :ToggleNav / :panes  hide/show navigator   :DistractionFree  editor-only canvas`},
-	{[]string{"DistractionFree"}, func(m *Model, _, _ string) tea.Cmd { m.toggleDistractionFree(); return nil }, false, ``},
-	{[]string{"navwidth"}, (*Model).cmdNavWidth, false, `  :navwidth N / :resultswidth N  resize panes (persisted per project)`},
-	{[]string{"resultswidth"}, (*Model).cmdResultsWidth, false, ``},
-	{[]string{"notifications"}, (*Model).cmdNotifications, false, `  :notifications inspect persistent failure  :ack acknowledge it`},
-	{[]string{"ack"}, func(m *Model, _, _ string) tea.Cmd { m.notifications.Acknowledge(); return nil }, false, ``},
-	{[]string{"recover"}, func(m *Model, _, _ string) tea.Cmd { return m.recoverSwap() }, false, `  :recover     restore crash-recovered changes   :discard  delete them`},
-	{[]string{"discard"}, func(m *Model, _, _ string) tea.Cmd { return m.discardRecovery() }, false, ``},
+  :ChapterDuplicate [name]   :ChapterArchive   :ChapterTrash   :ChapterRestore path`, `  :ShowChapters / :ShowState / :ShowOutline  open a left-pane navigator`},
+	{[]string{"panes", "ToggleNav"}, func(m *Model, _, _ string) tea.Cmd { m.toggleLeftPane(); return nil }, false, `  :ToggleNav / :panes  hide/show navigator   :DistractionFree  editor-only canvas`, ``},
+	{[]string{"DistractionFree"}, func(m *Model, _, _ string) tea.Cmd { m.toggleDistractionFree(); return nil }, false, ``, ``},
+	{[]string{"navwidth"}, (*Model).cmdNavWidth, false, `  :navwidth N / :resultswidth N  resize panes (persisted per project)`, ``},
+	{[]string{"resultswidth"}, (*Model).cmdResultsWidth, false, ``, ``},
+	{[]string{"notifications"}, (*Model).cmdNotifications, false, `  :notifications inspect persistent failure  :ack acknowledge it`, ``},
+	{[]string{"ack"}, func(m *Model, _, _ string) tea.Cmd { m.notifications.Acknowledge(); return nil }, false, ``, ``},
+	{[]string{"recover"}, func(m *Model, _, _ string) tea.Cmd { return m.recoverSwap() }, false, `  :recover     restore crash-recovered changes   :discard  delete them`, `  Tab / Shift+Tab  cycle command-name completions
+  Prompt editing: Left/Right Home/End Delete Ctrl+W; Up/Down command history; path Tab completion
+  Navigator j/k/g/G only move selection; Enter opens. Too-small mode blocks hidden actions.
+  From Visual mode ":" keeps the selection — run :Tighten, :Expand, :AddCharacter, :note, …
+  :Continuity aborts on unreadable state and reports checked/omitted state entries.`},
+	{[]string{"discard"}, func(m *Model, _, _ string) tea.Cmd { return m.discardRecovery() }, false, ``, ``},
 	{[]string{"proposal-review", "proposal-accept", "proposal-edit", "proposal-merge", "proposal-skip"},
 		func(m *Model, verb, arg string) tea.Cmd { return m.proposalCommand(verb, arg) }, true, `  :ExtractState proposals: y apply all, n discard all, or ":" from the results pane
   (only while proposals are pending; just these, :w and :q run there):
   :proposal-review N   :proposal-accept N   :proposal-edit N text   :proposal-merge N
-  :proposal-skip N     :proposals  show the list again`},
-	{[]string{"proposals"}, func(m *Model, _, _ string) tea.Cmd { m.showProposalList(); return nil }, true, `  In a review: y accept it, n skip it, Esc or q back to the list (nothing is discarded).`},
+  :proposal-skip N     :proposals  show the list again`, ``},
+	{[]string{"proposals"}, func(m *Model, _, _ string) tea.Cmd { m.showProposalList(); return nil }, true, `  In a review: y accept it, n skip it, Esc or q back to the list (nothing is discarded).`, ``},
 }
 
 func (m *Model) cmdWrite(verb, arg string) tea.Cmd {
