@@ -228,12 +228,11 @@ func (m *Model) handleStreamEnd(msg llmcmd.StreamEndMsg) (tea.Model, tea.Cmd) {
 	m.llmReq.status = ""
 	m.llmReq.streamCh = nil
 	if msg.Err != nil {
-		label := msg.Label()
 		content := m.llmReq.streamBuf
 		if content != "" {
 			content += "\n\n"
 		}
-		content += label + ": " + msg.Err.Error()
+		content += llmcmd.FailureLine(msg.Err, msg.Err.Error())
 		m.results.Show(command.Result{Type: command.ResultError, Content: content})
 	} else if note := llmcmd.FormatUsage(msg.Usage, m.llmClient.Model()); note != "" {
 		m.setNotice("✓ " + note)
@@ -260,7 +259,7 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	res := msg.Result
 	// A failure carries its kind, shown the way a stream failure is: label, then text.
 	if msg.Err != nil && res.Type == command.ResultError {
-		res.Content = llmcmd.ErrorLabel(msg.Err) + ": " + res.Content
+		res.Content = llmcmd.FailureLine(msg.Err, res.Content)
 	}
 	// A splice-type result (diff) is only safe to apply to the exact buffer
 	// it was computed against. Guard emptiness and staleness before showing.

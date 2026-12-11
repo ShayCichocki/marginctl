@@ -77,8 +77,9 @@ func failed(err error) ResponseMsg {
 
 // ErrorLabel names a failed LLM call for presentation, for a one-shot result
 // (ResponseMsg.Err) and a stream's terminal error alike: "Truncated", "Refused",
-// "Cancelled", "Timed out", "Incomplete response", or "Provider failed" (and
-// "" for a nil error).
+// "Cancelled", "Timed out", "Incomplete response", "Provider failed" (the provider
+// answered with an error), or "Request failed" (anything local: configuration,
+// credentials, connection), and "" for a nil error.
 func ErrorLabel(err error) string {
 	switch {
 	case err == nil:
@@ -95,9 +96,15 @@ func ErrorLabel(err error) string {
 		return "Timed out"
 	case llm.StreamErrorProtocol:
 		return "Incomplete response"
-	default:
+	}
+	// The provider answered with an error: a stream's explicit failure, an HTTP
+	// status, or an error object in the body. internal/llm exports none of the
+	// status types, so the one-shot forms are recognized by their fixed prefixes.
+	text := err.Error()
+	if errors.Is(err, llm.ErrStreamProvider) || strings.HasPrefix(text, "API returned status") || strings.HasPrefix(text, "API error:") {
 		return "Provider failed"
 	}
+	return "Request failed"
 }
 
 // Commands returns the LLM command definitions in :help order. Each call builds a

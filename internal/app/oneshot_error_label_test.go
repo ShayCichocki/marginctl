@@ -33,24 +33,30 @@ func failedResponse(op command.Operation, err error) llmcmd.ResponseMsg {
 // A one-shot failure reads like a stream failure: its kind, then the text.
 func TestOneShotFailureShowsLabelAndText(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		err   error
-		label string
+		name   string
+		err    error
+		want   string   // the shown line (or its first row, the pane wraps)
+		absent []string // noise that must not be shown
 	}{
-		{"truncated", fmt.Errorf("%w: hit the output limit", llm.ErrTruncated), "Truncated"},
-		{"refused", fmt.Errorf("%w: policy", llm.ErrRefused), "Refused"},
-		{"timeout", context.DeadlineExceeded, "Timed out"},
-		{"cancelled", context.Canceled, "Cancelled"},
-		{"provider", errors.New("HTTP 500: boom"), "Provider failed"},
+		{"truncated", llm.ErrTruncated, "Truncated: the output limit was reached;", []string{"cut off"}},
+		{"refused", llm.ErrRefused, "Refused", []string{"refused to respond"}},
+		{"timeout", fmt.Errorf("LLM request timed out after 2m0s: %w", context.DeadlineExceeded), "Timed out after 2m0s", []string{"deadline exceeded", "LLM request timed out"}},
+		{"cancelled", context.Canceled, "Cancelled", []string{"context canceled"}},
+		{"provider 5xx", errors.New("API returned status 500: boom"), "Provider failed: API returned status 500: boom", nil},
+		{"connection", errors.New("request failed: dial tcp 127.0.0.1:1: refused"), "Request failed: dial tcp 127.0.0.1:1: refused", []string{"Provider failed", "failed: request failed"}},
+		{"configuration", errors.New("invalid LLM endpoint"), "Request failed: invalid LLM endpoint", []string{"Provider failed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, op := oneShotModel(t)
 			m = update(m, failedResponse(op, tc.err))
 			v := m.View()
-			// The pane wraps long text, so check the label and the error's first word.
-			first := strings.Fields(tc.err.Error())[0]
-			if want := tc.label + ": " + first; !strings.Contains(v, want) {
-				t.Fatalf("view lacks %q:\n%s", want, v)
+			if !strings.Contains(v, tc.want) {
+				t.Fatalf("view lacks %q:\n%s", tc.want, v)
+			}
+			for _, noise := range tc.absent {
+				if strings.Contains(v, noise) {
+					t.Fatalf("view still shows %q:\n%s", noise, v)
+				}
 			}
 			if m.llmReq.loading {
 				t.Fatal("request still loading after its result arrived")
