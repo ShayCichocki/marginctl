@@ -122,7 +122,7 @@ func TestCompleteStreamChatGPTRedactsSSEErrorMessage(t *testing.T) {
 	if err := auth.SaveTokenStore(storePath, validChatGPTTokenStore()); err != nil {
 		t.Fatalf("SaveTokenStore: %v", err)
 	}
-	server := sseServer(`{"error":{"message":"authorization Bearer sk-chatgpt-fake-123456 refresh_token fake-refresh-token-chatgpt"}}`)
+	server := sseServer(`{"error":{"message":"authorization Bearer sk-chatgpt-fake-123456 refresh_token ` + testJWT + `"}}`)
 	defer server.Close()
 	client := NewClient(config.LLMConfig{Provider: config.ProviderChatGPT, Endpoint: server.URL})
 	client.authStorePath = func() (string, error) { return storePath, nil }
@@ -134,7 +134,7 @@ func TestCompleteStreamChatGPTRedactsSSEErrorMessage(t *testing.T) {
 	if term.Err == nil || !strings.Contains(term.Err.Error(), "API error:") {
 		t.Fatalf("terminal err = %v, want API error", term.Err)
 	}
-	if strings.Contains(term.Err.Error(), "sk-chatgpt-fake-123456") || strings.Contains(term.Err.Error(), "fake-refresh-token-chatgpt") {
+	if strings.Contains(term.Err.Error(), "sk-chatgpt-fake-123456") || strings.Contains(term.Err.Error(), testJWT) {
 		t.Fatalf("err leaked token: %q", term.Err.Error())
 	}
 }

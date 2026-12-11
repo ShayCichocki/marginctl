@@ -239,8 +239,8 @@ func (s *chatGPTCredentialSource) refresh(ctx context.Context, path, seen string
 	return refreshResult{credentials: chatGPTCredentials(updated)}
 }
 
-func newCredentialSource(provider, apiKey string, authStorePath func() (string, error), now func() time.Time, oauthClient oauthRefreshClientFactory) credentialSource {
-	if provider == config.ProviderChatGPT {
+func newCredentialSource(credential config.Credential, apiKey string, authStorePath func() (string, error), now func() time.Time, oauthClient oauthRefreshClientFactory) credentialSource {
+	if credential == config.CredentialOAuth {
 		return &chatGPTCredentialSource{
 			authStorePath:  authStorePath,
 			now:            now,

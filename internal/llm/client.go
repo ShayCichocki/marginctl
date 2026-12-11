@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,16 +27,11 @@ const (
 	maxErrorBodyBytes   = 64 << 10
 )
 
-// secretPattern matches API-key/bearer-token shapes that must never be echoed
-// back to the UI even if a provider reflects them in an error body.
-var secretPattern = regexp.MustCompile(`(?i)(sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._-]{6,}|vck_[A-Za-z0-9_-]{6,}|AI[A-Za-z0-9_-]{20,}|fake-(?:access|refresh)-token[-_A-Za-z0-9]{6,})`)
-
-// sanitizeErrorText collapses whitespace to single spaces, redacts secrets, and
-// rune-safely caps the length — used on any provider error text before display.
+// sanitizeErrorText collapses whitespace to single spaces, redacts secrets
+// (auth.RedactSecrets), and rune-safely caps the length — used on any provider
+// error text before display.
 func sanitizeErrorText(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	s = secretPattern.ReplaceAllString(s, "[redacted]")
-	s = strings.TrimSpace(s)
+	s = auth.RedactSecrets(s)
 	if r := []rune(s); len(r) > maxErrorBodyLen {
 		s = string(r[:maxErrorBodyLen]) + "…"
 	}
@@ -60,19 +53,9 @@ func scrubErrorBody(body []byte) string {
 	return sanitizeErrorText(string(body))
 }
 
+// Default endpoints and models live in the provider table, config.Providers.
 const (
-	anthropicEndpoint    = "https://api.anthropic.com/v1/messages"
-	openAIEndpoint       = "https://api.openai.com/v1/chat/completions"
-	vercelEndpoint       = "https://ai-gateway.vercel.sh/v1/chat/completions"
-	chatGPTCodexEndpoint = "https://chatgpt.com/backend-api/codex/responses"
-	// Default models. Keep these current — a fresh user with no configured
-	// model falls back to these, so a stale ID means the tool 404s out of the
-	// box. Balanced/mid-tier per provider (the prose tasks don't need the
-	// flagship). See CLAUDE.md "LLM configuration".
-	anthropicModel = "claude-sonnet-5"
-	openAIModel    = "gpt-5.6-sol"
-	vercelModel    = "openai/gpt-5.6-sol"
-	apiVersion     = "2023-06-01"
+	apiVersion = "2023-06-01"
 	// maxResponseTokens caps the completion length. Kept generous so prose
 	// tasks (tighten, voice guide, continuity) rarely hit the ceiling; when
 	// they do, the truncation guards below turn it into a visible error rather
@@ -85,11 +68,20 @@ const (
 	// the single per-call deadline from Complete, so retries can't outlive the
 	// configured timeout.
 	maxRetries = 2
+	// defaultStreamDurationCap is the hard cap on one stream from start to
+	// finish. The idle timeout bounds silence, not total time, so this and the
+	// byte caps bound a stream that keeps trickling data.
+	defaultStreamDurationCap = 10 * time.Minute
+	// defaultTerminalGrace is how long, after the caller cancels, a stream's
+	// producer still waits for a draining consumer to take the terminal event.
+	defaultTerminalGrace = 500 * time.Millisecond
 )
 
-// retryBaseDelay is the base backoff between retries; exponential per attempt
-// (base, 2×base, …). A package var so tests can shrink it to zero.
-var retryBaseDelay = 500 * time.Millisecond
+// defaultRetryBaseDelay is the base backoff between retries; exponential per
+// attempt (base, 2×base, …). NewClient copies it into the client. It is a
+// variable only so the package's TestMain can zero it before any test runs;
+// tests that need another value set the client's own field.
+var defaultRetryBaseDelay = 500 * time.Millisecond
 
 // ErrEmptyResponse is returned when the model produces no usable text (e.g. a
 // refusal rendered as empty content). Callers must never treat this as prose.
@@ -106,17 +98,25 @@ var ErrRefused = errors.New("model refused to respond")
 
 // Client sends completion requests to the configured LLM provider.
 type Client struct {
-	mu            sync.RWMutex
-	provider      string
-	apiKey        string
-	model         string
-	endpoint      string
-	timeout       time.Duration
-	client        *http.Client
-	credentials   credentialSource
-	authStorePath func() (string, error)
-	chatGPTNow    func() time.Time
-	configErr     error
+	mu       sync.RWMutex
+	provider string
+	// spec is the provider's table entry; zero when provider is unknown, in which
+	// case configErr is set and no request is sent.
+	spec     config.ProviderSpec
+	apiKey   string
+	model    string
+	endpoint string
+	timeout  time.Duration
+	// retryBaseDelay, streamCap, and terminalGrace are fixed at NewClient. They
+	// are per-client so tests can shorten them without touching shared state.
+	retryBaseDelay time.Duration
+	streamCap      time.Duration
+	terminalGrace  time.Duration
+	client         *http.Client
+	credentials    credentialSource
+	authStorePath  func() (string, error)
+	chatGPTNow     func() time.Time
+	configErr      error
 	// idle is set only on the private snapshot inside one CompleteStream call; it
 	// is nil for one-shot calls, which keep their single deadline.
 	idle *idleWatchdog
@@ -256,7 +256,10 @@ func NewClient(cfg config.LLMConfig) *Client {
 		// No http.Client.Timeout: the per-call context deadline (applied in
 		// Complete) is authoritative and, unlike the client timeout, is also
 		// user-cancellable via the caller's context.
-		client: &http.Client{CheckRedirect: secureRedirect},
+		client:         &http.Client{CheckRedirect: auth.RefuseCrossOriginRedirect},
+		retryBaseDelay: defaultRetryBaseDelay,
+		streamCap:      defaultStreamDurationCap,
+		terminalGrace:  defaultTerminalGrace,
 	}
 	c.configure(cfg)
 	return c
@@ -279,17 +282,20 @@ func (c *Client) configureLocked(cfg config.LLMConfig) {
 	}
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	if provider == "" {
-		provider = config.ProviderAnthropic
+		provider = config.DefaultProvider
 	}
+	// An unknown provider has no defaults: it never falls back to another
+	// provider's endpoint, which would send its key to the wrong host.
+	spec, known := config.LookupProvider(provider)
 
 	model := cfg.Model
 	if model == "" {
-		model = defaultModel(provider)
+		model = spec.DefaultModel
 	}
 
 	endpoint := cfg.Endpoint
 	if endpoint == "" {
-		endpoint = defaultEndpoint(provider)
+		endpoint = spec.DefaultEndpoint
 	}
 
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
@@ -298,15 +304,20 @@ func (c *Client) configureLocked(cfg config.LLMConfig) {
 	}
 
 	c.provider = provider
+	c.spec = spec
 	c.apiKey = cfg.APIKey
 	c.model = model
 	c.endpoint = endpoint
-	c.configErr = validateEndpoint(endpoint)
-	if c.configErr == nil && provider == config.ProviderChatGPT {
+	if known {
+		c.configErr = validateEndpoint(endpoint)
+	} else {
+		c.configErr = config.UnknownProviderError(provider)
+	}
+	if c.configErr == nil && c.signIn() {
 		c.configErr = CheckChatGPTEndpoint(cfg.Endpoint, cfg.EndpointSource)
 	}
 	c.timeout = timeout
-	c.credentials = newCredentialSource(provider, cfg.APIKey, func() (string, error) {
+	c.credentials = newCredentialSource(spec.Credential, cfg.APIKey, func() (string, error) {
 		return c.authStorePath()
 	}, func() time.Time {
 		return c.chatGPTNow()
@@ -360,7 +371,7 @@ func (c *Client) requestCredentials(ctx context.Context) (requestCredentials, er
 // refreshCredentials returns credentials to retry with after the provider
 // rejected rejected.
 func (c *Client) refreshCredentials(ctx context.Context, rejected requestCredentials) (requestCredentials, error) {
-	if c.provider != config.ProviderChatGPT {
+	if !c.signIn() {
 		return c.requestCredentials(ctx)
 	}
 	if c.credentials == nil {
@@ -392,75 +403,137 @@ func (c *Client) SetModel(model string) {
 	}
 }
 
-// Provider returns the client's provider ("anthropic"/"openai"/"vercel").
+// Provider returns the client's provider ID (see config.Providers).
 func (c *Client) Provider() string {
 	return c.snapshot().provider
+}
+
+// signIn reports whether the provider authenticates with the ChatGPT sign-in
+// rather than an API key. Such requests pass CheckChatGPTEndpoint before every
+// send and retry once with refreshed credentials after a 401.
+func (c *Client) signIn() bool {
+	return c.spec.Credential == config.CredentialOAuth
 }
 
 func (c *Client) snapshot() *Client {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return &Client{provider: c.provider, apiKey: c.apiKey, model: c.model, endpoint: c.endpoint,
-		timeout: c.timeout, client: c.client, credentials: c.credentials, authStorePath: c.authStorePath,
+	return &Client{provider: c.provider, spec: c.spec, apiKey: c.apiKey, model: c.model, endpoint: c.endpoint,
+		timeout: c.timeout, retryBaseDelay: c.retryBaseDelay, streamCap: c.streamCap, terminalGrace: c.terminalGrace,
+		client: c.client, credentials: c.credentials, authStorePath: c.authStorePath,
 		chatGPTNow: c.chatGPTNow, configErr: c.configErr}
 }
 
 // Complete sends a completion request to the API and returns the text plus token
 // usage. It applies the client's configured timeout as a deadline on top of ctx,
 // so an unresponsive provider fails fast; ctx itself may also be cancelled by the
-// caller to abort early.
+// caller to abort early. The ChatGPT backend only streams, so its one-shot call
+// reads a stream under the same idle timeout and duration cap as CompleteStream.
 func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
 	c = c.snapshot()
 	if c.configErr != nil {
 		return "", Usage{}, c.configErr
 	}
+	switch c.spec.Wire {
+	case config.WireResponses:
+		return c.completeChatGPT(ctx, systemPrompt, userPrompt)
+	case config.WireAnthropicMessages, config.WireChatCompletions:
+	default:
+		return "", Usage{}, config.UnknownProviderError(c.provider)
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-
-	switch c.provider {
-	case config.ProviderAnthropic:
-		return c.completeAnthropic(ctx, systemPrompt, userPrompt)
-	case config.ProviderChatGPT:
-		// ChatGPT's codex backend speaks the Responses API, not chat-completions.
-		return c.completeChatGPT(ctx, systemPrompt, userPrompt)
-	case config.ProviderOpenAI, config.ProviderVercel:
-		return c.completeOpenAICompatible(ctx, systemPrompt, userPrompt)
-	default:
-		return "", Usage{}, fmt.Errorf("unsupported LLM provider %q", c.provider)
-	}
-}
-
-func (c *Client) completeAnthropic(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
-	creds, err := c.requestCredentials(ctx)
-	if err != nil {
-		return "", Usage{}, err
-	}
-	req := anthropicRequest{
-		Model:     c.model,
-		MaxTokens: maxResponseTokens,
-		System:    systemPrompt,
-		Messages: []Message{
-			{Role: "user", Content: userPrompt},
-		},
-	}
-
-	body, err := json.Marshal(req)
-	if err != nil {
-		return "", Usage{}, fmt.Errorf("failed to marshal request: %w", err)
-	}
-
-	respBody, err := c.send(ctx, body, map[string]string{
-		"Content-Type":      "application/json",
-		"x-api-key":         creds.APIKey,
-		"anthropic-version": apiVersion,
+	respBody, err := sendRequest(ctx, c, systemPrompt, userPrompt, false, func(body []byte, headers map[string]string) ([]byte, error) {
+		return c.send(ctx, body, headers)
 	})
 	if err != nil {
 		return "", Usage{}, err
 	}
+	if c.spec.Wire == config.WireAnthropicMessages {
+		return parseAnthropicResponse(respBody)
+	}
+	return parseChatCompletionsResponse(respBody)
+}
 
+// requestBody builds the request body for the client's wire family; this is the
+// only place each family's request is built. stream selects the streaming form.
+// The ChatGPT Responses backend accepts only streaming requests and ignores it.
+func (c *Client) requestBody(systemPrompt, userPrompt string, stream bool) ([]byte, error) {
+	var req any
+	switch c.spec.Wire {
+	case config.WireAnthropicMessages:
+		req = anthropicRequest{
+			Model:     c.model,
+			MaxTokens: maxResponseTokens,
+			System:    systemPrompt,
+			Messages:  []Message{{Role: "user", Content: userPrompt}},
+			Stream:    stream,
+		}
+	case config.WireChatCompletions:
+		r := openAIRequest{
+			Model:    c.model,
+			Messages: []Message{{Role: "system", Content: systemPrompt}, {Role: "user", Content: userPrompt}},
+			Stream:   stream,
+		}
+		if stream {
+			// Ask for a usage block in the final chunk (omitted by default when streaming).
+			r.StreamOptions = &streamOptions{IncludeUsage: true}
+		}
+		r.setMaxTokens(c.model, maxResponseTokens)
+		req = r
+	case config.WireResponses:
+		req = c.newResponsesRequest(systemPrompt, userPrompt)
+	default:
+		return nil, config.UnknownProviderError(c.provider)
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+	return body, nil
+}
+
+// requestHeaders returns the headers for the client's wire family.
+func (c *Client) requestHeaders(creds requestCredentials) map[string]string {
+	if c.spec.Wire == config.WireAnthropicMessages {
+		return map[string]string{
+			"Content-Type":      "application/json",
+			"x-api-key":         creds.APIKey,
+			"anthropic-version": apiVersion,
+		}
+	}
+	headers := map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": "Bearer " + creds.BearerToken,
+	}
+	if c.signIn() && strings.TrimSpace(creds.AccountID) != "" {
+		headers["ChatGPT-Account-Id"] = strings.TrimSpace(creds.AccountID)
+	}
+	return headers
+}
+
+// sendRequest builds the request and hands it to transmit with the provider's
+// credentials, under withChatGPTRefresh's endpoint check and 401 retry.
+func sendRequest[T any](ctx context.Context, c *Client, systemPrompt, userPrompt string, stream bool,
+	transmit func(body []byte, headers map[string]string) (T, error)) (T, error) {
+	var zero T
+	creds, err := c.requestCredentials(ctx)
+	if err != nil {
+		return zero, err
+	}
+	body, err := c.requestBody(systemPrompt, userPrompt, stream)
+	if err != nil {
+		return zero, err
+	}
+	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) (T, error) {
+		return transmit(body, c.requestHeaders(creds))
+	})
+}
+
+func parseAnthropicResponse(respBody []byte) (string, Usage, error) {
 	var apiResp anthropicResponse
 	if err := json.Unmarshal(respBody, &apiResp); err != nil {
-		return "", Usage{}, c.openAIContractError(fmt.Errorf("failed to parse response: %w", err))
+		return "", Usage{}, fmt.Errorf("failed to parse response: %w", err)
 	}
 
 	if apiResp.Error != nil {
@@ -483,39 +556,17 @@ func (c *Client) completeAnthropic(ctx context.Context, systemPrompt, userPrompt
 	return result, apiResp.Usage, nil
 }
 
-func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
-	creds, err := c.requestCredentials(ctx)
-	if err != nil {
-		return "", Usage{}, err
-	}
-	req := openAIRequest{
-		Model: c.model,
-		Messages: []Message{
-			{Role: "system", Content: systemPrompt},
-			{Role: "user", Content: userPrompt},
-		},
-	}
-	req.setMaxTokens(c.model, maxResponseTokens)
-	body, err := json.Marshal(req)
-	if err != nil {
-		return "", Usage{}, fmt.Errorf("failed to marshal request: %w", err)
-	}
-
-	respBody, err := c.sendOpenAICompatible(ctx, body, creds)
-	if err != nil {
-		return "", Usage{}, err
-	}
-
+func parseChatCompletionsResponse(respBody []byte) (string, Usage, error) {
 	var apiResp openAIResponse
 	if err := json.Unmarshal(respBody, &apiResp); err != nil {
-		return "", Usage{}, c.openAIContractError(fmt.Errorf("failed to parse response: %w", err))
+		return "", Usage{}, fmt.Errorf("failed to parse response: %w", err)
 	}
 
 	if apiResp.Error != nil {
 		return "", Usage{}, fmt.Errorf("API error: %s", sanitizeErrorText(apiResp.Error.Message))
 	}
 	if len(apiResp.Choices) == 0 {
-		return "", Usage{}, c.openAIContractError(errors.New("API returned no choices"))
+		return "", Usage{}, errors.New("API returned no choices")
 	}
 
 	choice := apiResp.Choices[0]
@@ -534,12 +585,6 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, systemPrompt, use
 	return choice.Message.Content, usage, nil
 }
 
-func (c *Client) sendOpenAICompatible(ctx context.Context, body []byte, creds requestCredentials) ([]byte, error) {
-	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) ([]byte, error) {
-		return c.send(ctx, body, c.openAICompatibleHeaders(creds))
-	})
-}
-
 // withChatGPTRefresh runs attempt with creds. For the chatgpt provider it first
 // enforces CheckChatGPTEndpoint, so no attempt (and no refresh retry, which reuses
 // the endpoint) can send the sign-in to a foreign host, and after a 401 it
@@ -547,7 +592,7 @@ func (c *Client) sendOpenAICompatible(ctx context.Context, body []byte, creds re
 // exactly one attempt: an API key rejected with 401 is not retried.
 func withChatGPTRefresh[T any](ctx context.Context, c *Client, creds requestCredentials, attempt func(requestCredentials) (T, error)) (T, error) {
 	var zero T
-	if c.provider != config.ProviderChatGPT {
+	if !c.signIn() {
 		return attempt(creds)
 	}
 	if err := CheckChatGPTEndpoint(c.endpoint, ""); err != nil {
@@ -568,29 +613,12 @@ func withChatGPTRefresh[T any](ctx context.Context, c *Client, creds requestCred
 	return attempt(refreshed)
 }
 
-func (c *Client) openAICompatibleHeaders(creds requestCredentials) map[string]string {
-	headers := map[string]string{
-		"Content-Type":  "application/json",
-		"Authorization": "Bearer " + creds.BearerToken,
-	}
-	if c.provider == config.ProviderChatGPT && strings.TrimSpace(creds.AccountID) != "" {
-		headers["ChatGPT-Account-Id"] = strings.TrimSpace(creds.AccountID)
-	}
-	return headers
-}
-
-func (c *Client) openAIContractError(err error) error {
-	if c.provider == config.ProviderChatGPT {
-		return chatGPTContractError(err)
-	}
-	return err
-}
-
 // send POSTs body to the client's endpoint with the given headers and returns
 // the 200 response body. Transient failures (429/500/502/503/529 or a
 // connection error) are retried up to maxRetries with exponential backoff,
-// honoring a server-sent Retry-After. Context cancellation/timeout is never
-// retried and is mapped to a stable error the caller (app.startLLM) recognizes.
+// honoring a server-sent Retry-After. Context cancellation and timeout are never
+// retried: a cancel is returned as context.Canceled and a timeout as an error
+// that matches context.DeadlineExceeded, so ClassifyStreamError tells them apart.
 func (c *Client) send(ctx context.Context, body []byte, headers map[string]string) ([]byte, error) {
 	var lastErr error
 	for attempt := 0; ; attempt++ {
@@ -608,7 +636,7 @@ func (c *Client) send(ctx context.Context, body []byte, headers map[string]strin
 			case errors.Is(err, context.Canceled):
 				return nil, context.Canceled
 			case errors.Is(err, context.DeadlineExceeded):
-				return nil, fmt.Errorf("LLM request timed out after %s", c.timeout)
+				return nil, requestTimeoutError(c.timeout)
 			}
 			// Connection-level failure: retryable.
 			lastErr = fmt.Errorf("request failed: %w", err)
@@ -650,14 +678,20 @@ func (c *Client) send(ctx context.Context, body []byte, headers map[string]strin
 	}
 }
 
-// ctxError maps a finished request context to the stable error app.startLLM
-// recognizes, so a cancel/timeout that ends a retry backoff is reported as a
-// cancel/timeout rather than as the last provider status (e.g. a stale 429).
+// ctxError maps a finished request context to context.Canceled or a timeout
+// error (requestTimeoutError), so a cancel/timeout that ends a retry backoff is
+// reported as such rather than as the last provider status (e.g. a stale 429).
 func ctxError(ctx context.Context, timeout time.Duration) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("LLM request timed out after %s", timeout)
+		return requestTimeoutError(timeout)
 	}
 	return context.Canceled
+}
+
+// requestTimeoutError reports a request that ran out of its timeout. It wraps
+// context.DeadlineExceeded so every path classifies it as a timeout.
+func requestTimeoutError(timeout time.Duration) error {
+	return fmt.Errorf("LLM request timed out after %s: %w", timeout, context.DeadlineExceeded)
 }
 
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
@@ -679,48 +713,10 @@ func validateEndpoint(endpoint string) error {
 	if u.Scheme == "https" {
 		return nil
 	}
-	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
+	if u.Scheme == "http" && auth.IsLoopbackHost(u.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("LLM endpoint must use HTTPS (HTTP is allowed only for loopback development endpoints)")
-}
-
-// isLoopbackHost reports whether host is "localhost" or a loopback IP literal.
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func secureRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) == 0 {
-		return nil
-	}
-	previous := via[len(via)-1]
-	// Scheme must match too: an https -> http redirect on the same host has the
-	// same hostname and (implicit) port, yet would send credentials in clear.
-	if !strings.EqualFold(req.URL.Scheme, previous.URL.Scheme) ||
-		!strings.EqualFold(req.URL.Hostname(), previous.URL.Hostname()) ||
-		effectivePort(req.URL) != effectivePort(previous.URL) {
-		return errors.New("credentialed redirect refused: scheme/host/port changed")
-	}
-	return nil
-}
-
-// effectivePort returns the URL's explicit port or the scheme default.
-func effectivePort(u *url.URL) string {
-	if p := u.Port(); p != "" {
-		return p
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return "443"
-	case "http":
-		return "80"
-	}
-	return ""
 }
 
 // backoff waits before the next retry, preferring a server-supplied Retry-After
@@ -729,7 +725,7 @@ func effectivePort(u *url.URL) string {
 func (c *Client) backoff(ctx context.Context, attempt int, retryAfter time.Duration) bool {
 	delay := retryAfter
 	if delay <= 0 {
-		delay = retryBaseDelay << attempt // base, 2×base, 4×base, …
+		delay = c.retryBaseDelay << attempt // base, 2×base, 4×base, …
 	}
 	if delay <= 0 {
 		return true
@@ -781,28 +777,4 @@ func retryAfter(h http.Header) time.Duration {
 		}
 	}
 	return 0
-}
-
-func defaultEndpoint(provider string) string {
-	switch provider {
-	case config.ProviderOpenAI:
-		return openAIEndpoint
-	case config.ProviderVercel:
-		return vercelEndpoint
-	case config.ProviderChatGPT:
-		return chatGPTCodexEndpoint
-	default:
-		return anthropicEndpoint
-	}
-}
-
-func defaultModel(provider string) string {
-	switch provider {
-	case config.ProviderOpenAI, config.ProviderChatGPT:
-		return openAIModel
-	case config.ProviderVercel:
-		return vercelModel
-	default:
-		return anthropicModel
-	}
 }

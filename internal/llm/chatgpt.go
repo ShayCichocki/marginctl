@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/ShayCichocki/marginctl/internal/auth"
 	"github.com/ShayCichocki/marginctl/internal/config"
 )
 
@@ -37,14 +38,14 @@ func CheckChatGPTEndpoint(endpoint string, source config.Source) error {
 		host := u.Hostname()
 		switch u.Scheme {
 		case "https":
-			if strings.EqualFold(host, "chatgpt.com") && effectivePort(u) == "443" {
+			if strings.EqualFold(host, "chatgpt.com") && auth.EffectivePort(u) == "443" {
 				return nil
 			}
-			if isLoopbackHost(host) {
+			if auth.IsLoopbackHost(host) {
 				return nil
 			}
 		case "http":
-			if isLoopbackHost(host) {
+			if auth.IsLoopbackHost(host) {
 				return nil
 			}
 		}
@@ -142,23 +143,6 @@ func (c *Client) newResponsesRequest(systemPrompt, userPrompt string) responsesR
 	}
 }
 
-// openResponsesStream marshals and sends a Responses request, returning the live
-// SSE response for the caller to consume. Both the one-shot and streaming chatgpt
-// paths go through here so they share the OAuth headers + 401→refresh retry.
-func (c *Client) openResponsesStream(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
-	creds, err := c.requestCredentials(ctx)
-	if err != nil {
-		return nil, err
-	}
-	body, err := json.Marshal(c.newResponsesRequest(systemPrompt, userPrompt))
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
-	}
-	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) (*http.Response, error) {
-		return c.openStream(ctx, body, c.openAICompatibleHeaders(creds))
-	})
-}
-
 // openResponsesStreamRetrying opens a codex Responses stream, retrying transient
 // status failures (429/5xx) before any body is consumed. The one-shot Complete
 // path (diff/voice-guide) needs this resilience to match the chat-completions
@@ -166,7 +150,7 @@ func (c *Client) openResponsesStream(ctx context.Context, systemPrompt, userProm
 // a partially consumed stream can't be safely retried.
 func (c *Client) openResponsesStreamRetrying(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
-		resp, err := c.openResponsesStream(ctx, systemPrompt, userPrompt)
+		resp, err := c.openProviderStream(ctx, systemPrompt, userPrompt)
 		if err == nil {
 			return resp, nil
 		}
@@ -266,20 +250,32 @@ func (d *responsesDecoder) ended() error {
 
 // completeChatGPT runs a one-shot completion over the streaming backend: it
 // consumes the whole SSE stream and returns the accumulated text, since the codex
-// backend has no non-streaming mode.
+// backend has no non-streaming mode. Because it reads a stream, it runs under the
+// stream timing rules (runTimed): the client's timeout bounds the wait for the
+// response and each gap in it, and the duration cap bounds the whole call, so a
+// long answer that keeps arriving is not cut off at the timeout. c must be a
+// private snapshot (Complete passes one).
 func (c *Client) completeChatGPT(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
-	resp, err := c.openResponsesStreamRetrying(ctx, systemPrompt, userPrompt)
-	if err != nil {
-		return "", Usage{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
+	var text string
+	usage, err := c.runTimed(ctx, func(ctx context.Context) (Usage, error) {
+		resp, err := c.openResponsesStreamRetrying(ctx, systemPrompt, userPrompt)
+		if err != nil {
+			return Usage{}, err
+		}
+		defer func() { _ = resp.Body.Close() }()
 
-	text, v, err := readSSE(resp.Body, &responsesDecoder{}, nil)
+		got, v, err := readSSE(resp.Body, &responsesDecoder{}, nil)
+		if err != nil {
+			return v.usage, err
+		}
+		if err := finishCompletion(got, v.refused, v.stop); err != nil {
+			return v.usage, err
+		}
+		text = got
+		return v.usage, nil
+	})
 	if err != nil {
-		return "", v.usage, err
+		return "", usage, err
 	}
-	if err := finishCompletion(text, v.refused, v.stop); err != nil {
-		return "", v.usage, err
-	}
-	return text, v.usage, nil
+	return text, usage, nil
 }

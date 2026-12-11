@@ -157,7 +157,7 @@ func TestCompleteStreamNon200(t *testing.T) {
 }
 
 func TestCompleteStreamAnthropicRedactsSSEErrorMessage(t *testing.T) {
-	server := sseServer(`{"type":"error","error":{"message":"bearer Bearer sk-ant-fake-123456 refresh_token fake-refresh-token-abcdef123"}}`)
+	server := sseServer(`{"type":"error","error":{"message":"bearer Bearer sk-ant-fake-123456 refresh_token ` + testJWT + `"}}`)
 	defer server.Close()
 
 	client := NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: server.URL})
@@ -165,7 +165,7 @@ func TestCompleteStreamAnthropicRedactsSSEErrorMessage(t *testing.T) {
 	if term.Err == nil || !strings.Contains(term.Err.Error(), "API error:") {
 		t.Fatalf("terminal err = %v, want API error", term.Err)
 	}
-	if strings.Contains(term.Err.Error(), "sk-ant-fake-123456") || strings.Contains(term.Err.Error(), "fake-refresh-token-abcdef123") {
+	if strings.Contains(term.Err.Error(), "sk-ant-fake-123456") || strings.Contains(term.Err.Error(), testJWT) {
 		t.Fatalf("terminal err leaked secret: %q", term.Err.Error())
 	}
 }
