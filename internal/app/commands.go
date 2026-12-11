@@ -291,7 +291,7 @@ func (m *Model) runLLMCommand(d *llmcmd.Command) tea.Cmd {
 	// Single-flight: never stack two LLM calls, and never start a new one while a
 	// diff/voice-guide proposal is still awaiting the user's accept/reject —
 	// otherwise a second result could replace an undecided one.
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		m.setErrorNotice("LLM request already in progress")
 		m.updateStatusBar()
 		return nil

@@ -73,7 +73,7 @@ func TestReportStreamSurvivesTypingDuringRequest(t *testing.T) {
 						t.Fatalf("view lacks %q:\n%s", want, view)
 					}
 				}
-				if m.llmReq.loading {
+				if m.llmReq.busy() {
 					t.Fatal("request still loading after stream end")
 				}
 				if strings.Contains(view, "Stale") || strings.Contains(m.notice, "Stale") {
@@ -155,8 +155,8 @@ func TestSelectionEditStillDiscardedAfterTyping(t *testing.T) {
 	if m.pendingAction != nil || m.results.Visible() {
 		t.Fatalf("splice result survived an edit: pending=%v visible=%v", m.pendingAction, m.results.Visible())
 	}
-	if m.notice != staleNotice || m.llmReq.loading {
-		t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.loading)
+	if m.notice != staleNotice || m.llmReq.busy() {
+		t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.busy())
 	}
 }
 
@@ -208,8 +208,8 @@ func TestFileSwitchDiscardsEveryKind(t *testing.T) {
 				if m.results.Visible() || m.results.Streaming() || m.pendingAction != nil {
 					t.Fatalf("result survived a file switch: visible=%v pending=%v", m.results.Visible(), m.pendingAction)
 				}
-				if m.notice != staleNotice || m.llmReq.loading {
-					t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.loading)
+				if m.notice != staleNotice || m.llmReq.busy() {
+					t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.busy())
 				}
 			})
 		}
@@ -288,8 +288,8 @@ func TestStreamEndAfterFileSwitchIsDiscarded(t *testing.T) {
 			if strings.Contains(m.View(), "LATE TAIL") {
 				t.Fatalf("terminal event appended a report beside another chapter:\n%s", m.View())
 			}
-			if m.notice != staleNotice || m.llmReq.loading {
-				t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.loading)
+			if m.notice != staleNotice || m.llmReq.busy() {
+				t.Fatalf("notice=%q loading=%v", m.notice, m.llmReq.busy())
 			}
 		})
 	}

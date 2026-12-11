@@ -17,35 +17,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/state"
 )
 
-// llmRequest is the state of the one in-flight (or last) LLM request.
-type llmRequest struct {
-	loading bool
-	// status is the short base label for the in-flight request (e.g. "Checking
-	// continuity"); the animated spinner + elapsed time + cancel hint are composed
-	// around it in llmStatusLine().
-	status  string
-	start   time.Time
-	spinner int
-	// streamBuf accumulates a streaming text result (continuity/summarize) as
-	// deltas arrive; the results pane re-renders it on each token. streamCh is the
-	// live event channel the delta handler re-subscribes to (nil when idle).
-	streamBuf string
-	streamCh  llmcmd.StreamChan
-	// cancel aborts the in-flight LLM request (nil when none is running).
-	cancel context.CancelFunc
-	// id is a monotonic dispatch counter: it is the RequestID of each request's
-	// operation and is bumped on cancellation, so a late or aborted result is
-	// identified as stale and dropped.
-	id int
-	// operation is the identity of the last dispatched request.
-	operation command.Operation
-	// targetFingerprint is operation.Target's fingerprint at dispatch (zero when
-	// there is no target). It lives here, not in command.Operation, because
-	// command imports only the standard library. It is meaningful only together
-	// with id: targetUnchanged is reached only after the request-id check.
-	targetFingerprint fsutil.Fingerprint
-}
-
 // spinnerFrames animates the loading indicator, one frame per llmTick.
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -66,7 +37,7 @@ func llmTick(reqID int) tea.Cmd {
 // long call reads as "working (12s)" instead of a frozen "Analyzing…".
 func (m *Model) llmStatusLine() string {
 	frame := spinnerFrames[m.llmReq.spinner%len(spinnerFrames)]
-	elapsed := int(time.Since(m.llmReq.start).Seconds())
+	elapsed := int(time.Since(m.llmReq.started).Seconds())
 	return fmt.Sprintf("%s %s (%ds · esc to cancel)", frame, m.llmReq.status, elapsed)
 }
 
@@ -81,23 +52,18 @@ const maxStreamBytes = 16 << 20
 // returns the command's tea.Cmd; it runs synchronously, so the live client and
 // the dispatch-time snapshot are captured here.
 func (m *Model) startLLM(d *llmcmd.Command, build func(reqCtx context.Context) tea.Cmd) tea.Cmd {
-	m.llmReq.id++
-	reqID := m.llmReq.id
-	reqCtx, cancel := context.WithCancel(context.Background())
-	m.llmReq.cancel = cancel
-	m.llmReq.loading = true
-	m.llmReq.status = d.Status
-	m.llmReq.start = time.Now()
-	m.llmReq.spinner = 0
-	op := command.Operation{RequestID: reqID, Binding: d.Binding, ProjectRoot: m.project.Root,
-		SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen,
-		Provider: m.llmClient.Provider(), Model: m.llmClient.Model()}
-	var targetFingerprint fsutil.Fingerprint
-	if d.Target != "" && m.project.IsProject {
-		op.Target = filepath.Join(m.project.Root, filepath.FromSlash(d.Target))
-		targetFingerprint, _ = fsutil.FileFingerprint(op.Target)
-	}
-	m.llmReq.operation, m.llmReq.targetFingerprint = op, targetFingerprint
+	reqCtx, op := m.llmReq.start(d.Status, func(reqID int) (command.Operation, fsutil.Fingerprint) {
+		op := command.Operation{RequestID: reqID, Binding: d.Binding, ProjectRoot: m.project.Root,
+			SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen,
+			Provider: m.llmClient.Provider(), Model: m.llmClient.Model()}
+		var targetFingerprint fsutil.Fingerprint
+		if d.Target != "" && m.project.IsProject {
+			op.Target = filepath.Join(m.project.Root, filepath.FromSlash(d.Target))
+			targetFingerprint, _ = fsutil.FileFingerprint(op.Target)
+		}
+		return op, targetFingerprint
+	})
+	reqID := op.RequestID
 	m.clearPendingAction()
 	m.updateStatusBar()
 
@@ -121,23 +87,14 @@ func (m *Model) startLLM(d *llmcmd.Command, build func(reqCtx context.Context) t
 // cancelLLM aborts the in-flight LLM request (if any) and invalidates its
 // pending response so a late arrival is ignored. Safe to call when idle.
 func (m *Model) cancelLLM() {
-	if m.llmReq.cancel != nil {
-		m.llmReq.cancel()
-		m.llmReq.cancel = nil
-	}
-	m.llmReq.loading = false
-	m.llmReq.status = ""
-	m.llmReq.streamCh = nil
-	// Bump the counter so the in-flight response (stamped with the old ID) is
-	// recognized as stale and dropped when it arrives.
-	m.llmReq.id++
+	m.llmReq.cancel()
 }
 
 func (m *Model) handleLLMTick(msg llmTickMsg) (tea.Model, tea.Cmd) {
 	// Advance the spinner while the request is in flight. Stop when the
-	// request finished (llmReq.loading false) or was superseded (reqID moved on),
+	// request finished (llmReq idle) or was superseded (reqID moved on),
 	// so at most one tick chain is ever alive.
-	if !m.llmReq.loading || msg.reqID != m.llmReq.id {
+	if !m.llmReq.busy() || msg.reqID != m.llmReq.id {
 		return m, nil
 	}
 	m.llmReq.spinner++
@@ -151,10 +108,9 @@ func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd
 		return m, nil
 	}
 	// Begin incremental rendering: seed with any prefix (e.g. continuity
-	// budget notes) and subscribe to the token channel. llmReq.loading stays true
+	// budget notes) and subscribe to the token channel. The request stays busy
 	// so the spinner keeps animating alongside the streamed text.
-	m.llmReq.streamBuf = msg.Prefix
-	m.llmReq.streamCh = msg.Ch
+	m.llmReq.streamOpened(msg.Ch, msg.Prefix)
 	m.results.StreamText(m.llmReq.streamBuf)
 	m.noteEarlierRevision(msg.Operation)
 	m.focusResults()
@@ -182,7 +138,7 @@ func (m *Model) noteEarlierRevision(op command.Operation) {
 func (m *Model) handleStreamDelta(msg llmcmd.StreamChunkMsg) (tea.Model, tea.Cmd) {
 	// A token from a cancelled/superseded stream: drop it and stop reading
 	// (the producer's ctx is already cancelled, so it won't leak).
-	if !m.llmReq.loading || !m.admitArrival(msg.Operation) {
+	if m.llmReq.phase != llmStreaming || !m.admitArrival(msg.Operation) {
 		return m, nil
 	}
 	if !m.results.Streaming() {
@@ -220,10 +176,7 @@ func (m *Model) handleStreamEnd(msg llmcmd.StreamEndMsg) (tea.Model, tea.Cmd) {
 		m.llmReq.streamBuf += msg.Text
 		m.results.AppendStreamText(msg.Text)
 	}
-	m.llmReq.cancel = nil
-	m.llmReq.loading = false
-	m.llmReq.status = ""
-	m.llmReq.streamCh = nil
+	m.llmReq.finish()
 	if msg.Err != nil {
 		content := m.llmReq.streamBuf
 		if content != "" {
@@ -251,10 +204,7 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	if !m.admitArrival(msg.Operation) {
 		return m, nil
 	}
-	// LLM command completed
-	m.llmReq.cancel = nil
-	m.llmReq.loading = false
-	m.llmReq.status = ""
+	m.llmReq.finish()
 	res := msg.Result
 	// A failure carries its kind, shown the way a stream failure is: label, then text.
 	if msg.Err != nil && res.Type == command.ResultError {

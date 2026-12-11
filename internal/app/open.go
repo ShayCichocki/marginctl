@@ -32,7 +32,7 @@ func (m *Model) OpenPath(path string) error {
 	staged.lastSwapWritten = false
 	staged.loadedFingerprint = fsutil.Fingerprint{}
 	staged.leftPaneMode = PaneModeOutline
-	staged.llmReq = llmRequest{id: m.llmReq.id + 1}
+	staged.llmReq = m.llmReq.retired()
 	staged.focusEditor()
 
 	if err := staged.project.Open(path); err != nil {

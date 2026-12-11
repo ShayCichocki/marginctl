@@ -485,7 +485,7 @@ func TestStaleDiffAfterEditDiscarded(t *testing.T) {
 func TestStaleDiffResponseDiscarded(t *testing.T) {
 	m, _, ch2 := openTestModel(t)
 	m.llmReq.id = 1
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	resp := llmcmd.ResponseMsg{
 		Operation: operationFor(m, 1, command.BindRevision),
 		Result: command.Result{
@@ -562,17 +562,17 @@ func TestLLMCancelOnEsc(t *testing.T) {
 	m, _, _ := openTestModel(t)
 
 	cancelled := false
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	m.llmReq.status = "Analyzing text... (esc to cancel)"
 	m.llmReq.id = 1
-	m.llmReq.cancel = func() { cancelled = true }
+	m.llmReq.cancelFn = func() { cancelled = true }
 
 	m = update(m, tea.KeyMsg{Type: tea.KeyEsc})
 
 	if !cancelled {
 		t.Fatal("Esc should have invoked the cancel func")
 	}
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		t.Fatal("loading flag should be cleared after cancel")
 	}
 	if m.llmReq.id != 2 {
@@ -611,7 +611,7 @@ func TestLLMReconnectErrorShownInResultsPane(t *testing.T) {
 	m.height = 30
 	m.updateLayout()
 	m.llmReq.id = 1
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 
 	// When
 	m = update(m, llmcmd.ResponseMsg{
@@ -635,7 +635,7 @@ func TestLLMContractDriftErrorShownInResultsPane(t *testing.T) {
 	m.height = 30
 	m.updateLayout()
 	m.llmReq.id = 1
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 
 	// When
 	m = update(m, llmcmd.ResponseMsg{
@@ -657,10 +657,10 @@ func TestLLMContractDriftErrorShownInResultsPane(t *testing.T) {
 // finishes or is superseded (so no stray tick chain lingers).
 func TestLLMSpinnerTick(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	m.llmReq.id = 1
 	m.llmReq.status = "Checking continuity"
-	m.llmReq.start = time.Now().Add(-3 * time.Second)
+	m.llmReq.started = time.Now().Add(-3 * time.Second)
 
 	before := m.llmReq.spinner
 	m, cmd := updateCmd(m, llmTickMsg{reqID: 1})
@@ -686,7 +686,7 @@ func TestLLMSpinnerTick(t *testing.T) {
 	}
 
 	// A tick after the request finished must not re-arm.
-	m.llmReq.loading = false
+	m.llmReq.phase = llmIdle
 	if _, cmd := updateCmd(m, llmTickMsg{reqID: 2}); cmd != nil {
 		t.Fatal("a tick after loading ended must not re-arm")
 	}
@@ -697,10 +697,10 @@ func TestLLMSpinnerTick(t *testing.T) {
 // notice. A stale-reqID delta is ignored.
 func TestStreamingRendersIncrementally(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	m.llmReq.id = 1
 	m.llmReq.status = "Checking continuity"
-	m.llmReq.start = time.Now()
+	m.llmReq.started = time.Now()
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 
 	ch := make(chan llm.StreamEvent) // never actually read (cmds discarded in tests)
@@ -724,7 +724,7 @@ func TestStreamingRendersIncrementally(t *testing.T) {
 	}
 
 	m = update(m, llmcmd.StreamEndMsg{Operation: op, Usage: llm.Usage{InputTokens: 1500, OutputTokens: 340}})
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		t.Fatal("loading should clear on stream end")
 	}
 	if !strings.HasPrefix(m.notice, "✓") || !strings.Contains(m.notice, "1.5k in") {
@@ -753,7 +753,7 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 
 	m, _, _ := openTestModel(t)
 	m.llmClient = llm.NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: srv.URL})
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	m.llmReq.id = 1
 
 	// Kick off the real streaming runner and stamp the operation like startLLM does.
@@ -770,7 +770,7 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 	if !strings.Contains(m.llmReq.streamBuf, "beat one") || !strings.Contains(m.llmReq.streamBuf, "beat two") {
 		t.Fatalf("assembled stream = %q", m.llmReq.streamBuf)
 	}
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		t.Fatal("loading should have cleared at stream end")
 	}
 	if !strings.HasPrefix(m.notice, "✓") {
@@ -781,13 +781,13 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 // A streaming error (non-cancel) replaces the pane with an error result.
 func TestStreamingErrorShown(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	m.llmReq.id = 1
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	ch := make(chan llm.StreamEvent)
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: ch})
 	m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: llm.ErrTruncated})
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		t.Fatal("loading should clear on error")
 	}
 	if !m.results.Visible() {
@@ -1400,7 +1400,7 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.llmClient = llm.NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: srv.URL})
-	m.llmReq.loading = true
+	m.llmReq.phase = llmWaiting
 	m.llmReq.id = 1
 
 	// Run the real runner and feed the ResponseMsg through the app.

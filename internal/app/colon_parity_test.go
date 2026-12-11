@@ -336,7 +336,7 @@ func TestLLMCommandStartsFromItsDefinition(t *testing.T) {
 			_ = m.executeCommand(d.Verb) // the returned request is deliberately not run
 			defer m.cancelLLM()
 
-			if !m.llmReq.loading {
+			if !m.llmReq.busy() {
 				t.Fatalf(":%s did not start a request; notice=%q", d.Verb, m.notice)
 			}
 			if got := lastRow(m.View()); !strings.Contains(got, d.Status) {
