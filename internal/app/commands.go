@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -11,6 +14,7 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
+	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/project"
 	"github.com/ShayCichocki/marginctl/internal/state"
 )
@@ -95,9 +99,34 @@ func (m *Model) quitCmd() tea.Cmd {
 		m.setErrorNotice("Unsaved changes — :w to save, :q! to discard")
 		return nil
 	}
-	m.saveSession()
 	// An unresolved recovery offer survives every quit. Only :discard or a
-	// save removes it; a quit removes just this session's own swap.
+	// save removes it; a quit removes just this session's own swap. A swap
+	// that cannot be removed would be offered for recovery next time, and the
+	// notification that says so is never seen once the program exits, so a
+	// plain quit refuses and names the file; :q! quits anyway.
+	if live := m.liveSwapPath(); live != "" && live != m.recovery.swapPath {
+		if err := removeFile(live); err != nil && !errors.Is(err, os.ErrNotExist) {
+			// The one-row bar clips, so the way out comes first and the reason is
+			// the bare errno text; the file name and full error go to a
+			// notification (:notifications). :CloseFile is this same quit, so
+			// :q! is its escape too.
+			reason := err.Error()
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				reason = pe.Err.Error()
+			}
+			m.setErrorNotice(":q! quits anyway: swap not removed (" + reason + ")")
+			m.notifications.Push(notification.Notification{
+				Severity:    notification.Error,
+				Summary:     fmt.Sprintf("Could not remove %s; :q refuses, :q! quits anyway", filepath.Base(live)),
+				Details:     err.Error(),
+				Operation:   "remove " + filepath.Base(live),
+				Persistence: notification.UntilAcknowledged,
+			})
+			return nil
+		}
+	}
+	m.saveSession()
 	m.removeLiveSwap()
 	return tea.Quit
 }
@@ -221,6 +250,7 @@ func (m *Model) commandContext() *command.Context {
 		EditorDirty:       m.editor.Dirty,
 		CurrentFile:       m.project.CurrentFile,
 		IsProject:         m.project.IsProject,
+		ProjectRoot:       m.project.Root,
 		HasState:          m.state != nil && m.state.Exists(),
 		HasSelection:      m.editor.HasSelection(),
 		SelectedText:      selectedText,
@@ -345,19 +375,66 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 			if v.Category == "locations" {
 				typ = state.StateLocation
 			}
-			if _, err := m.state.CreateStateFileWithBody(v.Name, typ, "", v.Body); err != nil {
+			path, err := m.state.CreateStateFileWithBody(v.Name, typ, "", v.Body)
+			switch {
+			case err != nil && path == "":
 				m.err = err
-			} else {
+			case err != nil:
+				// The entry was written; only the rescan afterwards failed.
+				m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
+				m.setNotice("Created " + filepath.Base(path) + " (warning: " + err.Error() + ")")
+			default:
 				m.refreshStateNav()
 			}
 		}
 	case command.AppendStateIntent:
 		if m.state != nil {
-			m.err = m.state.AppendToFile(v.Path, v.Text)
+			if err := m.appendToStateFile(v.Path, v.Text); err != nil {
+				m.err = err
+			}
 		}
+	default:
+		// A new intent type with no case above would otherwise do nothing at
+		// all; say so (TestEveryRegisteredCommandIntentIsHandled fails first).
+		m.setErrorNotice(fmt.Sprintf("internal error: unhandled command intent %T", intent))
 	}
 	m.updateStatusBar()
 	return m, nil
+}
+
+// appendToStateFile appends text to a fixed top-level state file (timeline.md)
+// through the save coordinator, like a proposal append: the write carries the
+// fingerprint of what was read, a clean open buffer of the same file is
+// reloaded, and a dirty one refuses the write.
+func (m *Model) appendToStateFile(name, text string) error {
+	if err := fsutil.PlainName(name); err != nil {
+		return fmt.Errorf("invalid state file name %q", name)
+	}
+	path := filepath.Join(m.project.Root, "state", name)
+	loaded, err := m.persistence.load(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("state/%s does not exist; run :InitState first", name)
+		}
+		return err
+	}
+	content := loaded.content
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	content += "\n" + text + "\n"
+	// A clean open buffer of this file is reloaded by the write; keep the
+	// user's place in it.
+	row, col := m.editor.CursorPosition()
+	reopen := !m.editor.Dirty && filepath.Clean(m.project.CurrentFile) == filepath.Clean(loaded.path)
+	if err := m.writeExternal(path, content, loaded.fingerprint, true); err != nil {
+		return err
+	}
+	if reopen {
+		m.editor.SetCursorPosition(row, col)
+	}
+	m.setNotice("Appended to state/" + name)
+	return nil
 }
 
 func (m *Model) executeCommand(cmd string) tea.Cmd {

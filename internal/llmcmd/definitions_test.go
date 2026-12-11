@@ -20,10 +20,10 @@ func TestDiffCommandsBindToTheRevision(t *testing.T) {
 	server := respondWith(`{"content":[{"type":"text","text":"[]"}]}`)
 	defer server.Close()
 	client := llm.NewClient(config.LLMConfig{Provider: config.ProviderAnthropic, APIKey: "k", Endpoint: server.URL})
-	_, paths := stateProject(t, map[string]string{"state/characters/ada.md": "# Ada"})
+	root, paths := stateProject(t, map[string]string{"state/characters/ada.md": "# Ada"})
 	ctx := &command.Context{
 		EditorContent: "Ada walked.", HasSelection: true, SelectedText: "Ada walked.", IsProject: true,
-		StateFilePaths: paths,
+		StateFilePaths: paths, ProjectRoot: root,
 	}
 
 	defs := Commands()

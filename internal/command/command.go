@@ -119,7 +119,10 @@ type Context struct {
 	EditorDirty   bool
 	CurrentFile   string
 	IsProject     bool
-	HasState      bool
+	// ProjectRoot is the project's root directory ("" outside a project).
+	// State paths are resolved against it, never derived from a path's shape.
+	ProjectRoot string
+	HasState    bool
 
 	// Selection info (for LLM commands)
 	HasSelection      bool

@@ -42,8 +42,8 @@ func TestStateRejectsSymlinkedFileAndParent(t *testing.T) {
 	if err := os.Symlink(outside, parent); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateStateFileInCategory("escape", StateCustom, "linked-category"); !errors.Is(err, fsutil.ErrUnsafePath) {
-		t.Fatalf("CreateStateFileInCategory() error = %v, want ErrUnsafePath", err)
+	if _, err := m.CreateStateFileWithBody("escape", StateCustom, "linked-category", ""); !errors.Is(err, fsutil.ErrUnsafePath) {
+		t.Fatalf("CreateStateFileWithBody() error = %v, want ErrUnsafePath", err)
 	}
 }
 
@@ -287,7 +287,7 @@ func TestByTypeCategoriesTimelineThreads(t *testing.T) {
 	if err := m.CreateCategory("Empty"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateStateFileInCategory("Fireball", StateCustom, "Magic"); err != nil {
+	if _, err := m.CreateStateFileWithBody("Fireball", StateCustom, "Magic", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,7 +366,7 @@ func TestEntryExists(t *testing.T) {
 	if err := m.CreateCategory("Magic"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateStateFileInCategory("Fireball", StateCustom, "Magic"); err != nil {
+	if _, err := m.CreateStateFileWithBody("Fireball", StateCustom, "Magic", ""); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {

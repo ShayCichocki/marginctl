@@ -73,11 +73,12 @@ type StateFile struct {
 
 // Manager handles state file discovery and management
 type Manager struct {
-	root       string // Project root directory
-	rootErr    error
-	exists     bool        // Whether state/ directory exists
-	files      []StateFile // Discovered state files
-	categories []string    // All category directories (including empty)
+	root        string // Project root directory
+	rootErr     error
+	exists      bool         // Whether state/ directory exists
+	files       []StateFile  // Discovered state files
+	categories  []string     // All category directories (including empty)
+	rescanFault func() error // tests only: see SetRescanFault
 }
 
 // New creates a new state manager for the given project root
@@ -419,14 +420,6 @@ func (m *Manager) EntryExists(stateType StateType, category, name string) bool {
 	return m.FindEntry(stateType, category, name) != nil
 }
 
-// CreateStateFileInCategory is CreateStateFileWithBody with no body. It
-// remains only for its last caller in internal/app/prompts.go, which should
-// call CreateStateFileWithBody(name, stateType, category, "") instead; then
-// this wrapper can go.
-func (m *Manager) CreateStateFileInCategory(name string, stateType StateType, category string) (string, error) {
-	return m.CreateStateFileWithBody(name, stateType, category, "")
-}
-
 // CreateStateFileWithBody rescans, then creates a new state file, appending an
 // optional prose body (e.g. an extracted summary) after the template. It
 // refuses to overwrite an existing entry (os.ErrExist), and refuses to create
@@ -441,8 +434,59 @@ func (m *Manager) CreateStateFileWithBody(name string, stateType StateType, cate
 	if err != nil || path == "" {
 		return path, err
 	}
-	if err := m.Refresh(); err != nil {
+	if err := m.rescanAfterWrite(); err != nil {
 		return path, fmt.Errorf("created %s but could not rescan state/: %w", filepath.Base(path), err)
+	}
+	return path, nil
+}
+
+// SetRescanFault makes the rescan that follows a successful write fail with
+// fn's error while fn is set. Tests only: it reaches the "written, but the
+// list may be stale" outcome of CreateStateFileWithBody and CreateFixedFile.
+func (m *Manager) SetRescanFault(fn func() error) { m.rescanFault = fn }
+
+func (m *Manager) rescanAfterWrite() error {
+	if err := m.Refresh(); err != nil {
+		return err
+	}
+	if m.rescanFault != nil {
+		return m.rescanFault()
+	}
+	return nil
+}
+
+// CreateFixedFile creates the missing single-file category t (timeline,
+// threads), making state/ if needed, with content. The caller supplies the
+// complete content, normally the category's Seed heading plus what it adds. It
+// refuses to replace an existing file (os.ErrExist). Like
+// CreateStateFileWithBody it returns the path with an error when the file was
+// written and only the rescan failed.
+func (m *Manager) CreateFixedFile(t StateType, content string) (string, error) {
+	if m.rootErr != nil {
+		return "", m.rootErr
+	}
+	c, ok := CategoryFor(t)
+	if !ok || c.Dir {
+		return "", fmt.Errorf("state type %v is not a single-file category", t)
+	}
+	stateDir := filepath.Join(m.root, "state")
+	path, err := ResolvePath(m.root, filepath.Join(stateDir, filepath.FromSlash(c.Path)), true)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("%s: %w", c.Path, os.ErrExist)
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := fsutil.MkdirAllUnderRoot(m.root, stateDir, 0755); err != nil {
+		return "", err
+	}
+	if err := fsutil.WriteFileUnderRoot(m.root, path, []byte(content), 0644, false); err != nil {
+		return "", err
+	}
+	if err := m.rescanAfterWrite(); err != nil {
+		return path, fmt.Errorf("created %s but could not rescan state/: %w", c.Path, err)
 	}
 	return path, nil
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
@@ -15,6 +14,7 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/llm"
+	"github.com/ShayCichocki/marginctl/internal/state"
 )
 
 // runner is an LLM command's body. It runs on the request goroutine, after the
@@ -181,14 +181,42 @@ func runExtractState(client *llm.Client, ctx *command.Context, reqCtx context.Co
 // shown, and "update" replaces a whole file with text it was never given.
 // TestExtractPromptAndParserAgree keeps the two in step.
 var (
-	createCategories = []string{"characters", "locations"}
-	appendCategories = []string{"timeline", "threads"}
-	// parserOnlyCategories are accepted with an action but never solicited.
-	parserOnlyCategories = []string{"relationships", "objects", "open_threads"}
+	// createCategories and appendCategories come from the category table's
+	// proposal policy (state.Category.Proposal), so a category added there is
+	// solicited and parsed without touching this file.
+	createCategories = categoriesWith(state.ProposalAlways)
+	appendCategories = categoriesWith(state.ProposalWithAction)
+	// parserOnlyCategories are accepted with an action but never solicited:
+	// relationships and objects are llmcmd's own extras, and each table alias
+	// (open_threads) is a second name for a category the prompt already offers.
+	parserOnlyCategories = append([]string{"relationships", "objects"}, tableAliases()...)
 	// promptActions are the actions the prompt offers; parsedActions also has "update".
 	promptActions = []string{"create", "append"}
 	parsedActions = []string{"create", "append", "update"}
 )
+
+// categoriesWith returns the names of the built-in categories whose proposal
+// policy is rule, in navigator order.
+func categoriesWith(rule state.ProposalRule) []string {
+	var out []string
+	for _, c := range state.Categories() {
+		if c.Proposal == rule {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// tableAliases returns every alias of a category a proposal may target.
+func tableAliases() []string {
+	var out []string
+	for _, c := range state.Categories() {
+		if c.Proposal != state.ProposalNever {
+			out = append(out, c.Aliases...)
+		}
+	}
+	return out
+}
 
 func contains(list []string, s string) bool {
 	for _, v := range list {
@@ -332,35 +360,23 @@ func runSummarize(client *llm.Client, ctx *command.Context, reqCtx context.Conte
 	return StreamStartMsg{Ch: client.CompleteStream(reqCtx, system, user)}
 }
 
-// stateRoot returns the project root of a state file path, which is
-// <root>/state/<file> or <root>/state/<category>/<file>.
-func stateRoot(path string) (string, bool) {
-	dir := filepath.Dir(path)
-	for i := 0; i < 2; i++ {
-		if filepath.Base(dir) == "state" {
-			return filepath.Dir(dir), true
-		}
-		dir = filepath.Dir(dir)
+// readStateFile reads one state file of the project rooted at root. The path is
+// resolved through state.ResolvePath, so a file, the state directory, or any
+// component swapped for a symlink after dispatch is refused instead of followed,
+// and the root is the one the app supplied, never guessed from the path.
+func readStateFile(root, path string) (string, error) {
+	if root == "" {
+		return "", fmt.Errorf("%w: no project root for %s", fsutil.ErrUnsafePath, path)
 	}
-	return "", false
-}
-
-// readStateFile reads one state file through the contained, symlink-rejecting
-// reader, so a file (or the state directory) swapped for a symlink after dispatch
-// is refused instead of followed.
-func readStateFile(path string) (string, error) {
-	root, ok := stateRoot(path)
-	if !ok {
-		return "", fmt.Errorf("%w: %s is not under a state directory", fsutil.ErrUnsafePath, path)
+	resolved, err := state.ResolvePath(root, path, false)
+	if err != nil {
+		return "", err
 	}
 	canonical, err := fsutil.CanonicalRoot(root)
 	if err != nil {
 		return "", err
 	}
-	if err := fsutil.RejectSymlinkDir(filepath.Join(canonical, "state")); err != nil {
-		return "", err
-	}
-	data, err := fsutil.ReadFileUnderRoot(canonical, path)
+	data, err := fsutil.ReadFileUnderRoot(canonical, resolved)
 	if err != nil {
 		return "", err
 	}
@@ -373,7 +389,7 @@ func readStateFile(path string) (string, error) {
 func runContinuityCheck(client *llm.Client, ctx *command.Context, reqCtx context.Context) tea.Msg {
 	stateFiles := make(map[string]string, len(ctx.StateFilePaths))
 	for name, path := range ctx.StateFilePaths {
-		content, err := readStateFile(path)
+		content, err := readStateFile(ctx.ProjectRoot, path)
 		if err != nil {
 			return failure(fmt.Sprintf("continuity aborted; unreadable state %s: %v", name, err))
 		}

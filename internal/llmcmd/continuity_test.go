@@ -12,7 +12,8 @@ import (
 
 func TestContinuityFailsClosedOnStateReadError(t *testing.T) {
 	c := llm.NewClient(testConfig())
-	ctx := &command.Context{StateFilePaths: map[string]string{"characters/ada": t.TempDir() + "/missing.md"}}
+	root := t.TempDir()
+	ctx := &command.Context{ProjectRoot: root, StateFilePaths: map[string]string{"characters/ada": root + "/state/characters/missing.md"}}
 	msg := definition(t, "llm.continuity").Run(c, ctx, context.Background())().(ResponseMsg)
 	if msg.Result.Type != command.ResultError || !strings.Contains(msg.Result.Content, "characters/ada") {
 		t.Fatalf("result = %#v", msg.Result)
