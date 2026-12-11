@@ -43,7 +43,7 @@ func TestProposalAcceptViaColonFromResultsPane(t *testing.T) {
 	if b, _ := os.ReadFile(alice); string(b) != "# Alice\nTall.\n\nBrave.\n" {
 		t.Fatalf("alice = %q (append must preserve existing text)", b)
 	}
-	if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.Proposals) != 2 {
+	if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.batch().Proposals) != 2 {
 		t.Fatalf("remaining proposals lost: %+v", m.pendingAction)
 	}
 	if m.focus != FocusResults || !m.results.Visible() {
@@ -93,8 +93,8 @@ func TestProposalSkipEditReviewViaKeysAndLastClosesPane(t *testing.T) {
 		command.StateProposal{Category: "characters", Name: "Yan", Action: "create", Summary: "other"},
 	)
 	m = runColon(m, "proposal-edit 1 Zed is tall")
-	if m.pendingAction.Proposals[0].Proposed != "Zed is tall" {
-		t.Fatalf("edit not applied: %+v", m.pendingAction.Proposals[0])
+	if m.pendingAction.batch().Proposals[0].Proposed != "Zed is tall" {
+		t.Fatalf("edit not applied: %+v", m.pendingAction.batch().Proposals[0])
 	}
 	// Review swaps the pane to a diff but keeps the batch; Esc returns to the list.
 	m = runColon(m, "proposal-review 1")
@@ -112,7 +112,7 @@ func TestProposalSkipEditReviewViaKeysAndLastClosesPane(t *testing.T) {
 		t.Fatalf(":proposals should restore the list:\n%s", m.results.View())
 	}
 	m = runColon(m, "proposal-skip 1")
-	if len(m.pendingAction.Proposals) != 1 || !strings.Contains(m.results.View(), "1. create characters/Yan") {
+	if len(m.pendingAction.batch().Proposals) != 1 || !strings.Contains(m.results.View(), "1. create characters/Yan") {
 		t.Fatalf("renumbering failed:\n%s", m.results.View())
 	}
 	m = runColon(m, "proposal-skip 1")

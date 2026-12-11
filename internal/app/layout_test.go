@@ -230,7 +230,7 @@ func TestLayoutReclaimsResultsPaneOnAcceptReject(t *testing.T) {
 		m = update(m, tea.WindowSizeMsg{Width: 160, Height: 40})
 		m.editor.SetContent("The quick brown fox")
 		m.llmReq.id = 1
-		m.setPendingAction(pendingLLMResult, operationFor(m, 1, command.BindRevision), command.Result{
+		m.offerPending(operationFor(m, 1, command.BindRevision), llmResultOffer{}, command.Result{
 			Type: command.ResultDiff, OriginalText: "quick", ProposedText: "slow",
 			EndCol: 8, StartCol: 4,
 		})

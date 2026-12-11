@@ -224,7 +224,7 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	}
 	shown := m.presented(msg.Operation)
 	if res.Type == command.ResultDiff || res.Type == command.ResultVoiceGuide {
-		m.setPendingAction(pendingLLMResult, shown, res)
+		m.offerPending(shown, llmResultOffer{}, res)
 	} else {
 		m.results.ShowAction(res, 0, shown)
 	}
@@ -241,13 +241,13 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleDiffAccepted(msg results.DiffAcceptedMsg) (tea.Model, tea.Cmd) {
-	if !m.pendingMatches(msg.ActionID, msg.Operation) {
+	pa, current := m.takePending(msg.ActionID, pendingLLMResult, &msg.Operation)
+	if pa == nil {
 		return m, nil
 	}
-	m.clearPendingAction()
 	// Refuse to splice a diff whose buffer changed under it (file switch or
 	// edit while the proposal sat in the results pane awaiting a decision).
-	if !m.stillCurrent(msg.Operation, deciding) {
+	if !current {
 		m.setErrorNotice("Stale diff discarded — the buffer changed; re-run the command")
 	} else {
 		m.applyDiff(msg)
@@ -260,12 +260,12 @@ func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea
 	// Write on accept only, on the live model (never from a tea.Cmd goroutine),
 	// through writeExternalDocument below: it checks the target's fingerprint and
 	// writes atomically.
-	if msg.Operation.Target == "" || !m.pendingMatches(msg.ActionID, msg.Operation) || !m.stillCurrent(msg.Operation, deciding) {
+	pa, current := m.takePending(msg.ActionID, pendingLLMResult, &msg.Operation)
+	if pa == nil || !current || msg.Operation.Target == "" {
 		m.setErrorNotice("Stale voice guide discarded — project or target changed")
 		m.clearPendingAction()
 		return m, nil
 	}
-	m.clearPendingAction()
 	if m.state == nil {
 		m.state = state.New(msg.Operation.ProjectRoot)
 	}
@@ -285,25 +285,18 @@ func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea
 
 func (m *Model) handleDiffRejected(msg results.DiffRejectedMsg) (tea.Model, tea.Cmd) {
 	// Just close results, no change. Cancels any pending confirmation too.
-	if m.pendingAction == nil || msg.ActionID != m.pendingAction.ID {
+	if pa, _ := m.takePending(msg.ActionID, pendingAny, nil); pa == nil {
 		return m, nil
 	}
-	m.clearPendingAction()
 	m.focusEditor()
 	return m, nil
 }
 
 func (m *Model) handleConfirmAccepted(msg results.ConfirmAcceptedMsg) (tea.Model, tea.Cmd) {
-	if m.pendingAction == nil || msg.ActionID != m.pendingAction.ID {
-		return m, nil
-	}
-	if m.pendingAction.Kind == pendingStateProposals {
+	if m.proposalsPending() {
 		return m.applyStateProposals(msg.ActionID)
 	}
-	if m.pendingAction.Kind == pendingReplace {
-		return m.applyPendingReplace(msg.ActionID)
-	}
-	return m, nil
+	return m.applyPendingReplace(msg.ActionID)
 }
 
 func (m *Model) applyDiff(diff results.DiffAcceptedMsg) {

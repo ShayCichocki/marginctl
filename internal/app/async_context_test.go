@@ -55,7 +55,7 @@ func TestVoiceGuideTargetFingerprintRevalidatedOnAccept(t *testing.T) {
 	op.Target = target
 	m.llmReq.id = 1
 	m.llmReq.targetFingerprint = fp
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, ProposedText: "generated"})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultVoiceGuide, ProposedText: "generated"})
 	id := m.pendingAction.ID
 	if err := os.WriteFile(target, []byte("external"), 0644); err != nil {
 		t.Fatal(err)

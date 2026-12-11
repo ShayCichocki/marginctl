@@ -18,16 +18,17 @@ import (
 // proposalCommand makes each extracted item independently reviewable. Review
 // reads the live target and displays the exact bytes that an accept will replace.
 func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
-	if m.pendingAction == nil || m.pendingAction.Kind != pendingStateProposals {
+	batch := m.pendingBatch()
+	if batch == nil {
 		m.setErrorNotice("No state proposals pending")
 		return nil
 	}
 	var n int
-	if _, err := fmt.Sscanf(arg, "%d", &n); err != nil || n < 1 || n > len(m.pendingAction.Proposals) {
+	if _, err := fmt.Sscanf(arg, "%d", &n); err != nil || n < 1 || n > len(batch.Proposals) {
 		m.setErrorNotice("usage: :" + verb + " <proposal-number>")
 		return nil
 	}
-	i, p := n-1, m.pendingAction.Proposals[n-1]
+	i, p := n-1, batch.Proposals[n-1]
 	path, pathErr := proposalPath(m.project.Root, m.state, p)
 	if pathErr != nil && (p.Action == "update" || p.Action == "append") {
 		m.err = pathErr
@@ -52,7 +53,7 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 		return nil
 	}
 	if verb == "proposal-skip" {
-		m.pendingAction.Proposals = append(m.pendingAction.Proposals[:i], m.pendingAction.Proposals[i+1:]...)
+		batch.Proposals = append(batch.Proposals[:i], batch.Proposals[i+1:]...)
 		m.refreshProposalPane()
 		m.setNotice("Proposal skipped")
 		return nil
@@ -75,7 +76,7 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 			p.Action = "update"
 			p.Target = filepath.ToSlash(strings.TrimPrefix(path, filepath.Join(m.project.Root, "state")+string(os.PathSeparator)))
 		}
-		m.pendingAction.Proposals[i] = p
+		batch.Proposals[i] = p
 		m.refreshProposalPane()
 		m.setNotice("Proposal edited")
 		return nil
@@ -83,9 +84,7 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 	// Every remaining verb writes state files: the extraction must still match
 	// the live buffer/project/request identity.
 	if !m.stillCurrent(m.pendingAction.Operation, deciding) {
-		// Close the pane too: a stale list must not keep advertising "y apply all".
-		m.setResultsVisible(false)
-		m.setErrorNotice("Stale result: the proposals no longer match the current buffer; re-run the extraction")
+		m.discardStaleProposals()
 		return nil
 	}
 	// writeExisting rewrites the target entry in place from its current content.
@@ -120,7 +119,7 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 		m.err = err
 		return nil
 	}
-	m.pendingAction.Proposals = append(m.pendingAction.Proposals[:i], m.pendingAction.Proposals[i+1:]...)
+	batch.Proposals = append(batch.Proposals[:i], batch.Proposals[i+1:]...)
 	m.refreshProposalPane()
 	m.refreshStateNav()
 	if warn != nil {
@@ -132,6 +131,14 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 	}
 	m.setNotice("Proposal applied")
 	return nil
+}
+
+// discardStaleProposals ends a proposal batch whose extraction no longer
+// matches the buffer, project, or request. The pane closes too: a stale list
+// must not keep advertising "y apply all".
+func (m *Model) discardStaleProposals() {
+	m.setResultsVisible(false) // also clears the pending action
+	m.setErrorNotice("Stale result: the proposals no longer match the current buffer; re-run the extraction")
 }
 
 // finalProposalContent is the single place that decides what a proposal writes,
@@ -152,7 +159,7 @@ func finalProposalContent(p command.StateProposal, existing string, merge bool) 
 
 // proposalsPending reports whether a state-proposal batch awaits a decision.
 func (m *Model) proposalsPending() bool {
-	return m.pendingAction != nil && m.pendingAction.Kind == pendingStateProposals
+	return m.pendingBatch() != nil
 }
 
 // reviewingProposal reports whether the pane still shows a single proposal's
@@ -232,19 +239,20 @@ func proposalListText(props []command.StateProposal, targets []string, skipped s
 // showProposalList (re)renders the pending proposals in the results pane, bound
 // to the existing action ID and operation so y/n keep their identity checks.
 func (m *Model) showProposalList() {
-	if m.pendingAction == nil || m.pendingAction.Kind != pendingStateProposals {
+	batch := m.pendingBatch()
+	if batch == nil {
 		m.setErrorNotice("No state proposals pending")
 		return
 	}
 	m.proposalReviewN = 0
-	targets := make([]string, len(m.pendingAction.Proposals))
+	targets := make([]string, len(batch.Proposals))
 	if m.state != nil {
 		reserved := map[string]bool{}
-		for i, p := range m.pendingAction.Proposals {
+		for i, p := range batch.Proposals {
 			targets[i], _ = m.proposalTarget(p, reserved)
 		}
 	}
-	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(m.pendingAction.Proposals, targets, m.pendingAction.Skipped)}, m.pendingAction.ID, m.pendingAction.Operation)
+	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(batch.Proposals, targets, batch.Skipped)}, m.pendingAction.ID, m.pendingAction.Operation)
 	// A navigator the user is working in keeps focus.
 	if m.focus == FocusLeftPane {
 		m.updateLayout()
@@ -257,7 +265,7 @@ func (m *Model) showProposalList() {
 // refreshProposalPane re-renders the list after a per-proposal change, or, when
 // none remain, clears the pending action and closes the pane.
 func (m *Model) refreshProposalPane() {
-	if len(m.pendingAction.Proposals) == 0 {
+	if len(m.pendingBatch().Proposals) == 0 {
 		m.setResultsVisible(false) // also clears the pending action
 		return
 	}
@@ -350,27 +358,36 @@ func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped i
 		return m, nil
 	}
 
-	m.nextActionID++
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: shown, Proposals: fresh, Skipped: skipped}
-	m.proposalReviewN = 0
-	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(fresh, targets, skipped)}, m.nextActionID, shown)
+	m.offerPending(shown, &proposalBatch{Proposals: fresh, Skipped: skipped},
+		command.Result{Type: command.ResultConfirm, Content: proposalListText(fresh, targets, skipped)})
 	m.noteEarlierRevision(op)
 	m.focusResults()
 	return m, nil
 }
 
-// applyStateProposals writes the confirmed bible entries and refreshes the nav.
+// applyStateProposals carries out the confirmation of proposal batch id: a
+// stale batch is discarded exactly as the per-proposal commands discard it,
+// and a current one is written.
 func (m *Model) applyStateProposals(id uint64) (tea.Model, tea.Cmd) {
-	if m.pendingAction == nil || m.pendingAction.ID != id || m.pendingAction.Kind != pendingStateProposals || !m.stillCurrent(m.pendingAction.Operation, deciding) {
+	pa, current := m.takePending(id, pendingStateProposals, nil)
+	if pa == nil {
 		return m, nil
 	}
-	props := m.pendingAction.Proposals
+	if !current {
+		m.discardStaleProposals()
+		return m, nil
+	}
+	return m.writeStateProposals(pa.batch())
+}
+
+// writeStateProposals writes the confirmed bible entries and refreshes the nav.
+func (m *Model) writeStateProposals(batch *proposalBatch) (tea.Model, tea.Cmd) {
+	props := batch.Proposals
 	skipped := skipTally{}
-	for r, n := range m.pendingAction.Skipped {
+	for r, n := range batch.Skipped {
 		skipped[r] = n
 	}
 	earlier := skipped.total()
-	m.clearPendingAction()
 	m.focusEditor()
 
 	if m.state == nil {

@@ -198,7 +198,7 @@ func TestApplyDiffIsCharacterPrecise(t *testing.T) {
 	m.editor.SetContent("The quick brown fox")
 	m.llmReq.id = 1
 	op := operationFor(m, 1, command.BindRevision)
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultDiff})
 
 	// Select "quick" (cols 4..8 on line 0) and accept a replacement. The diff
 	// carries the identity of the buffer it was computed against.
@@ -224,7 +224,7 @@ func TestApplyDiffStaysDirty(t *testing.T) {
 	m.editor.SetContent("The quick brown fox")
 	m.llmReq.id = 1
 	op := operationFor(m, 1, command.BindRevision)
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultDiff})
 	if m.editor.Dirty {
 		t.Fatal("buffer should be clean before applying the diff")
 	}
@@ -433,7 +433,7 @@ func TestStaleDiffAfterFileSwitchDiscarded(t *testing.T) {
 		EndCol:       4,
 	}
 	m.nextActionID = 1
-	m.pendingAction = &PendingAction{ID: 1, Kind: pendingLLMResult, Operation: op}
+	m.pendingAction = &PendingAction{ID: 1, Operation: op, payload: llmResultOffer{}}
 	var cmd tea.Cmd
 	m, cmd = updateCmd(m, projectnav.ChapterSelectedMsg{Path: ch2})
 	m = update(m, cmd())
@@ -465,7 +465,7 @@ func TestStaleDiffAfterEditDiscarded(t *testing.T) {
 		EndCol:       4,
 	}
 	m.nextActionID = 1
-	m.pendingAction = &PendingAction{ID: 1, Kind: pendingLLMResult, Operation: op}
+	m.pendingAction = &PendingAction{ID: 1, Operation: op, payload: llmResultOffer{}}
 
 	// Edit the buffer (bumps bufferGen) before accepting.
 	m = dirtyEditor(t, m)
@@ -526,7 +526,7 @@ func TestVoiceGuideAcceptWritesFile(t *testing.T) {
 	op := command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Target: target}
 	m.llmReq.id = 1
 	m.llmReq.targetFingerprint = fp
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultVoiceGuide})
 	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "# Voice\n\nTerse.\n"})
 
 	got, err := os.ReadFile(filepath.Join(m.project.Root, "state", "style", "voice.md"))
@@ -1336,7 +1336,7 @@ func TestReplaceCommandPreviewAndConfirm(t *testing.T) {
 	if !m.results.Visible() || !m.results.HasPendingProposal() {
 		t.Fatalf("expected a pending confirmation in the results pane")
 	}
-	if m.pendingAction == nil || m.pendingAction.Kind != pendingReplace {
+	if m.pendingAction == nil || m.pendingAction.kind() != pendingReplace {
 		t.Fatal("expected a pending replace request")
 	}
 	if got, _ := os.ReadFile(ch1); strings.Contains(string(got), "griffin") {
@@ -1408,7 +1408,7 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 	resp.Operation = command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, resp)
 
-	if m.pendingAction == nil || len(m.pendingAction.Proposals) != 2 {
+	if m.pendingAction == nil || len(m.pendingAction.batch().Proposals) != 2 {
 		t.Fatalf("expected 2 pending proposals")
 	}
 	if !m.results.Visible() || !m.results.HasPendingProposal() {

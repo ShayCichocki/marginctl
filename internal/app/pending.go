@@ -10,29 +10,95 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 )
 
-// replaceRequest is a pending cross-file replace awaiting confirmation.
-type replaceRequest struct {
-	old, replacement string
-}
-
 type pendingActionKind uint8
 
 const (
 	pendingReplace pendingActionKind = iota + 1
 	pendingStateProposals
 	pendingLLMResult
+
+	// pendingAny matches an action of every kind (a reject needs no kind).
+	pendingAny pendingActionKind = 255
 )
 
 // PendingAction is the sole accept/reject capability. Its ID is copied into the
 // visible results prompt, so a hidden, superseded, or duplicate decision cannot act.
+// It is made only by offerPending, and a decision reaches it only through
+// takePending, the one place its identity is compared.
 type PendingAction struct {
 	ID        uint64
-	Kind      pendingActionKind
 	Operation command.Operation
-	Replace   replaceRequest
+	payload   pendingPayload
+}
+
+// pendingPayload is what a pending action of one kind carries.
+type pendingPayload interface{ pendingKind() pendingActionKind }
+
+// replaceRequest is a pending cross-file replace awaiting confirmation.
+type replaceRequest struct {
+	old, replacement string
+}
+
+// proposalBatch is a state-proposal batch awaiting decisions. The per-proposal
+// commands edit it in place.
+type proposalBatch struct {
 	Proposals []command.StateProposal
 	Skipped   skipTally // proposals dropped before confirmation, by reason
-	Result    command.Result
+}
+
+// llmResultOffer is a diff or voice guide awaiting accept or reject; the
+// results pane holds the content and hands it back with the decision.
+type llmResultOffer struct{}
+
+func (replaceRequest) pendingKind() pendingActionKind { return pendingReplace }
+func (*proposalBatch) pendingKind() pendingActionKind { return pendingStateProposals }
+func (llmResultOffer) pendingKind() pendingActionKind { return pendingLLMResult }
+
+// kind is the action's kind.
+func (a *PendingAction) kind() pendingActionKind { return a.payload.pendingKind() }
+
+// batch is the action's proposal batch, nil for any other kind.
+func (a *PendingAction) batch() *proposalBatch {
+	b, _ := a.payload.(*proposalBatch)
+	return b
+}
+
+// offerPending makes payload the pending action, bound to op, and shows the
+// pane that offers the decision: shown, carrying the new action ID.
+func (m *Model) offerPending(op command.Operation, payload pendingPayload, shown command.Result) {
+	m.nextActionID++
+	m.pendingAction = &PendingAction{ID: m.nextActionID, Operation: op, payload: payload}
+	m.proposalReviewN = 0
+	m.results.ShowAction(shown, m.nextActionID, op)
+}
+
+// takePending is the only place a decision's identity is compared with the
+// pending action's. The decision addresses action id, which must be of kind
+// (pendingAny matches every kind); carried is the operation the deciding pane
+// handed back, nil when it hands none back, and must equal the action's. When
+// the decision addresses the pending action, takePending removes it and returns
+// it, with current reporting whether it may still be carried out: every kind
+// but a replace is bound to an LLM operation and must pass stillCurrent's
+// deciding check. Otherwise it
+// returns nil and leaves the pending action alone.
+func (m *Model) takePending(id uint64, kind pendingActionKind, carried *command.Operation) (pa *PendingAction, current bool) {
+	pa = m.pendingAction
+	if pa == nil || id == 0 || id != pa.ID || (kind != pendingAny && kind != pa.kind()) ||
+		(carried != nil && *carried != pa.Operation) {
+		return nil, false
+	}
+	m.clearPendingAction()
+	// A replace is the one kind bound to no LLM operation.
+	current = pa.kind() == pendingReplace || m.stillCurrent(pa.Operation, deciding)
+	return pa, current
+}
+
+// pendingBatch is the pending proposal batch, nil when none is pending.
+func (m *Model) pendingBatch() *proposalBatch {
+	if m.pendingAction == nil {
+		return nil
+	}
+	return m.pendingAction.batch()
 }
 
 func (m *Model) clearPendingAction() {
@@ -48,16 +114,6 @@ func (m *Model) clearPendingAction() {
 			m.updateLayout()
 		}
 	}
-}
-
-func (m *Model) setPendingAction(kind pendingActionKind, op command.Operation, result command.Result) {
-	m.nextActionID++
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: kind, Operation: op, Result: result}
-	m.results.ShowAction(result, m.nextActionID, op)
-}
-
-func (m *Model) pendingMatches(id uint64, op command.Operation) bool {
-	return m.pendingAction != nil && id != 0 && id == m.pendingAction.ID && op == m.pendingAction.Operation
 }
 
 // checkStage says what an operation identity is being checked for.
@@ -155,9 +211,8 @@ func (m *Model) replaceCommand(arg string) tea.Cmd {
 
 	preview := fmt.Sprintf("Replace %d occurrence(s) of %q with %q across the manuscript?",
 		count, old, replacement)
-	m.nextActionID++
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingReplace, Replace: replaceRequest{old: old, replacement: replacement}}
-	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: preview}, m.nextActionID, command.Operation{})
+	m.offerPending(command.Operation{}, replaceRequest{old: old, replacement: replacement},
+		command.Result{Type: command.ResultConfirm, Content: preview})
 	m.focusResults()
 	return nil
 }
@@ -165,11 +220,11 @@ func (m *Model) replaceCommand(arg string) tea.Cmd {
 // applyPendingReplace performs the confirmed cross-file replace, then reloads the
 // open chapter so the buffer reflects the on-disk change.
 func (m *Model) applyPendingReplace(id uint64) (tea.Model, tea.Cmd) {
-	if m.pendingAction == nil || m.pendingAction.ID != id || m.pendingAction.Kind != pendingReplace {
+	pa, _ := m.takePending(id, pendingReplace, nil)
+	if pa == nil {
 		return m, nil
 	}
-	req := m.pendingAction.Replace
-	m.clearPendingAction()
+	req := pa.payload.(replaceRequest)
 	m.focusEditor()
 	// The clean-buffer check in replaceCommand predates the confirmation; the
 	// reload below would discard unsaved edits made since.

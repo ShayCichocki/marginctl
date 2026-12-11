@@ -16,7 +16,7 @@ func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
 		if !strings.Contains(m.notice, "Only :proposal-*, :proposals, :w and :q here") {
 			t.Fatalf(":%s notice = %q", cmd, m.notice)
 		}
-		if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.Proposals) != 2 ||
+		if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.batch().Proposals) != 2 ||
 			m.focus != FocusResults || !strings.Contains(m.results.View(), "1. create characters/Zed") {
 			t.Fatalf(":%s disturbed the batch", cmd)
 		}
@@ -27,7 +27,7 @@ func TestResultsColonRefusesNonProposalVerbs(t *testing.T) {
 	// Allowed verbs still work, and the flag does not leak into the editor prompt.
 	m := proposalPane(t)
 	m = runColon(m, "proposal-skip 1")
-	if len(m.pendingAction.Proposals) != 1 {
+	if len(m.pendingAction.batch().Proposals) != 1 {
 		t.Fatal("proposal-skip refused")
 	}
 	m = runColon(m, "proposals")
@@ -50,7 +50,7 @@ func TestResultsColonReportsMistypedProposalVerbAsUnknown(t *testing.T) {
 	if m.notice != "unknown command: :proposal-acept" {
 		t.Fatalf("notice = %q", m.notice)
 	}
-	if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.Proposals) != 2 {
+	if m.pendingAction == nil || m.pendingAction.ID != id || len(m.pendingAction.batch().Proposals) != 2 {
 		t.Fatal("a mistyped proposal verb disturbed the batch")
 	}
 }
@@ -72,7 +72,7 @@ func TestColonNotOpenFromNonProposalResultsPanes(t *testing.T) {
 	m, _, _ := pendingModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 40})
 	m.executeCommand("replace Hello/Howdy")
-	if m.pendingAction == nil || m.pendingAction.Kind != pendingReplace || m.focus != FocusResults {
+	if m.pendingAction == nil || m.pendingAction.kind() != pendingReplace || m.focus != FocusResults {
 		t.Fatalf("replace confirm not shown: %+v", m.pendingAction)
 	}
 	if m = key(m, ":"); m.activePrompt() != promptNone {
