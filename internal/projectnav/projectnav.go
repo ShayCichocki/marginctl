@@ -15,10 +15,6 @@ type ChapterSelectedMsg struct {
 	Path string
 }
 
-// ChapterPreviewMsg remains as a message type for source compatibility. The
-// navigator no longer emits it; movement is intentionally selection-only.
-type ChapterPreviewMsg struct{ Path string }
-
 type ChapterCreateMsg struct{}
 
 type Model struct {
@@ -52,15 +48,19 @@ func (m *Model) SetChapters(chapters []project.FileEntry) {
 	}
 }
 
-func (m *Model) SetCurrentFile(path string) {
-	m.currentFile = path
-	// The app calls this after every save/load of the active file, so re-read
-	// that one chapter's heading here: an edited title shows up immediately.
+// SetChapterTitle replaces the title shown for the chapter at path, so an
+// edited heading appears without re-listing the project. The navigator reads
+// nothing from disk itself.
+func (m *Model) SetChapterTitle(path, title string) {
 	for i := range m.chapters {
 		if m.chapters[i].Path == path {
-			m.chapters[i].Title = project.ReadChapterTitle(path)
+			m.chapters[i].Title = title
 		}
 	}
+}
+
+func (m *Model) SetCurrentFile(path string) {
+	m.currentFile = path
 	// Move cursor to current file
 	for i, ch := range m.chapters {
 		if ch.Path == path {

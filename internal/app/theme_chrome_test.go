@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -45,5 +46,21 @@ func TestConfiguredThemeReachesChrome(t *testing.T) {
 	}
 	if dark.statenav.View() == light.statenav.View() {
 		t.Error("state navigator ignores the configured theme")
+	}
+}
+
+// Saving a chapter whose title heading changed shows the new title in the
+// chapter navigator at once. The navigator does no I/O; the app hands it the
+// title.
+func TestSaveShowsEditedChapterTitleInNavigator(t *testing.T) {
+	m, ch1, _ := openTestModel(t)
+	m.projectnav.SetSize(40, 8)
+	m.editor.SetContent("# A Brand New Title\n\nBody.\n")
+	m.editor.Dirty = true
+	if err := m.saveBufferTo(ch1, false); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if view := m.projectnav.View(); !strings.Contains(view, "A Brand New Title") {
+		t.Fatalf("navigator missing the saved title:\n%s", view)
 	}
 }

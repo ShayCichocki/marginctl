@@ -313,7 +313,7 @@ func TestEmptyListIsSafe(t *testing.T) {
 
 func TestZeroItemNavigatorNeverPanicsOnMotionThenEnter(t *testing.T) {
 	// A model that was never populated has zero items. j/G drive the cursor to
-	// -1 (clamp in moveCursor/skipTopLevelHeaders uses len-1), after which
+	// -1 (the clamp in moveCursor and G uses len-1), after which
 	// Enter indexes m.items[-1].
 	m := New()
 	m.Focus()

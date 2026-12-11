@@ -17,10 +17,6 @@ type StateSelectedMsg struct {
 	Path string
 }
 
-// StatePreviewMsg remains as a message type for source compatibility. The
-// navigator no longer emits it; movement is intentionally selection-only.
-type StatePreviewMsg struct{ Path string }
-
 // StateCreateMsg is sent when user wants to create a new state file
 type StateCreateMsg struct {
 	Type     state.StateType
@@ -142,8 +138,6 @@ func (m *Model) SetStateFilesWithCategories(files []state.StateFile, categories 
 		m.cursor = 0
 	}
 
-	// Skip headers
-	m.skipTopLevelHeaders(1)
 }
 
 // SetCurrentFile highlights the currently open file
@@ -202,11 +196,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			}
 		case "g":
 			m.cursor = 0
-			m.skipTopLevelHeaders(1)
 			return m, nil
 		case "G":
-			m.cursor = len(m.items) - 1
-			m.skipTopLevelHeaders(-1)
+			if m.cursor = len(m.items) - 1; m.cursor < 0 {
+				m.cursor = 0 // empty list
+			}
 			return m, nil
 		case "n":
 			// Context-aware: create based on current item's type
@@ -266,22 +260,6 @@ func (m *Model) moveCursor(delta int) {
 		newPos = 0 // empty list
 	}
 	m.cursor = newPos
-	// Only skip top-level headers (Timeline, Threads), not category headers
-	m.skipTopLevelHeaders(delta)
-}
-
-func (m *Model) skipTopLevelHeaders(direction int) {
-	// All headers are now selectable, so no skipping needed
-	// Just bounds check
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	if m.cursor >= len(m.items) {
-		m.cursor = len(m.items) - 1
-	}
-	if m.cursor < 0 {
-		m.cursor = 0 // empty list
-	}
 }
 
 // View renders the state navigator

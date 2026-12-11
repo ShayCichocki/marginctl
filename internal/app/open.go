@@ -74,7 +74,7 @@ func (m *Model) OpenPath(path string) error {
 		if err := staged.loadIntoEditor(path); err != nil {
 			return err
 		}
-		staged.projectnav.SetCurrentFile(path)
+		staged.markCurrentChapter(path)
 
 		// Restore the saved cursor position for the file we left off in.
 		if sessionFile != "" && sessionFile == path {
@@ -161,7 +161,7 @@ func (m *Model) tryRefreshProjectNav() error {
 		return err
 	}
 	m.projectnav.SetChapters(m.project.ListChapters())
-	m.projectnav.SetCurrentFile(m.project.CurrentFile)
+	m.markCurrentChapter(m.project.CurrentFile)
 	return nil
 }
 
