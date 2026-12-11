@@ -22,7 +22,7 @@ func streamingModel(t *testing.T) (Model, command.Operation) {
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	for i := 0; i < 200; i++ {
-		m = update(m, streamDeltaMsg{operation: op, text: fmt.Sprintf("line %d\n", i)})
+		m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: fmt.Sprintf("line %d\n", i)})
 	}
 	if !m.results.Streaming() {
 		t.Fatal("stream should be live")
@@ -41,7 +41,7 @@ func TestStreamDeltaAfterPaneReplacedDoesNotPanicOrGarble(t *testing.T) {
 		t.Fatalf("word count not shown:\n%s", m.results.View())
 	}
 	before := m.results.View()
-	m = update(m, streamDeltaMsg{operation: op, text: "late token\n"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "late token\n"})
 	after := m.results.View()
 	if after != before || strings.Contains(after, "late token") {
 		t.Fatalf("foreign content was modified:\n%s", after)
@@ -53,7 +53,7 @@ func TestStreamDeltaAfterPaneReplacedDoesNotPanicOrGarble(t *testing.T) {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	// Further tokens from the cancelled stream are dropped.
-	m = update(m, streamDeltaMsg{operation: op, text: "more"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "more"})
 	if m.results.View() != before {
 		t.Fatal("cancelled stream still mutates the pane")
 	}
@@ -63,7 +63,7 @@ func TestStreamEndAfterPaneReplacedDoesNotTouchPane(t *testing.T) {
 	m, op := streamingModel(t)
 	m = runColon(m, "WordCount")
 	before := m.results.View()
-	m = update(m, streamEndMsg{operation: op, text: "tail", err: llm.ErrTruncated})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Text: "tail", Err: llm.ErrTruncated})
 	if m.results.View() != before {
 		t.Fatalf("stream end overwrote foreign content:\n%s", m.results.View())
 	}
@@ -90,7 +90,7 @@ func TestContinuityPrefixThenDeltaKeepsPrefix(t *testing.T) {
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	prefix := "Budget note: " + strings.Repeat("this prefix is long enough to wrap in a narrow pane ", 4) + "\nsecond prefix line\n\n"
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Prefix: prefix, Ch: make(chan llm.StreamEvent)})
-	m = update(m, streamDeltaMsg{operation: op, text: "first delta"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "first delta"})
 	v := m.results.View()
 	for _, want := range []string{"Budget note:", "second prefix line", "first delta"} {
 		if !strings.Contains(v, want) {

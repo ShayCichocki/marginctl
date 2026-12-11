@@ -709,8 +709,8 @@ func TestStreamingRendersIncrementally(t *testing.T) {
 		t.Fatalf("prefix not seeded: buf=%q visible=%v", m.llmReq.streamBuf, m.results.Visible())
 	}
 
-	m = update(m, streamDeltaMsg{operation: op, text: "No issues"})
-	m = update(m, streamDeltaMsg{operation: op, text: " found."})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "No issues"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: " found."})
 	if m.llmReq.streamBuf != "⚠ note\n\nNo issues found." {
 		t.Fatalf("streamBuf = %q", m.llmReq.streamBuf)
 	}
@@ -718,12 +718,12 @@ func TestStreamingRendersIncrementally(t *testing.T) {
 	// A delta from a superseded request must not mutate the buffer.
 	staleOp := op
 	staleOp.RequestID = 99
-	m = update(m, streamDeltaMsg{operation: staleOp, text: "GARBAGE"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: staleOp, Text: "GARBAGE"})
 	if strings.Contains(m.llmReq.streamBuf, "GARBAGE") {
 		t.Fatal("stale-reqID delta leaked into the buffer")
 	}
 
-	m = update(m, streamEndMsg{operation: op, usage: llm.Usage{InputTokens: 1500, OutputTokens: 340}})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Usage: llm.Usage{InputTokens: 1500, OutputTokens: 340}})
 	if m.llmReq.loading {
 		t.Fatal("loading should clear on stream end")
 	}
@@ -786,7 +786,7 @@ func TestStreamingErrorShown(t *testing.T) {
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	ch := make(chan llm.StreamEvent)
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: ch})
-	m = update(m, streamEndMsg{operation: op, err: llm.ErrTruncated})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: llm.ErrTruncated})
 	if m.llmReq.loading {
 		t.Fatal("loading should clear on error")
 	}
@@ -897,23 +897,6 @@ func TestModelCommandAndUnknown(t *testing.T) {
 	m.executeCommand("bogusverb")
 	if !strings.Contains(m.notice, "unknown command") {
 		t.Fatalf("unknown-command feedback missing, got %q", m.notice)
-	}
-}
-
-// Usage formatting: compact token counts + a cost estimate for known models,
-// and empty for no usage.
-func TestFormatUsage(t *testing.T) {
-	if got := formatUsage(llm.Usage{}, "claude-sonnet-5"); got != "" {
-		t.Fatalf("zero usage = %q, want empty", got)
-	}
-	got := formatUsage(llm.Usage{InputTokens: 1500, OutputTokens: 340}, "claude-sonnet-5")
-	if !strings.Contains(got, "1.5k in") || !strings.Contains(got, "340 out") || !strings.Contains(got, "$") {
-		t.Fatalf("usage line = %q", got)
-	}
-	// Unknown model → tokens, no cost.
-	unknown := formatUsage(llm.Usage{InputTokens: 100, OutputTokens: 50}, "some-unknown-model")
-	if strings.Contains(unknown, "$") {
-		t.Fatalf("unknown model should not show cost: %q", unknown)
 	}
 }
 

@@ -57,15 +57,15 @@ func TestReportStreamSurvivesTypingDuringRequest(t *testing.T) {
 				if !m.results.Streaming() {
 					t.Fatalf("stream did not start; notice=%q", m.notice)
 				}
-				m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
+				m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "first delta\n"})
 				if typed {
 					// The editor can regain focus mid-stream; keep typing.
 					m.focus = FocusEditor
 					m.editor.Focus()
 					m = typeIntoBuffer(m)
 				}
-				m = update(m, streamDeltaMsg{operation: op, text: "second delta\n"})
-				m = update(m, streamEndMsg{operation: op, usage: llm.Usage{InputTokens: 10, OutputTokens: 20}})
+				m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "second delta\n"})
+				m = update(m, llmcmd.StreamEndMsg{Operation: op, Usage: llm.Usage{InputTokens: 10, OutputTokens: 20}})
 
 				view := m.View()
 				for _, want := range []string{"first delta", "second delta"} {
@@ -254,12 +254,12 @@ func TestStreamedReportDoesNotInheritEarlierResultState(t *testing.T) {
 	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
 	op := m.llmReq.operation
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
-	m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "first delta\n"})
 	m.focus = FocusEditor
 	m.editor.Focus()
 	m = typeIntoBuffer(m)
-	m = update(m, streamDeltaMsg{operation: op, text: "second delta\n"})
-	m = update(m, streamEndMsg{operation: op})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "second delta\n"})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op})
 
 	view := m.View()
 	for _, want := range []string{"first delta", "second delta", noteStart} {
@@ -280,11 +280,11 @@ func TestStreamEndAfterFileSwitchIsDiscarded(t *testing.T) {
 			_ = m.startLLM(llmDef(t, kind), noopLLM)
 			op := m.llmReq.operation
 			m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
-			m = update(m, streamDeltaMsg{operation: op, text: "first delta\n"})
+			m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "first delta\n"})
 			if err := m.loadIntoEditor(ch2); err != nil {
 				t.Fatal(err)
 			}
-			m = update(m, streamEndMsg{operation: op, text: "LATE TAIL"})
+			m = update(m, llmcmd.StreamEndMsg{Operation: op, Text: "LATE TAIL"})
 			if strings.Contains(m.View(), "LATE TAIL") {
 				t.Fatalf("terminal event appended a report beside another chapter:\n%s", m.View())
 			}

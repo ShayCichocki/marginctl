@@ -103,10 +103,10 @@ func (m *Model) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case llmcmd.StreamStartMsg:
 		return m.handleStreamStart(msg)
 
-	case streamDeltaMsg:
+	case llmcmd.StreamChunkMsg:
 		return m.handleStreamDelta(msg)
 
-	case streamEndMsg:
+	case llmcmd.StreamEndMsg:
 		return m.handleStreamEnd(msg)
 
 	case llmcmd.ResponseMsg:
