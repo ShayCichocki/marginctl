@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
+	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/project"
 	"github.com/ShayCichocki/marginctl/internal/state"
 )
@@ -104,7 +106,23 @@ func (m *Model) quitCmd() tea.Cmd {
 	// plain quit refuses and names the file; :q! quits anyway.
 	if live := m.liveSwapPath(); live != "" && live != m.recovery.swapPath {
 		if err := removeFile(live); err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.setErrorNotice(fmt.Sprintf("Cannot remove swap %s: %v; :q! quits anyway", filepath.Base(live), err))
+			// The one-row bar clips, so the way out comes first and the reason is
+			// the bare errno text; the file name and full error go to a
+			// notification (:notifications). :CloseFile is this same quit, so
+			// :q! is its escape too.
+			reason := err.Error()
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				reason = pe.Err.Error()
+			}
+			m.setErrorNotice(":q! quits anyway: swap not removed (" + reason + ")")
+			m.notifications.Push(notification.Notification{
+				Severity:    notification.Error,
+				Summary:     fmt.Sprintf("Could not remove %s; :q refuses, :q! quits anyway", filepath.Base(live)),
+				Details:     err.Error(),
+				Operation:   "remove " + filepath.Base(live),
+				Persistence: notification.UntilAcknowledged,
+			})
 			return nil
 		}
 	}
@@ -405,8 +423,15 @@ func (m *Model) appendToStateFile(name, text string) error {
 		content += "\n"
 	}
 	content += "\n" + text + "\n"
-	if err := m.writeExternalDocument(path, content, loaded.fingerprint); err != nil {
+	// A clean open buffer of this file is reloaded by the write; keep the
+	// user's place in it.
+	row, col := m.editor.CursorPosition()
+	reopen := !m.editor.Dirty && filepath.Clean(m.project.CurrentFile) == filepath.Clean(loaded.path)
+	if err := m.writeExternal(path, content, loaded.fingerprint, true); err != nil {
 		return err
+	}
+	if reopen {
+		m.editor.SetCursorPosition(row, col)
 	}
 	m.setNotice("Appended to state/" + name)
 	return nil

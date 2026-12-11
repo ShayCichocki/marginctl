@@ -21,6 +21,13 @@ type persistenceCoordinator struct{}
 // buffer contract. A dirty buffer targeting the same file is a hard conflict;
 // a clean one is reloaded and receives the new fingerprint.
 func (m *Model) writeExternalDocument(path, content string, expected fsutil.Fingerprint) error {
+	return m.writeExternal(path, content, expected, false)
+}
+
+// writeExternal is writeExternalDocument with a choice of whether the previous
+// content is kept as a .bak. A one-line append passes noBackup so it never
+// replaces a backup the user may care about.
+func (m *Model) writeExternal(path, content string, expected fsutil.Fingerprint, noBackup bool) error {
 	canonical, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -41,7 +48,7 @@ func (m *Model) writeExternalDocument(path, content string, expected fsutil.Fing
 	if canonical == current && m.editor.Dirty {
 		return errors.New("unsaved changes conflict with state update; save or discard first")
 	}
-	res, err := m.persistence.save(saveRequest{path: canonical, content: content, expected: expected, create: !expected.Exists})
+	res, err := m.persistence.save(saveRequest{path: canonical, content: content, expected: expected, create: !expected.Exists, noBackup: noBackup})
 	if err != nil {
 		return err
 	}
@@ -62,6 +69,7 @@ type loadResult struct {
 type saveRequest struct {
 	path, content string
 	force, create bool
+	noBackup      bool // overwrite without keeping a .bak
 	expected      fsutil.Fingerprint
 }
 
@@ -100,7 +108,11 @@ func (p persistenceCoordinator) save(req saveRequest) (saveResult, error) {
 			return saveResult{}, errExternalChange
 		}
 	}
-	if err := fsutil.WriteFileWithBackup(canonical, []byte(req.content), 0644); err != nil {
+	write := fsutil.WriteFileWithBackup
+	if req.noBackup {
+		write = fsutil.WriteFile
+	}
+	if err := write(canonical, []byte(req.content), 0644); err != nil {
 		return saveResult{}, err
 	}
 	fp, err := fsutil.FileFingerprint(canonical)

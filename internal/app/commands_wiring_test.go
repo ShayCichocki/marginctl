@@ -236,9 +236,11 @@ func TestQuitRefusesWhenTheLiveSwapCannotBeRemoved(t *testing.T) {
 			t.Fatal(":q quit although the swap could not be removed")
 		}
 	}
-	view := m.View()
-	if !strings.Contains(view, filepath.Base(live)) || !strings.Contains(view, ":q!") {
-		t.Fatalf("refusal does not name the swap file and :q!:\n%s", view)
+	if view := m.View(); !strings.Contains(view, ":q! quits anyway") {
+		t.Fatalf("refusal does not say :q! quits anyway:\n%s", view)
+	}
+	if n, ok := m.notifications.Current(); !ok || !strings.Contains(n.Summary, filepath.Base(live)) {
+		t.Fatalf("the swap file is not named in a notification: %+v", n)
 	}
 
 	cmd = m.executeCommand("q!")

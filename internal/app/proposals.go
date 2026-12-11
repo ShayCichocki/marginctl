@@ -34,9 +34,10 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 		return nil
 	}
 	var loaded loadResult
+	var madeFile bool // the fixed file does not exist yet
 	loadErr := pathErr
 	if pathErr == nil {
-		loaded, _, loadErr = m.loadProposalTarget(p, path)
+		loaded, madeFile, loadErr = m.loadProposalTarget(p, path)
 	}
 	original := ""
 	if loadErr == nil {
@@ -88,18 +89,22 @@ func (m *Model) proposalCommand(verb, arg string) tea.Cmd {
 		return nil
 	}
 	// writeExisting rewrites the target entry in place from its current content.
+	var warn error // the entry was written but the rescan afterwards failed
 	writeExisting := func(merge bool) error {
 		if loadErr != nil {
 			return loadErr
 		}
-		return m.writeExternalDocument(path, finalProposalContent(p, loaded.content, merge), loaded.fingerprint)
+		w, err := m.writeProposalFile(p, path, loaded, madeFile, merge)
+		warn = w
+		return err
 	}
 	var err error
-	var warn error // the entry was written but the rescan afterwards failed
 	switch {
 	case verb == "proposal-merge":
 		// Merge appends to the entry that already exists, whatever the action.
 		err = writeExisting(true)
+	case isStyleCategory(p):
+		err = fmt.Errorf("%w: the style directory is not a state proposal target", errForeignTarget)
 	case p.Action == "" || p.Action == "create":
 		var created string
 		created, err = m.state.CreateStateFileWithBody(p.Name, proposalStateType(p.Category), stateCategoryFor(p), finalProposalContent(p, "", false))
@@ -164,6 +169,9 @@ func (m *Model) proposalTarget(p command.StateProposal, reserved map[string]bool
 	stateDir := filepath.Join(m.project.Root, "state")
 	switch p.Action {
 	case "", "create":
+		if isStyleCategory(p) {
+			return "", skipForeign
+		}
 		typ, cat := proposalStateType(p.Category), stateCategoryFor(p)
 		if m.state.EntryExists(typ, cat, p.Name) {
 			return "", skipExists
@@ -394,7 +402,7 @@ func (m *Model) applyStateProposals(id uint64) (tea.Model, tea.Cmd) {
 				errs = append(errs, err)
 				continue
 			}
-			if err = m.writeExternalDocument(path, finalProposalContent(p, loaded.content, false), loaded.fingerprint); err != nil {
+			if _, err = m.writeProposalFile(p, path, loaded, madeFile, false); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -406,6 +414,10 @@ func (m *Model) applyStateProposals(id uint64) (tea.Model, tea.Cmd) {
 			} else {
 				updated++
 			}
+			continue
+		}
+		if isStyleCategory(p) {
+			skipped.add(skipForeign)
 			continue
 		}
 		if _, err := m.state.CreateStateFileFromScan(p.Name, proposalStateType(p.Category), stateCategoryFor(p), finalProposalContent(p, "", false)); err != nil {
@@ -478,6 +490,13 @@ var errNoMatchingEntry = errors.New("no matching state entry")
 // other than the one file its own category lets it write.
 var errForeignTarget = errors.New("target outside the proposal's own category")
 
+// isStyleCategory reports whether p names the style directory, which holds the
+// voice guide that only the voice-guide command's own proposal may write. No
+// state proposal action may target it.
+func isStyleCategory(p command.StateProposal) bool {
+	return strings.EqualFold(strings.TrimSpace(p.Category), state.StyleDir)
+}
+
 // fixedCategory returns the single-file category (timeline, threads) a
 // proposal addresses.
 func fixedCategory(p command.StateProposal) (state.Category, bool) {
@@ -523,7 +542,7 @@ func proposalPath(root string, mgr *state.Manager, p command.StateProposal) (str
 // ownProposalPath is the file p's category addresses, resolved and contained.
 func ownProposalPath(root string, mgr *state.Manager, p command.StateProposal) (string, error) {
 	stateDir := filepath.Join(root, "state")
-	if strings.EqualFold(strings.TrimSpace(p.Category), state.StyleDir) {
+	if isStyleCategory(p) {
 		// The voice guide is written only by the voice-guide command's own
 		// proposal, never by a state proposal.
 		return "", fmt.Errorf("%w: the voice guide is not a state proposal target", errForeignTarget)
@@ -549,6 +568,23 @@ func ownProposalPath(root string, mgr *state.Manager, p command.StateProposal) (
 		return "", fmt.Errorf("%w: the voice guide is not a state proposal target", errForeignTarget)
 	}
 	return resolved, nil
+}
+
+// writeProposalFile writes the content a proposal leads to. A missing fixed
+// file is created through state.Manager (making state/ if needed); anything
+// else is a fingerprint-checked coordinator write. warn is set when the file
+// was written and only the rescan afterwards failed.
+func (m *Model) writeProposalFile(p command.StateProposal, path string, loaded loadResult, created, merge bool) (warn, err error) {
+	content := finalProposalContent(p, loaded.content, merge)
+	if !created {
+		return nil, m.writeExternalDocument(path, content, loaded.fingerprint)
+	}
+	c, _ := fixedCategory(p)
+	made, err := m.state.CreateFixedFile(c.Type, content)
+	if err != nil && made != "" {
+		return err, nil
+	}
+	return nil, err
 }
 
 // loadProposalTarget loads the file an update/append proposal rewrites. A
