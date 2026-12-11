@@ -221,6 +221,7 @@ func (m *Model) commandContext() *command.Context {
 		EditorDirty:       m.editor.Dirty,
 		CurrentFile:       m.project.CurrentFile,
 		IsProject:         m.project.IsProject,
+		ProjectRoot:       m.project.Root,
 		HasState:          m.state != nil && m.state.Exists(),
 		HasSelection:      m.editor.HasSelection(),
 		SelectedText:      selectedText,

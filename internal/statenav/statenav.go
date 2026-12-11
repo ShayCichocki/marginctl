@@ -10,46 +10,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
-// categoryInfo is everything the navigator knows about one built-in state
-// category. All of it lives in builtinCategories so that switching to the
-// descriptor table in internal/state is a one-place edit.
-type categoryInfo struct {
-	name  string          // category key (the directory name, or the file's key at the state root)
-	label string          // header text for a single-file category
-	typ   state.StateType // type of the entries it holds
-	file  bool            // a single file at the state root, not a directory of entries
-}
-
-// builtinCategories lists the built-in categories. The directory categories
-// are shown in this order, after the single-file ones, which follow the order
-// their files arrive in.
-var builtinCategories = []categoryInfo{
-	{name: "timeline", label: "Timeline", typ: state.StateTimeline, file: true},
-	{name: "threads", label: "Threads", typ: state.StateThreads, file: true},
-	{name: "characters", typ: state.StateCharacter},
-	{name: "locations", typ: state.StateLocation},
-}
-
-// builtinCategoryNamed returns the built-in category called name.
-func builtinCategoryNamed(name string) (categoryInfo, bool) {
-	for _, c := range builtinCategories {
-		if c.name == name {
-			return c, true
-		}
-	}
-	return categoryInfo{}, false
-}
-
-// singleFileCategory returns the built-in single-file category holding type t.
-func singleFileCategory(t state.StateType) (categoryInfo, bool) {
-	for _, c := range builtinCategories {
-		if c.file && c.typ == t {
-			return c, true
-		}
-	}
-	return categoryInfo{}, false
-}
-
 // StateSelectedMsg is sent when a state file is selected
 type StateSelectedMsg struct {
 	Path string
@@ -117,8 +77,8 @@ func (m *Model) SetStateFilesWithCategories(files []state.StateFile, categories 
 	for i := range topLevelFiles {
 		f := &topLevelFiles[i]
 		categoryName, label := "", f.Type.String()
-		if c, ok := singleFileCategory(f.Type); ok {
-			categoryName, label = c.name, c.label
+		if c, ok := state.CategoryFor(f.Type); ok && !c.Dir {
+			categoryName, label = c.Name, c.Label
 		}
 		m.items = append(m.items, navItem{
 			isHeader: true,
@@ -133,13 +93,13 @@ func (m *Model) SetStateFilesWithCategories(files []state.StateFile, categories 
 
 	// Add categories in order: the built-in directories, then custom ones
 	var orderedCategories []string
-	for _, c := range builtinCategories {
-		if !c.file {
-			orderedCategories = append(orderedCategories, c.name)
+	for _, c := range state.Categories() {
+		if c.Dir {
+			orderedCategories = append(orderedCategories, c.Name)
 		}
 	}
 	for _, cat := range categories {
-		if c, builtin := builtinCategoryNamed(cat); !builtin || c.file {
+		if c, builtin := state.CategoryNamed(cat); !builtin || !c.Dir {
 			orderedCategories = append(orderedCategories, cat)
 		}
 	}
@@ -256,12 +216,12 @@ func (m Model) currentStateTypeAndCategory() (state.StateType, string) {
 		}
 		// If on a header, use its category
 		if item.isHeader && item.category != "" {
-			if c, ok := builtinCategoryNamed(item.category); ok {
-				if c.file {
+			if c, ok := state.CategoryNamed(item.category); ok {
+				if !c.Dir {
 					// Single files, not directories - return invalid for creation
 					return state.StateTimeline, ""
 				}
-				return c.typ, c.name
+				return c.Type, c.Name
 			}
 			return state.StateCustom, item.category
 		}

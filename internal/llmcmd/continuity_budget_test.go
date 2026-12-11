@@ -76,7 +76,7 @@ func TestContinuityBudgetKeepsRelevantEntriesAndReportsOmissions(t *testing.T) {
 	maxContinuityInputTokens = 1500 + 200
 	t.Cleanup(func() { maxContinuityInputTokens = old })
 
-	_, paths := stateProject(t, map[string]string{
+	root, paths := stateProject(t, map[string]string{
 		"state/characters/ada.md":    "# Ada\nA cartographer.",
 		"state/characters/bo.md":     "# Bo\nA ferryman.",
 		"state/locations/filler.md":  "# Filler\n" + strings.Repeat("unrelated lore ", 400),
@@ -84,7 +84,7 @@ func TestContinuityBudgetKeepsRelevantEntriesAndReportsOmissions(t *testing.T) {
 	})
 	client, log := capturingStream(t)
 
-	ctx := &command.Context{EditorContent: "Ada met Bo at the harbour.", StateFilePaths: paths}
+	ctx := &command.Context{EditorContent: "Ada met Bo at the harbour.", StateFilePaths: paths, ProjectRoot: root}
 	start, ok := definition(t, "llm.continuity").Run(client, ctx, context.Background())().(StreamStartMsg)
 	if !ok {
 		t.Fatal("want a StreamStartMsg")
@@ -115,10 +115,10 @@ func TestContinuityBudgetKeepsRelevantEntriesAndReportsOmissions(t *testing.T) {
 
 // A bible that fits is sent whole and the prefix reports no omissions.
 func TestContinuityWithinBudgetReportsNoOmissions(t *testing.T) {
-	_, paths := stateProject(t, map[string]string{"state/characters/ada.md": "# Ada\nA cartographer."})
+	root, paths := stateProject(t, map[string]string{"state/characters/ada.md": "# Ada\nA cartographer."})
 	client, _ := capturingStream(t)
 
-	start := definition(t, "llm.continuity").Run(client, &command.Context{EditorContent: "Ada.", StateFilePaths: paths}, context.Background())().(StreamStartMsg)
+	start := definition(t, "llm.continuity").Run(client, &command.Context{EditorContent: "Ada.", StateFilePaths: paths, ProjectRoot: root}, context.Background())().(StreamStartMsg)
 	drain(start.Ch)
 	if start.Prefix != "Continuity context: checked 1 of 1 state entries\n\n" {
 		t.Fatalf("prefix = %q", start.Prefix)
@@ -142,9 +142,9 @@ func TestContinuityRefusesSymlinkedStateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, log := capturingStream(t)
-	run := func(t *testing.T, paths map[string]string) ResponseMsg {
+	run := func(t *testing.T, root string, paths map[string]string) ResponseMsg {
 		t.Helper()
-		msg := definition(t, "llm.continuity").Run(client, &command.Context{EditorContent: "Ada.", StateFilePaths: paths}, context.Background())()
+		msg := definition(t, "llm.continuity").Run(client, &command.Context{EditorContent: "Ada.", StateFilePaths: paths, ProjectRoot: root}, context.Background())()
 		resp, ok := msg.(ResponseMsg)
 		if !ok {
 			t.Fatalf("msg = %T, want a ResponseMsg error", msg)
@@ -153,7 +153,7 @@ func TestContinuityRefusesSymlinkedStateFiles(t *testing.T) {
 	}
 
 	t.Run("file", func(t *testing.T) {
-		_, paths := stateProject(t, map[string]string{"state/characters/ada.md": "x"})
+		root, paths := stateProject(t, map[string]string{"state/characters/ada.md": "x"})
 		p := paths["characters/ada"]
 		if err := os.Remove(p); err != nil {
 			t.Fatal(err)
@@ -161,7 +161,7 @@ func TestContinuityRefusesSymlinkedStateFiles(t *testing.T) {
 		if err := os.Symlink(secret, p); err != nil {
 			t.Skip("symlinks unavailable:", err)
 		}
-		if r := run(t, paths); r.Result.Type != command.ResultError || !strings.Contains(r.Result.Content, "characters/ada") {
+		if r := run(t, root, paths); r.Result.Type != command.ResultError || !strings.Contains(r.Result.Content, "characters/ada") {
 			t.Fatalf("result = %#v", r.Result)
 		}
 	})
@@ -174,7 +174,7 @@ func TestContinuityRefusesSymlinkedStateFiles(t *testing.T) {
 		if err := os.Symlink(elsewhere, filepath.Join(root, "state")); err != nil {
 			t.Skip("symlinks unavailable:", err)
 		}
-		if r := run(t, paths); r.Result.Type != command.ResultError {
+		if r := run(t, root, paths); r.Result.Type != command.ResultError {
 			t.Fatalf("result = %#v", r.Result)
 		}
 	})
@@ -183,7 +183,23 @@ func TestContinuityRefusesSymlinkedStateFiles(t *testing.T) {
 		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if r := run(t, map[string]string{"characters/ada": p}); r.Result.Type != command.ResultError {
+		if r := run(t, t.TempDir(), map[string]string{"characters/ada": p}); r.Result.Type != command.ResultError {
+			t.Fatalf("result = %#v", r.Result)
+		}
+	})
+	// A category named "state" gives paths shaped <root>/state/state/x.md. The
+	// root comes from the context, never from the path's shape, so a symlinked
+	// <root>/state is still refused.
+	t.Run("category named state under a symlinked state directory", func(t *testing.T) {
+		root, paths := stateProject(t, map[string]string{"state/state/x.md": "x"})
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.Rename(filepath.Join(root, "state"), elsewhere); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, filepath.Join(root, "state")); err != nil {
+			t.Skip("symlinks unavailable:", err)
+		}
+		if r := run(t, root, paths); r.Result.Type != command.ResultError {
 			t.Fatalf("result = %#v", r.Result)
 		}
 	})
