@@ -44,7 +44,7 @@ func TestXAfterVisualDollarEscapeDeletesLastChar(t *testing.T) {
 	m.SetSize(80, 10)
 	m.SetContent("hello")
 
-	// v$ selects to end of line (cursor at len), esc returns to normal.
+	// v$ selects to the end of the line, esc returns to normal.
 	m = feed(m, key("v"), key("$"), tea.KeyMsg{Type: tea.KeyEscape})
 	if m.cursorCol != 4 {
 		t.Fatalf("after v$<esc> cursorCol = %d, want 4 (clamped onto last char)", m.cursorCol)

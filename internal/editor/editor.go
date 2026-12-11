@@ -84,6 +84,11 @@ type Model struct {
 	insertUndoArmed bool
 	insertUndoSnap  snapshot
 
+	// Edit transaction (buffer.go): nesting depth of beginEdit, and the
+	// revision when the outermost edit began.
+	editDepth         int
+	editStartRevision uint64
+
 	// Yank/paste register (vim "unnamed" register). registerLine marks a
 	// linewise yank (yy/dd) so p/P re-insert it as whole lines. clipMirror is
 	// the last text pushed to the OS clipboard, so a paste can tell an external
@@ -334,7 +339,6 @@ func (m *Model) GoToLine(line int) {
 }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
-	beforeRevision := m.revision
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch m.Mode {
@@ -346,11 +350,5 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.handleNormalMode(msg)
 		}
 	}
-
-	// Keep note anchors tracking the text they were attached to.
-	if m.revision != beforeRevision && len(m.notes) > 0 {
-		m.relocateNotes()
-	}
-
 	return m, nil
 }

@@ -67,6 +67,88 @@ func TestBufferWritesGoThroughCommitPoint(t *testing.T) {
 	}
 }
 
+// TestEditsOwnUndoAndNotes fails when production code records an undo point
+// anywhere but beginEdit (buffer.go) and the history code itself (history.go).
+// An edit asks beginEdit for its undo point instead, so the same path that
+// records it also relocates notes when the edit ends. The other half of the
+// guard is dynamic: TestMain sets panicOnEditOutsideEdit, so a text change
+// outside beginEdit/endEdit panics in every test that makes one.
+func TestEditsOwnUndoAndNotes(t *testing.T) {
+	allowed := map[string]map[string]bool{
+		"pushUndo":         {"buffer.go": true},
+		"commitInsertUndo": {"buffer.go": true},
+		"pushUndoSnapshot": {"history.go": true},
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	seen := map[string]bool{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			files, tracked := allowed[sel.Sel.Name]
+			if !tracked {
+				return true
+			}
+			seen[sel.Sel.Name] = true
+			if !files[name] {
+				t.Errorf("%s: calls %s; open the edit with beginEdit(undoPush) or beginEdit(undoInsertSession) so the edit also relocates notes",
+					fset.Position(call.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	for fn := range allowed {
+		if !seen[fn] {
+			t.Errorf("found no call to %s; the guard needs updating after a rename", fn)
+		}
+	}
+}
+
+// TestTextChangeOutsideAnEditPanicsUnderTest pins the dynamic half of the
+// guard, and that a change inside an edit relocates notes when it ends.
+func TestTextChangeOutsideAnEditPanicsUnderTest(t *testing.T) {
+	m := New()
+	m.SetContent("alpha\ngamma")
+	m.SetNotes([]Note{{Anchor: "gamma", Body: "n", Row: 1}})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("spliceLines outside beginEdit/endEdit did not panic")
+			}
+		}()
+		m.spliceLines(0, 0, "new")
+	}()
+
+	m.SetContent("alpha\ngamma")
+	m.beginEdit(undoPush)
+	m.spliceLines(0, 0, "new")
+	if m.notes[0].Row != 1 {
+		t.Fatalf("note moved before the edit ended: %+v", m.notes[0])
+	}
+	m.endEdit()
+	if m.notes[0].Row != 2 || len(m.undoStack) != 1 {
+		t.Fatalf("after endEdit: note %+v, %d undo entries; want row 2 and one entry", m.notes[0], len(m.undoStack))
+	}
+}
+
 // writtenField returns the name of the struct field an assignment target
 // ultimately writes (m.lines, m.lines[i], (m.lines)[i]), or "".
 func writtenField(x ast.Expr) string {

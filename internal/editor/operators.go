@@ -53,8 +53,19 @@ func posLess(a, b Position) bool {
 	return a.Row < b.Row || (a.Row == b.Row && a.Col < b.Col)
 }
 
-// applyOperator runs a pending operator (d/c/y) over the resolved motion.
-func (m *Model) applyOperator(op string, mo motion) {
+// runOperator applies op (d, c or y) over the range of the motion named key,
+// evaluated from the cursor with count. A key that is not a motion, or a
+// motion that finds no target, does nothing.
+func (m *Model) runOperator(op, key string, count int, explicit bool) {
+	// vim quirk: `cw` on a word acts like `ce` — it changes to the end of the
+	// word without swallowing the trailing whitespace.
+	if op == "c" && key == "w" && m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
+		key = "e"
+	}
+	mo, ok := m.resolveMotion(key, motionArgs{count: count, explicit: explicit, operator: true})
+	if !ok || !mo.valid {
+		return
+	}
 	if mo.linewise {
 		m.applyLineOperator(op, mo.row)
 		return
@@ -75,6 +86,9 @@ func (m *Model) applyCharOperator(op string, target Position, inclusive bool) {
 
 	delEnd := end
 	if !inclusive {
+		if !posLess(start, end) {
+			return // an exclusive motion that did not move covers nothing
+		}
 		delEnd = m.prevPosition(end)
 		if posLess(delEnd, start) {
 			return // empty range, nothing to do
@@ -122,7 +136,8 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 		return
 	}
 
-	m.pushUndo()
+	m.beginEdit(undoPush)
+	defer m.endEdit()
 	if op == "c" {
 		// cc: clear the line(s) to a single empty line and enter insert.
 		m.spliceLines(startRow, endRow+1, "")
@@ -152,7 +167,8 @@ func (m *Model) applyReplace(repl rune, count int) {
 	if m.cursorCol+count > len(r) {
 		return
 	}
-	m.pushUndo()
+	m.beginEdit(undoPush)
+	defer m.endEdit()
 	for i := 0; i < count; i++ {
 		r[m.cursorCol+i] = string(repl)
 	}

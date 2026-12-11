@@ -84,7 +84,9 @@ func (m *Model) commitInsertUndo() {
 
 // restore replaces the buffer with s and clamps the cursor into it.
 func (m *Model) restore(s snapshot) {
+	m.beginEdit(undoNone) // the caller has already moved the history stacks
 	m.replaceLines(s.lines)
+	m.endEdit()
 	m.cursorRow = s.cursorRow
 	if m.cursorRow < 0 {
 		m.cursorRow = 0

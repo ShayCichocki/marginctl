@@ -9,10 +9,13 @@ import (
 func (m *Model) handleInsertMode(msg tea.KeyMsg) {
 	// The first buffer-mutating key in an insert session commits the armed
 	// pre-insert snapshot; movement/escape leave the session undo-neutral.
+	undo := undoNone
 	switch msg.Type {
 	case tea.KeyBackspace, tea.KeyDelete, tea.KeyEnter, tea.KeySpace, tea.KeyTab, tea.KeyRunes:
-		m.commitInsertUndo()
+		undo = undoInsertSession
 	}
+	m.beginEdit(undo)
+	defer m.endEdit()
 
 	switch msg.Type {
 	case tea.KeyEscape:
@@ -97,354 +100,128 @@ func (m *Model) insertInLine(text string) {
 
 func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 	key := msg.String()
-
-	// `r<char>`: the next key supplies the replacement character.
-	if m.pendingReplace {
-		m.pendingReplace = false
-		n := m.opCount
-		m.opCount = 0
-		if n < 1 {
-			n = 1
-		}
-		if repl, ok := replacementRune(msg); ok {
-			m.applyReplace(repl, n)
-		}
-		m.clampNormalCol()
-		m.ensureCursorVisible()
-		return
-	}
-
-	// Second half of a `g`-prefixed command (gg / Ngg / dgg / ygg / cgg).
-	if m.pendingG {
-		m.pendingG = false
-		if key == "g" {
-			if m.pendingOp != "" {
-				op := m.pendingOp
-				m.pendingOp, m.opCount, m.count, m.countExplicit = "", 0, 0, false
-				m.applyLineOperator(op, 0) // operate from cursor row up to line 0
-			} else {
-				row := 0
-				if m.count > 0 {
-					row = m.count - 1
-				}
-				m.count, m.countExplicit = 0, false
-				if row > len(m.lines)-1 {
-					row = len(m.lines) - 1
-				}
-				if row < 0 {
-					row = 0
-				}
-				m.cursorRow = row
-				m.cursorCol = firstNonBlank(m.lines[row])
-			}
-			if m.Mode == ModeNormal {
-				m.clampNormalCol()
-			}
-			m.ensureCursorVisible()
-			return
-		}
-		// A lone `g` (or `dg` not followed by g) cancels; drop any operator too.
-		m.pendingOp, m.opCount = "", 0
-	}
-
-	// Numeric prefix. `0` is the line-start motion unless a count is building.
-	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' && (key != "0" || m.count != 0) {
-		m.count = m.count*10 + int(key[0]-'0')
-		m.countExplicit = true
-		if m.count > 100000 {
-			m.count = 100000
-		}
-		return
-	}
-
-	// Operator pending (d/c/y): resolve a doubled operator, gg, or a motion.
-	if m.pendingOp != "" {
-		op := m.pendingOp
-		if key == "g" {
-			m.pendingG = true // wait for the second g (dgg)
-			return
-		}
-		if key == op { // dd / cc / yy — linewise over count lines
-			m.pendingOp = ""
-			n := max(m.opCount, 1) * m.takeCount()
-			m.opCount, m.opCountExplicit = 0, false
-			m.applyLineOperator(op, m.cursorRow+n-1)
-			if m.Mode == ModeNormal {
-				m.clampNormalCol()
-			}
-			m.ensureCursorVisible()
-			return
-		}
-		motionCount, motionExplicit := m.takeCountExplicit()
-		count := max(m.opCount, 1) * motionCount
-		explicit := m.opCountExplicit || motionExplicit
-		m.pendingOp, m.opCount, m.opCountExplicit = "", 0, false
-		// vim quirk: `cw` on a word acts like `ce` — it changes to the end of the
-		// word without swallowing the trailing whitespace.
-		motionKey := key
-		if op == "c" && key == "w" && m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
-			motionKey = "e"
-		}
-		mo := m.computeMotion(motionKey, count, explicit)
-		if mo.valid {
-			m.applyOperator(op, mo)
-		}
+	// Every Normal-mode key leaves the cursor on a real character, never past
+	// the end, and in view.
+	defer func() {
 		if m.Mode == ModeNormal {
 			m.clampNormalCol()
 		}
 		m.ensureCursorVisible()
+	}()
+
+	// `r<char>`: the next key supplies the replacement character.
+	if m.pendingReplace {
+		m.pendingReplace = false
+		n := max(m.opCount, 1)
+		m.opCount = 0
+		if repl, ok := replacementRune(msg); ok {
+			m.applyReplace(repl, n)
+		}
 		return
 	}
 
+	// Second half of a `g`-prefixed motion (gg, g0, g$). A lone `g` followed by
+	// anything else is dropped, along with any operator waiting for it.
+	key, cancelled := m.takeGPrefix(key)
+	if cancelled {
+		m.pendingOp, m.opCount, m.opCountExplicit = "", 0, false
+	}
+
+	if m.takeCountDigit(key) {
+		return
+	}
+	if key == "g" {
+		m.pendingG = true // keeps the count and any pending operator
+		return
+	}
+
+	// Operator pending (d/c/y): a doubled operator or a motion completes it.
+	if m.pendingOp != "" {
+		m.finishOperator(key)
+		return
+	}
+
+	if m.moveByMotion(key) {
+		return
+	}
+
+	// Commands that take a count consume it; every other key drops it.
+	count, explicit := m.takeCountExplicit()
 	switch key {
-	case "i":
+	case "i", "a", "A", "I":
 		m.armInsertUndo()
 		m.Mode = ModeInsert
-
-	case "a":
-		m.armInsertUndo()
-		m.Mode = ModeInsert
-		if m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
-			m.cursorCol++
+		switch key {
+		case "a":
+			m.cursorCol = min(m.cursorCol+1, graphemeCount(m.lines[m.cursorRow]))
+		case "A":
+			m.cursorCol = graphemeCount(m.lines[m.cursorRow])
+		case "I":
+			m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
 		}
 
-	case "A":
-		m.armInsertUndo()
-		m.Mode = ModeInsert
-		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
-
-	case "I":
-		m.armInsertUndo()
-		m.Mode = ModeInsert
-		m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
-
-	case "o":
-		// The new line is itself an edit, so commit an undo point now; the
-		// subsequent typing coalesces into it.
-		m.armInsertUndo()
-		m.commitInsertUndo()
-		m.spliceLines(m.cursorRow+1, m.cursorRow+1, "")
-		m.cursorRow++
-		m.cursorCol = 0
-		m.Mode = ModeInsert
-
-	case "O":
-		m.armInsertUndo()
-		m.commitInsertUndo()
+	case "o", "O":
+		// The new line is itself an edit with its own undo point; the typing
+		// that follows coalesces into it.
+		m.beginEdit(undoPush)
+		if key == "o" {
+			m.cursorRow++
+		}
 		m.spliceLines(m.cursorRow, m.cursorRow, "")
+		m.endEdit()
 		m.cursorCol = 0
 		m.Mode = ModeInsert
-
-	case "h", "left":
-		n := m.takeCount()
-		m.cursorCol -= n
-		if m.cursorCol < 0 {
-			m.cursorCol = 0
-		}
-
-	case "l", "right":
-		n := m.takeCount()
-		lineLen := graphemeCount(m.lines[m.cursorRow])
-		m.cursorCol += n
-		if m.cursorCol > lineLen-1 {
-			m.cursorCol = lineLen - 1
-		}
-		if m.cursorCol < 0 {
-			m.cursorCol = 0
-		}
-
-	case "j", "down":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.moveDownDisplayLine()
-		}
-
-	case "k", "up":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.moveUpDisplayLine()
-		}
-
-	case "w":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.cursorRow, m.cursorCol = m.nextWordStart(m.cursorRow, m.cursorCol)
-		}
-
-	case "b":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.cursorRow, m.cursorCol = m.prevWordStart(m.cursorRow, m.cursorCol)
-		}
-
-	case "e":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.cursorRow, m.cursorCol = m.nextWordEnd(m.cursorRow, m.cursorCol)
-		}
-
-	case "{":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.cursorRow = m.prevParagraph(m.cursorRow)
-		}
-		m.cursorCol = 0
-
-	case "}":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.cursorRow = m.nextParagraph(m.cursorRow)
-		}
-		m.cursorCol = 0
-
-	case "%":
-		m.count, m.countExplicit = 0, false
-		if tr, tc, ok := m.matchBracket(m.cursorRow, m.cursorCol); ok {
-			m.cursorRow, m.cursorCol = tr, tc
-		}
-
-	case "0":
-		// Go to start of display line
-		m.count, m.countExplicit = 0, false
-		displayLines := m.buildDisplayLines()
-		cursorDL := m.findCursorDisplayLine(displayLines)
-		if cursorDL < len(displayLines) {
-			m.cursorCol = displayLines[cursorDL].startCol
-		}
-
-	case "$":
-		// Go to end of the current display line, landing on the last character.
-		m.count, m.countExplicit = 0, false
-		displayLines := m.buildDisplayLines()
-		cursorDL := m.findCursorDisplayLine(displayLines)
-		if cursorDL < len(displayLines) {
-			dl := displayLines[cursorDL]
-			end := dl.startCol + graphemeCount(dl.text)
-			if end > dl.startCol {
-				m.cursorCol = end - 1
-			} else {
-				m.cursorCol = dl.startCol
-			}
-		}
-
-	case "g":
-		m.pendingG = true
-		return // preserve any count for Ngg
-
-	case "G":
-		if m.count > 0 {
-			m.cursorRow = m.count - 1
-		} else {
-			m.cursorRow = len(m.lines) - 1
-		}
-		m.count, m.countExplicit = 0, false
-		if m.cursorRow > len(m.lines)-1 {
-			m.cursorRow = len(m.lines) - 1
-		}
-		if m.cursorRow < 0 {
-			m.cursorRow = 0
-		}
-		m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
 
 	case "r":
-		m.opCount = m.takeCount()
+		m.opCount = count
 		m.pendingReplace = true
-		return
 
 	case "x":
-		n := m.takeCount()
-		r := graphemes(m.lines[m.cursorRow])
-		if m.cursorCol < len(r) {
-			m.pushUndo()
-			end := m.cursorCol + n
-			if end > len(r) {
-				end = len(r)
-			}
-			m.setRegister(joinGraphemes(r[m.cursorCol:end]), false)
-			r = append(r[:m.cursorCol], r[end:]...)
-			m.setLine(m.cursorRow, joinGraphemes(r))
-			if m.cursorCol >= len(r) && m.cursorCol > 0 {
-				m.cursorCol--
-			}
-		}
+		m.runOperator("d", "l", count, explicit)
 
-	case "d":
-		m.opCount, m.opCountExplicit = m.takeCountExplicit()
-		m.pendingOp = "d"
-		return
+	case "d", "c", "y":
+		m.opCount, m.opCountExplicit = count, explicit
+		m.pendingOp = key
 
-	case "c":
-		m.opCount, m.opCountExplicit = m.takeCountExplicit()
-		m.pendingOp = "c"
-		return
-
-	case "y":
-		m.opCount, m.opCountExplicit = m.takeCountExplicit()
-		m.pendingOp = "y"
-		return
-
-	case "p":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.paste(true)
-		}
-
-	case "P":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
-			m.paste(false)
-		}
+	case "p", "P":
+		m.paste(key == "p", count)
 
 	case "u":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
+		for i := 0; i < count; i++ {
 			m.undo()
 		}
 
 	case "ctrl+r":
-		n := m.takeCount()
-		for i := 0; i < n; i++ {
+		for i := 0; i < count; i++ {
 			m.redo()
 		}
 
-	case "ctrl+f":
-		m.count, m.countExplicit = 0, false
-		m.scrollDisplayLines(m.pageLines(), true)
-
-	case "ctrl+b":
-		m.count, m.countExplicit = 0, false
-		m.scrollDisplayLines(m.pageLines(), false)
-
-	case "ctrl+d":
-		m.count, m.countExplicit = 0, false
-		m.scrollDisplayLines(m.halfPageLines(), true)
-
-	case "ctrl+u":
-		m.count, m.countExplicit = 0, false
-		m.scrollDisplayLines(m.halfPageLines(), false)
-
 	case "n":
-		m.count, m.countExplicit = 0, false
 		m.SearchNext()
 
 	case "N":
-		m.count, m.countExplicit = 0, false
 		m.SearchPrev()
 
 	case "v":
-		// Enter visual mode
 		m.Mode = ModeVisual
 		m.selectionAnchor = Position{Row: m.cursorRow, Col: m.cursorCol}
 	}
+}
 
-	// Any unrecognized key drops a dangling count prefix.
-	m.count, m.countExplicit = 0, false
-
-	// Every Normal-mode motion lands on a real character, never past the end.
-	if m.Mode == ModeNormal {
-		m.clampNormalCol()
+// finishOperator completes a pending d/c/y with key: the same key again (dd,
+// cc, yy) acts linewise on count lines, a motion acts on the range it covers,
+// and anything else cancels the operator.
+func (m *Model) finishOperator(key string) {
+	op := m.pendingOp
+	motionCount, motionExplicit := m.takeCountExplicit()
+	count := max(m.opCount, 1) * motionCount
+	explicit := m.opCountExplicit || motionExplicit
+	m.pendingOp, m.opCount, m.opCountExplicit = "", 0, false
+	if key == op {
+		m.applyLineOperator(op, m.cursorRow+count-1)
+		return
 	}
-	m.ensureCursorVisible()
+	m.runOperator(op, key, count, explicit)
 }
 
 // replacementRune extracts the single replacement rune for `r` from a key

@@ -4,6 +4,57 @@ package editor
 // elsewhere in the package reads m.lines freely but changes buffer text only
 // through setLine, spliceLines and replaceLines, each of which ends in
 // commitText. TestBufferWritesGoThroughCommitPoint enforces this.
+//
+// Every edit runs between beginEdit and endEdit. beginEdit records the undo
+// point the edit asks for; endEdit, once the outermost edit closes, moves note
+// anchors to follow the changed text. Edits nest, so a helper that opens its
+// own edit inside a caller's adds no second undo point. A text change outside
+// an edit is a bug: TestEditsOwnUndoAndNotes and the panicOnEditOutsideEdit
+// guard catch it.
+
+// undoMode says which undo point an edit records when it begins.
+type undoMode int
+
+const (
+	// undoNone records nothing: cursor moves, and undo and redo themselves,
+	// which manage the history stacks directly.
+	undoNone undoMode = iota
+	// undoPush records the buffer as it is now and ends any insert session's
+	// pending undo point, so the change undoes on its own.
+	undoPush
+	// undoInsertSession commits the snapshot armed when Insert mode began, the
+	// first time the session changes text, so a whole session undoes as one.
+	undoInsertSession
+)
+
+// panicOnEditOutsideEdit makes a text change outside beginEdit/endEdit panic.
+// Tests set it; in production such a change still relocates notes.
+var panicOnEditOutsideEdit bool
+
+// beginEdit opens an edit. Only the outermost edit records an undo point.
+func (m *Model) beginEdit(undo undoMode) {
+	if m.editDepth == 0 {
+		m.editStartRevision = m.revision
+		switch undo {
+		case undoPush:
+			m.pushUndo()
+			m.insertUndoArmed = false
+		case undoInsertSession:
+			m.commitInsertUndo()
+		}
+	}
+	m.editDepth++
+}
+
+// endEdit closes an edit. When the outermost edit changed the text, notes are
+// moved to follow their anchors, so the gutter markers are right on the next
+// View whoever made the change (a key or the app applying a diff).
+func (m *Model) endEdit() {
+	m.editDepth--
+	if m.editDepth == 0 && m.revision != m.editStartRevision && len(m.notes) > 0 {
+		m.relocateNotes()
+	}
+}
 
 // allRows tells commitText that rows were inserted, removed or rewritten in
 // bulk, so dirty state must be recomputed against the whole saved snapshot.
@@ -14,6 +65,13 @@ const allRows = -1
 // dirty tracking: incrementally for a one-row edit, or by a full comparison
 // with the saved lines after a structural change.
 func (m *Model) commitText(row int) {
+	if m.editDepth == 0 {
+		if panicOnEditOutsideEdit {
+			panic("editor: buffer text changed outside beginEdit/endEdit")
+		}
+		m.beginEdit(undoNone)
+		defer m.endEdit()
+	}
 	m.revision++
 	if row == allRows {
 		m.recomputeDirty()

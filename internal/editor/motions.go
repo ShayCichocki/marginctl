@@ -35,7 +35,8 @@ func classOfCluster(s string) charClass {
 
 // motion is the resolved target of a movement command. inclusive marks whether
 // an operator range should include the target character; linewise marks a
-// whole-line motion (j/k/G/gg/{/}). valid is false when the key was not a motion.
+// whole-line motion (j/k under an operator, G, gg). valid is false when the
+// motion found no target.
 type motion struct {
 	row       int
 	col       int
@@ -44,13 +45,8 @@ type motion struct {
 	valid     bool
 }
 
-// takeCount returns the effective repeat count (at least 1) and clears the
-// pending numeric prefix.
-func (m *Model) takeCount() int {
-	c, _ := m.takeCountExplicit()
-	return c
-}
-
+// takeCountExplicit returns the effective repeat count (at least 1) and
+// whether one was typed, and clears the pending numeric prefix.
 func (m *Model) takeCountExplicit() (int, bool) {
 	c := m.count
 	explicit := m.countExplicit
@@ -250,89 +246,234 @@ func (m Model) matchBracket(row, col int) (int, int, bool) {
 	}
 }
 
-// computeMotion resolves a movement key into a target relative to the cursor,
-// applying count. Returns valid=false if key is not a motion.
-func (m Model) computeMotion(key string, count int, countExplicit bool) motion {
-	row, col := m.cursorRow, m.cursorCol
-	switch key {
-	case "w":
-		for i := 0; i < count; i++ {
-			row, col = m.nextWordStart(row, col)
-		}
-		return motion{row: row, col: col, valid: true}
-	case "b":
-		for i := 0; i < count; i++ {
-			row, col = m.prevWordStart(row, col)
-		}
-		return motion{row: row, col: col, valid: true}
-	case "e":
-		for i := 0; i < count; i++ {
-			row, col = m.nextWordEnd(row, col)
-		}
-		return motion{row: row, col: col, inclusive: true, valid: true}
-	case "h", "left":
-		col -= count
-		if col < 0 {
-			col = 0
-		}
-		return motion{row: row, col: col, valid: true}
-	case "l", "right":
-		col += count
-		if l := graphemeCount(m.lines[row]); col > l {
-			col = l
-		}
-		return motion{row: row, col: col, valid: true}
-	case "0":
-		return motion{row: row, col: 0, valid: true}
-	case "$":
-		for i := 1; i < count && row < len(m.lines)-1; i++ {
-			row++
-		}
-		last := graphemeCount(m.lines[row]) - 1
-		if last < 0 {
-			last = 0
-		}
-		return motion{row: row, col: last, inclusive: true, valid: true}
-	case "j", "down":
-		row += count
-		if row > len(m.lines)-1 {
-			row = len(m.lines) - 1
-		}
-		return motion{row: row, col: col, linewise: true, valid: true}
-	case "k", "up":
-		row -= count
-		if row < 0 {
-			row = 0
-		}
-		return motion{row: row, col: col, linewise: true, valid: true}
-	case "G":
-		row = len(m.lines) - 1
-		if countExplicit {
-			// A count with G means "go to line N" (1-based).
-			row = count - 1
-		}
-		if row < 0 {
-			row = 0
-		}
-		if row > len(m.lines)-1 {
-			row = len(m.lines) - 1
-		}
-		return motion{row: row, col: firstNonBlank(m.lines[row]), linewise: true, valid: true}
-	case "{":
-		for i := 0; i < count; i++ {
-			row = m.prevParagraph(row)
-		}
-		return motion{row: row, col: 0, valid: true}
-	case "}":
-		for i := 0; i < count; i++ {
-			row = m.nextParagraph(row)
-		}
-		return motion{row: row, col: 0, valid: true}
-	case "%":
-		if tr, tc, ok := m.matchBracket(row, col); ok {
-			return motion{row: tr, col: tc, inclusive: true, valid: true}
-		}
-		return motion{valid: false}
+// motionArgs is what a motion needs besides the model: the repeat count (at
+// least 1), whether the user typed one, and whether an operator is waiting for
+// a range rather than the cursor moving.
+type motionArgs struct {
+	count    int
+	explicit bool
+	operator bool
+}
+
+type motionFunc func(m *Model, a motionArgs) motion
+
+// motionTable is the one definition of every cursor motion. Normal mode moves
+// the cursor to the target, Visual mode extends the selection to it (the
+// anchor stays put), and d/c/y act on the range from the cursor to it, using
+// the inclusive and linewise flags. A motion typed after a `g` prefix is stored
+// under its two-key name ("gg", "g0", "g$"). Adding a motion here makes it work
+// in all three places; Normal and Visual mode then confine the cursor to a real
+// character.
+//
+// Text objects (iw, ap, ...) would be a second table of the same shape, keyed
+// by the two-key sequence and returning a start as well as an end, consulted
+// only while an operator is pending and in Visual mode.
+var motionTable = map[string]motionFunc{
+	"h": motionLeft, "left": motionLeft,
+	"l": motionRight, "right": motionRight,
+	"j": motionDown, "down": motionDown,
+	"k": motionUp, "up": motionUp,
+	"w":  motionWordStart,
+	"b":  motionWordBack,
+	"e":  motionWordEnd,
+	"0":  motionLineStart,
+	"$":  motionLineEnd,
+	"g0": motionScreenLineStart,
+	"g$": motionScreenLineEnd,
+	"{":  motionParagraphBack,
+	"}":  motionParagraphForward,
+	"%":  motionMatchBracket,
+	"G":  motionGotoLine(false),
+	"gg": motionGotoLine(true),
+
+	"ctrl+f": motionScroll(func(m *Model) int { return m.pageLines() }),
+	"ctrl+b": motionScroll(func(m *Model) int { return -m.pageLines() }),
+	"ctrl+d": motionScroll(func(m *Model) int { return m.halfPageLines() }),
+	"ctrl+u": motionScroll(func(m *Model) int { return -m.halfPageLines() }),
+}
+
+// takeGPrefix combines a pending `g` with key. It returns the two-key motion
+// name ("gg", "g0", "g$") when key completes one; otherwise the `g` is dropped
+// and key is returned unchanged, with cancelled set so the caller can abandon
+// whatever the `g` was part of.
+func (m *Model) takeGPrefix(key string) (name string, cancelled bool) {
+	if !m.pendingG {
+		return key, false
 	}
-	return motion{valid: false}
+	m.pendingG = false
+	if _, ok := motionTable["g"+key]; ok {
+		return "g" + key, false
+	}
+	return key, true
+}
+
+// takeCountDigit adds key to the count prefix when it is a digit. `0` is the
+// line-start motion unless a count is already building.
+func (m *Model) takeCountDigit(key string) bool {
+	if len(key) != 1 || key[0] < '0' || key[0] > '9' || (key == "0" && m.count == 0) {
+		return false
+	}
+	m.count = min(m.count*10+int(key[0]-'0'), 100000)
+	m.countExplicit = true
+	return true
+}
+
+// resolveMotion evaluates the motion named key from the cursor. ok is false
+// when key is not a motion.
+func (m *Model) resolveMotion(key string, a motionArgs) (motion, bool) {
+	f, ok := motionTable[key]
+	if !ok {
+		return motion{}, false
+	}
+	a.count = max(a.count, 1)
+	return f(m, a), true
+}
+
+// moveByMotion moves the cursor for a motion key in Normal or Visual mode,
+// consuming the count. It reports whether key was a motion.
+func (m *Model) moveByMotion(key string) bool {
+	if _, ok := motionTable[key]; !ok {
+		return false
+	}
+	count, explicit := m.takeCountExplicit()
+	mo, _ := m.resolveMotion(key, motionArgs{count: count, explicit: explicit})
+	if mo.valid {
+		m.cursorRow, m.cursorCol = mo.row, mo.col
+	}
+	m.clampNormalCol()
+	return true
+}
+
+func motionLeft(m *Model, a motionArgs) motion {
+	return motion{row: m.cursorRow, col: max(m.cursorCol-a.count, 0), valid: true}
+}
+
+// motionRight may target one past the last character so that `dl` and `x` on
+// the last character include it; a cursor move is confined afterwards.
+func motionRight(m *Model, a motionArgs) motion {
+	col := min(m.cursorCol+a.count, graphemeCount(m.lines[m.cursorRow]))
+	return motion{row: m.cursorRow, col: col, valid: true}
+}
+
+// motionDown and motionUp move the cursor by display lines, so they follow soft
+// wrap, but an operator acts on whole logical lines (dj deletes two lines).
+func motionDown(m *Model, a motionArgs) motion { return m.verticalMotion(a, a.count) }
+func motionUp(m *Model, a motionArgs) motion   { return m.verticalMotion(a, -a.count) }
+
+func (m *Model) verticalMotion(a motionArgs, n int) motion {
+	if a.operator {
+		row := min(max(m.cursorRow+n, 0), len(m.lines)-1)
+		return motion{row: row, col: m.cursorCol, linewise: true, valid: true}
+	}
+	row, col := m.displayLinesAway(m.cursorRow, m.cursorCol, n)
+	return motion{row: row, col: col, valid: true}
+}
+
+func motionWordStart(m *Model, a motionArgs) motion {
+	row, col := m.cursorRow, m.cursorCol
+	for i := 0; i < a.count; i++ {
+		row, col = m.nextWordStart(row, col)
+	}
+	return motion{row: row, col: col, valid: true}
+}
+
+func motionWordBack(m *Model, a motionArgs) motion {
+	row, col := m.cursorRow, m.cursorCol
+	for i := 0; i < a.count; i++ {
+		row, col = m.prevWordStart(row, col)
+	}
+	return motion{row: row, col: col, valid: true}
+}
+
+func motionWordEnd(m *Model, a motionArgs) motion {
+	row, col := m.cursorRow, m.cursorCol
+	for i := 0; i < a.count; i++ {
+		row, col = m.nextWordEnd(row, col)
+	}
+	return motion{row: row, col: col, inclusive: true, valid: true}
+}
+
+func motionLineStart(m *Model, _ motionArgs) motion {
+	return motion{row: m.cursorRow, col: 0, valid: true}
+}
+
+// motionLineEnd is `$`: the last character of the logical line, count-1 lines
+// down.
+func motionLineEnd(m *Model, a motionArgs) motion {
+	row := min(m.cursorRow+a.count-1, len(m.lines)-1)
+	last := max(graphemeCount(m.lines[row])-1, 0)
+	return motion{row: row, col: last, inclusive: true, valid: true}
+}
+
+// motionScreenLineStart and motionScreenLineEnd are g0 and g$: the first and
+// last character of the wrapped row on screen. They read the segment's source
+// range, never its rendered text.
+func motionScreenLineStart(m *Model, _ motionArgs) motion {
+	seg := m.cursorSegment()
+	return motion{row: m.cursorRow, col: seg.startCol, valid: true}
+}
+
+func motionScreenLineEnd(m *Model, _ motionArgs) motion {
+	seg := m.cursorSegment()
+	end := seg.endCol - seg.consumedWhitespace
+	return motion{row: m.cursorRow, col: max(end-1, seg.startCol), inclusive: true, valid: true}
+}
+
+// cursorSegment returns the display line (wrap segment) holding the cursor.
+func (m *Model) cursorSegment() displayLine {
+	displayLines := m.buildDisplayLines()
+	return displayLines[m.findCursorDisplayLine(displayLines)]
+}
+
+func motionParagraphBack(m *Model, a motionArgs) motion {
+	row := m.cursorRow
+	for i := 0; i < a.count; i++ {
+		row = m.prevParagraph(row)
+	}
+	return motion{row: row, col: 0, valid: true}
+}
+
+func motionParagraphForward(m *Model, a motionArgs) motion {
+	row := m.cursorRow
+	for i := 0; i < a.count; i++ {
+		row = m.nextParagraph(row)
+	}
+	return motion{row: row, col: 0, valid: true}
+}
+
+func motionMatchBracket(m *Model, _ motionArgs) motion {
+	if tr, tc, ok := m.matchBracket(m.cursorRow, m.cursorCol); ok {
+		return motion{row: tr, col: tc, inclusive: true, valid: true}
+	}
+	return motion{}
+}
+
+// motionGotoLine is G (top false) and gg (top true): line N when a count was
+// typed, otherwise the last or the first line, landing on the first non-blank
+// character.
+func motionGotoLine(top bool) motionFunc {
+	return func(m *Model, a motionArgs) motion {
+		row := len(m.lines) - 1
+		if top {
+			row = 0
+		}
+		if a.explicit {
+			row = a.count - 1 // a count means "go to line N" (1-based)
+		}
+		row = min(max(row, 0), len(m.lines)-1)
+		return motion{row: row, col: firstNonBlank(m.lines[row]), linewise: true, valid: true}
+	}
+}
+
+// motionScroll moves the cursor a page or half page of display lines, and the
+// viewport follows the cursor. It ignores the count and is not an operator
+// range.
+func motionScroll(lines func(*Model) int) motionFunc {
+	return func(m *Model, a motionArgs) motion {
+		if a.operator {
+			return motion{}
+		}
+		row, col := m.displayLinesAway(m.cursorRow, m.cursorCol, lines(m))
+		return motion{row: row, col: col, valid: true}
+	}
 }

@@ -8,97 +8,27 @@ import (
 
 func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 	key := msg.String()
+	defer m.ensureCursorVisible()
 
-	// Second half of a `gg` motion — consistent with Normal mode, a single `g`
-	// no longer jumps to the top; it waits for the second `g`.
-	if m.pendingG {
-		m.pendingG = false
-		if key == "g" {
-			m.cursorRow = 0
-			m.cursorCol = 0
-			m.ensureCursorVisible()
-			return
-		}
-		// A lone `g` is cancelled; fall through and process this key normally.
+	// Motions come from the same table as Normal mode, with counts; the cursor
+	// moves and the anchor stays, so the selection extends.
+	key, _ = m.takeGPrefix(key)
+	if m.takeCountDigit(key) {
+		return
+	}
+	if key == "g" {
+		m.pendingG = true
+		return
+	}
+	if m.moveByMotion(key) {
+		return
 	}
 
+	m.count, m.countExplicit = 0, false
 	switch key {
 	case "escape", "esc":
 		// Exit visual mode
 		m.Mode = ModeNormal
-
-	case "h", "left":
-		if m.cursorCol > 0 {
-			m.cursorCol--
-		}
-
-	case "l", "right":
-		lineLen := graphemeCount(m.lines[m.cursorRow])
-		if m.cursorCol < lineLen {
-			m.cursorCol++
-		}
-
-	case "j", "down":
-		m.moveDownDisplayLine()
-
-	case "k", "up":
-		m.moveUpDisplayLine()
-
-	case "ctrl+f":
-		m.scrollDisplayLines(m.pageLines(), true)
-
-	case "ctrl+b":
-		m.scrollDisplayLines(m.pageLines(), false)
-
-	case "ctrl+d":
-		m.scrollDisplayLines(m.halfPageLines(), true)
-
-	case "ctrl+u":
-		m.scrollDisplayLines(m.halfPageLines(), false)
-
-	case "w":
-		m.cursorRow, m.cursorCol = m.nextWordStart(m.cursorRow, m.cursorCol)
-
-	case "b":
-		m.cursorRow, m.cursorCol = m.prevWordStart(m.cursorRow, m.cursorCol)
-
-	case "e":
-		m.cursorRow, m.cursorCol = m.nextWordEnd(m.cursorRow, m.cursorCol)
-
-	case "0":
-		displayLines := m.buildDisplayLines()
-		cursorDL := m.findCursorDisplayLine(displayLines)
-		if cursorDL < len(displayLines) {
-			m.cursorCol = displayLines[cursorDL].startCol
-		}
-
-	case "$":
-		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
-
-	case "{":
-		m.cursorRow = m.prevParagraph(m.cursorRow)
-		m.cursorCol = 0
-
-	case "}":
-		m.cursorRow = m.nextParagraph(m.cursorRow)
-		m.cursorCol = 0
-
-	case "%":
-		if tr, tc, ok := m.matchBracket(m.cursorRow, m.cursorCol); ok {
-			m.cursorRow, m.cursorCol = tr, tc
-		}
-
-	case "g":
-		// Wait for the second g (gg jumps to the top), like Normal mode.
-		m.pendingG = true
-		return
-
-	case "G":
-		m.cursorRow = len(m.lines) - 1
-		if m.cursorRow < 0 {
-			m.cursorRow = 0
-		}
-		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 
 	case "y":
 		// Yank the selection charwise, then return to normal mode with the
@@ -132,7 +62,6 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 	if m.Mode == ModeNormal {
 		m.clampNormalCol()
 	}
-	m.ensureCursorVisible()
 }
 
 // SetSelectionForTest puts the editor in Visual mode with the given anchor and

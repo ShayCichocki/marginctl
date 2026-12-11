@@ -44,47 +44,45 @@ func (m *Model) halfPageLines() int {
 	return 1
 }
 
-// scrollDisplayLines moves the cursor n display lines down (or up) and lets
-// ensureCursorVisible carry the viewport along — the mechanism behind the vim
-// page/half-page scroll bindings Ctrl+F/Ctrl+B/Ctrl+D/Ctrl+U.
-func (m *Model) scrollDisplayLines(n int, down bool) {
-	for i := 0; i < n; i++ {
-		if down {
-			m.moveDownDisplayLine()
-		} else {
-			m.moveUpDisplayLine()
-		}
+// displayLinesAway returns the position n display lines below (n > 0) or
+// above (n < 0) row/col, stopping at the first or last display line. Each step
+// lands on the source column whose cell is nearest the current display column.
+// Segment columns are raw grapheme indices (the row cache sanitizes each raw
+// cluster on its own), so no coordinate translation is needed. j, k and the
+// page scrolls (Ctrl+F/B/D/U) are built on it.
+func (m *Model) displayLinesAway(row, col, n int) (int, int) {
+	delta := 1
+	if n < 0 {
+		delta, n = -1, -n
 	}
+	displayLines := m.buildDisplayLines()
+	for ; n > 0; n-- {
+		cur := m.findDisplayLine(displayLines, row, col)
+		target := cur + delta
+		if target < 0 || target >= len(displayLines) {
+			break
+		}
+		colOffset := segmentDisplayColumn(displayLines[cur], col)
+		seg := displayLines[target]
+		c := segmentSourceColumn(seg, colOffset)
+		// A hard-wrapped segment with no consumed separator ends where the next
+		// one starts; that column belongs to the next display line, so stay on
+		// this one.
+		if r := m.displayRowRanges[seg.logicalRow]; target < r.end-1 && c >= seg.endCol && c > seg.startCol {
+			c = seg.endCol - 1
+		}
+		row = seg.logicalRow
+		col = min(c, m.rowEntry(row).rawLen) // cheap safety; always true
+	}
+	return row, col
 }
 
-// moveDownDisplayLine moves cursor down one display line
-func (m *Model) moveDownDisplayLine() { m.moveDisplayLine(1) }
+// moveDownDisplayLine and moveUpDisplayLine move the cursor one display line;
+// Insert mode's arrow keys use them.
+func (m *Model) moveDownDisplayLine() {
+	m.cursorRow, m.cursorCol = m.displayLinesAway(m.cursorRow, m.cursorCol, 1)
+}
 
-// moveUpDisplayLine moves cursor up one display line
-func (m *Model) moveUpDisplayLine() { m.moveDisplayLine(-1) }
-
-// moveDisplayLine moves the cursor delta display lines (+1 or -1), landing on
-// the source column whose cell is nearest the cursor's current display column.
-// Segment columns are raw grapheme indices (the row cache sanitizes each raw
-// cluster on its own), so no coordinate translation is needed.
-func (m *Model) moveDisplayLine(delta int) {
-	displayLines := m.buildDisplayLines()
-	cursorDL := m.findCursorDisplayLine(displayLines)
-	target := cursorDL + delta
-	if target < 0 || target >= len(displayLines) {
-		return
-	}
-	colOffset := 0
-	if cursorDL < len(displayLines) {
-		colOffset = segmentDisplayColumn(displayLines[cursorDL], m.cursorCol)
-	}
-	seg := displayLines[target]
-	col := segmentSourceColumn(seg, colOffset)
-	// A hard-wrapped segment with no consumed separator ends where the next one
-	// starts; that column belongs to the next display line, so stay on this one.
-	if r := m.displayRowRanges[seg.logicalRow]; target < r.end-1 && col >= seg.endCol && col > seg.startCol {
-		col = seg.endCol - 1
-	}
-	m.cursorRow = seg.logicalRow
-	m.cursorCol = min(col, m.rowEntry(m.cursorRow).rawLen) // cheap safety; always true
+func (m *Model) moveUpDisplayLine() {
+	m.cursorRow, m.cursorCol = m.displayLinesAway(m.cursorRow, m.cursorCol, -1)
 }

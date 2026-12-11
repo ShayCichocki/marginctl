@@ -232,14 +232,19 @@ func (m *Model) buildDisplayLines() []displayLine {
 // line covers the half-open cluster span [startCol, endCol); a cursor at or past
 // the last endCol of its logical row maps to that row's final display line.
 func (m Model) findCursorDisplayLine(displayLines []displayLine) int {
-	if m.cursorRow < 0 || m.cursorRow >= len(m.displayRowRanges) {
+	return m.findDisplayLine(displayLines, m.cursorRow, m.cursorCol)
+}
+
+// findDisplayLine is findCursorDisplayLine for an arbitrary position.
+func (m Model) findDisplayLine(displayLines []displayLine, row, col int) int {
+	if row < 0 || row >= len(m.displayRowRanges) {
 		return 0
 	}
-	r := m.displayRowRanges[m.cursorRow]
+	r := m.displayRowRanges[row]
 	if r.start < 0 || r.end > len(displayLines) || r.start >= r.end {
 		return 0
 	}
-	i := sort.Search(r.end-r.start, func(i int) bool { return displayLines[r.start+i].endCol > m.cursorCol })
+	i := sort.Search(r.end-r.start, func(i int) bool { return displayLines[r.start+i].endCol > col })
 	if i < r.end-r.start {
 		return r.start + i
 	}
