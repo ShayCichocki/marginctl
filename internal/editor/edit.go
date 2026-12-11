@@ -40,20 +40,25 @@ func deleteClusterAt(s string, col int) string {
 	return s[:off] + s[off+graphemeLen(s[off:]):]
 }
 
-// setRegister stores yanked/deleted text in the unnamed register and mirrors it
-// to the OS clipboard (best effort). linewise marks a whole-line yank.
+// setRegister stores yanked/deleted text in the unnamed register and queues a
+// best-effort mirror to the OS clipboard, which Update returns as a command.
+// linewise marks a whole-line yank.
 func (m *Model) setRegister(text string, linewise bool) {
 	m.register = text
 	m.registerLine = linewise
 	m.clipMirror = text
-	osClipboardWrite(text)
+	m.clipQueued = true
 }
 
 // effectiveRegister returns the text to paste and whether it is linewise.
 // If the OS clipboard holds something we did not put there (an external copy),
 // that text wins as a charwise paste; otherwise the unnamed register is used so
-// linewise yy/dd behavior is preserved.
+// linewise yy/dd behavior is preserved. Until our own last write has landed the
+// clipboard can only hold older text, so it is not read at all.
 func (m Model) effectiveRegister() (string, bool) {
+	if m.clipboardBehindRegister() {
+		return m.register, m.registerLine
+	}
 	if s, ok := osClipboardRead(); ok && s != "" && s != m.clipMirror {
 		return sanitizeClipboard(s), false
 	}

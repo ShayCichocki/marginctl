@@ -191,6 +191,113 @@ func TestPasteMultilineCharwise(t *testing.T) {
 	}
 }
 
+// pressRunningCmds is press, but it runs each command Update returns, as the
+// Bubbletea runtime would, before the next key.
+func pressRunningCmds(m Model, keys ...string) Model {
+	for _, k := range keys {
+		var cmd tea.Cmd
+		m, cmd = m.Update(key(k))
+		if cmd != nil {
+			cmd()
+		}
+	}
+	return m
+}
+
+// TestYankWritesClipboardOffTheUpdatePath: a yank does not call the clipboard
+// tool inside Update; Update returns the write as a command.
+func TestYankWritesClipboardOffTheUpdatePath(t *testing.T) {
+	prevW, prevR := osClipboardWrite, osClipboardRead
+	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
+	var writes []string
+	osClipboardWrite = func(s string) { writes = append(writes, s) }
+	osClipboardRead = func() (string, bool) { return "", false }
+
+	m := New()
+	m.SetContent("alpha\nbeta")
+	var cmd tea.Cmd
+	for _, k := range []string{"y", "y"} {
+		m, cmd = m.Update(key(k))
+	}
+	if len(writes) != 0 {
+		t.Fatalf("yy wrote the clipboard inside Update: %q", writes)
+	}
+	if cmd == nil {
+		t.Fatal("yy returned no command to write the clipboard")
+	}
+	cmd()
+	if len(writes) != 1 || writes[0] != "alpha" {
+		t.Fatalf("clipboard writes after running the command: %q, want [alpha]", writes)
+	}
+	if _, cmd = m.Update(key("j")); cmd != nil {
+		t.Fatal("a motion returned a clipboard write")
+	}
+}
+
+// TestPasteRightAfterYankUsesTheYank: until the yank's clipboard write has
+// landed, the OS clipboard can only hold something older (here an earlier
+// external copy), so p pastes the yank. Once the write lands, a later
+// external copy wins again.
+func TestPasteRightAfterYankUsesTheYank(t *testing.T) {
+	prevW, prevR := osClipboardWrite, osClipboardRead
+	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
+	clip := "EARLIER"
+	osClipboardWrite = func(s string) { clip = s }
+	osClipboardRead = func() (string, bool) { return clip, true }
+
+	m := New()
+	m.SetContent("alpha\nbeta")
+	var pending []tea.Cmd
+	for _, k := range []string{"y", "y", "p"} {
+		var cmd tea.Cmd
+		m, cmd = m.Update(key(k))
+		if cmd != nil {
+			pending = append(pending, cmd)
+		}
+	}
+	if got, want := m.Content(), "alpha\nalpha\nbeta"; got != want {
+		t.Fatalf("p before the write landed: %q, want %q", got, want)
+	}
+	for _, cmd := range pending {
+		cmd()
+	}
+	if clip != "alpha" {
+		t.Fatalf("clipboard %q after the write, want %q", clip, "alpha")
+	}
+	clip = "LATER"
+	m = press(m, "p")
+	if got, want := m.Content(), "alpha\naLATERlpha\nbeta"; got != want {
+		t.Fatalf("p after an external copy: %q, want %q", got, want)
+	}
+}
+
+// TestClipboardWritesLandInRequestOrder: if an older write runs after a newer
+// one, it is skipped, so the clipboard ends with the newest yank.
+func TestClipboardWritesLandInRequestOrder(t *testing.T) {
+	prevW, prevR := osClipboardWrite, osClipboardRead
+	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
+	clip := ""
+	osClipboardWrite = func(s string) { clip = s }
+	osClipboardRead = func() (string, bool) { return clip, true }
+
+	m := New()
+	m.SetContent("first\nsecond")
+	m, _ = m.Update(key("y"))
+	m, older := m.Update(key("y"))
+	m, _ = m.Update(key("j"))
+	m, _ = m.Update(key("y"))
+	m, newer := m.Update(key("y"))
+	newer()
+	older()
+	if clip != "second" {
+		t.Fatalf("clipboard %q, want the newer yank %q", clip, "second")
+	}
+	m = press(m, "P")
+	if got, want := m.Content(), "first\nsecond\nsecond"; got != want {
+		t.Fatalf("P after both writes: %q, want %q", got, want)
+	}
+}
+
 func TestSanitizeClipboard(t *testing.T) {
 	if got := sanitizeClipboard("a\r\nb\rc\x00\td"); got != "a\nb\nc\td" {
 		t.Fatalf("sanitizeClipboard = %q, want %q", got, "a\nb\nc\td")

@@ -2,8 +2,10 @@ package editor
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/atotto/clipboard"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // osClipboardWrite and osClipboardRead bridge the editor's register to the OS
@@ -29,6 +31,45 @@ var (
 		return s, true
 	}
 )
+
+// A yank or delete mirrors its text to the OS clipboard off the update path:
+// Update returns the write as a tea.Cmd. The unnamed register stays the source
+// of truth until the write lands, so a paste right after a yank never reads an
+// older OS clipboard. Writes carry a sequence number and land in request
+// order: one that finds a newer write already done is skipped.
+var (
+	clipWriteMu   sync.Mutex
+	clipRequested atomic.Uint64 // last sequence number handed out
+	clipWritten   atomic.Uint64 // highest sequence number written or superseded
+)
+
+// takeClipboardWrite returns the command that mirrors the register to the OS
+// clipboard, if a yank or delete queued one, and records its sequence number.
+func (m *Model) takeClipboardWrite() tea.Cmd {
+	if !m.clipQueued {
+		return nil
+	}
+	m.clipQueued = false
+	seq := clipRequested.Add(1)
+	m.clipSeq = seq
+	text := m.register
+	return func() tea.Msg {
+		clipWriteMu.Lock()
+		defer clipWriteMu.Unlock()
+		if seq > clipWritten.Load() {
+			osClipboardWrite(text)
+			clipWritten.Store(seq)
+		}
+		return nil
+	}
+}
+
+// clipboardBehindRegister reports whether this model's last yank has not yet
+// reached the OS clipboard, so whatever the clipboard holds is older than the
+// register.
+func (m Model) clipboardBehindRegister() bool {
+	return m.clipQueued || clipWritten.Load() < m.clipSeq
+}
 
 // memClip is the process-local clipboard installed by UseMemoryClipboard.
 var memClip struct {

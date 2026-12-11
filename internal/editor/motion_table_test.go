@@ -220,7 +220,7 @@ func TestCountedPasteIsOneChangeAndReadsClipboardOnce(t *testing.T) {
 
 	m := New()
 	m.SetContent("a\nb\nend")
-	m = press(m, "2", "y", "y", "G")
+	m = pressRunningCmds(m, "2", "y", "y", "G") // the yank's clipboard write lands
 	reads = 0
 	m = press(m, "3", "p")
 	if got, want := m.Content(), "a\nb\nend\na\nb\na\nb\na\nb"; got != want {

@@ -98,6 +98,11 @@ type Model struct {
 	register     string
 	registerLine bool
 	clipMirror   string
+	// clipQueued: the register changed and its OS clipboard write has not been
+	// handed to Update's caller yet. clipSeq: the sequence number of the last
+	// write handed out (clipboard.go).
+	clipQueued bool
+	clipSeq    uint64
 
 	// Operator-pending / count state for the vim motion machine.
 	//   count       accumulates a numeric prefix (0 = none).
@@ -350,5 +355,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.handleNormalMode(msg)
 		}
 	}
-	return m, nil
+	// A yank or delete mirrors the register to the OS clipboard as a command,
+	// so the clipboard tool never runs inside Update.
+	return m, m.takeClipboardWrite()
 }
