@@ -52,20 +52,13 @@ const (
 )
 
 func (t StateType) String() string {
-	switch t {
-	case StateTimeline:
-		return "Timeline"
-	case StateCharacter:
-		return "Characters"
-	case StateLocation:
-		return "Locations"
-	case StateThreads:
-		return "Threads"
-	case StateCustom:
-		return "Custom"
-	default:
-		return "Unknown"
+	if c, ok := CategoryFor(t); ok {
+		return c.Label
 	}
+	if t == StateCustom {
+		return "Custom"
+	}
+	return "Unknown"
 }
 
 // StateFile represents a single state file
@@ -126,27 +119,22 @@ func (m *Manager) Refresh() error {
 	}
 	m.exists = true
 
-	// Check for top-level state files
-	if f := m.checkFile(stateDir, "timeline.md", StateTimeline, ""); f != nil {
-		m.files = append(m.files, *f)
+	// Built-in categories: single files at the top of state/, then entry
+	// directories in navigator order.
+	for _, c := range Categories() {
+		if c.Dir {
+			m.categories = append(m.categories, c.Path)
+			m.scanSubdir(stateDir, c.Path, c.Type)
+		} else if f := m.checkFile(stateDir, c.Path, c.Type, ""); f != nil {
+			m.files = append(m.files, *f)
+		}
 	}
-	if f := m.checkFile(stateDir, "open_threads.md", StateThreads, ""); f != nil {
-		m.files = append(m.files, *f)
-	}
-
-	// Scan characters/ subdirectory
-	m.categories = append(m.categories, "characters")
-	m.scanSubdir(stateDir, "characters", StateCharacter)
-
-	// Scan locations/ subdirectory
-	m.categories = append(m.categories, "locations")
-	m.scanSubdir(stateDir, "locations", StateLocation)
 
 	// Scan any other subdirectories as custom categories
 	entries, err := os.ReadDir(stateDir)
 	if err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && entry.Name() != "characters" && entry.Name() != "locations" {
+			if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && !IsBuiltinDir(entry.Name()) {
 				m.categories = append(m.categories, entry.Name())
 				m.scanSubdir(stateDir, entry.Name(), StateCustom)
 			}
@@ -213,7 +201,7 @@ func (m *Manager) scanSubdir(stateDir, subdir string, stateType StateType) {
 		displayName, fromStem := stem, true
 		// The style/ directory holds the voice guide, which is addressed by
 		// its filename; every other entry shows its title when it has one.
-		if subdir != "style" {
+		if subdir != StyleDir {
 			if h := readTitle(entryPath); h != "" {
 				displayName, fromStem = h, false
 			}
@@ -293,8 +281,18 @@ func (m *Manager) Initialize() error {
 		return err
 	}
 
-	// Create subdirectories
-	subdirs := []string{"characters", "locations", "style"}
+	// Create the entry directories and the starter files the category table
+	// names, plus the voice guide.
+	subdirs := []string{StyleDir}
+	defaultFiles := []struct{ name, content string }{}
+	for _, c := range Categories() {
+		if c.Dir {
+			subdirs = append(subdirs, c.Path)
+		} else {
+			defaultFiles = append(defaultFiles, struct{ name, content string }{c.Path, c.Seed})
+		}
+	}
+	defaultFiles = append(defaultFiles, struct{ name, content string }{VoiceGuidePath, voiceGuideContent})
 	for _, subdir := range subdirs {
 		path := filepath.Join(stateDir, subdir)
 		if err := fsutil.MkdirAllUnderRoot(m.root, path, 0755); err != nil {
@@ -303,14 +301,8 @@ func (m *Manager) Initialize() error {
 	}
 
 	// Create default files if they don't exist
-	defaultFiles := []struct{ name, content string }{
-		{"timeline.md", "# Timeline\n\n"},
-		{"open_threads.md", "# Open Threads\n\n"},
-		{"style/voice.md", voiceGuideContent},
-	}
-
 	for _, file := range defaultFiles {
-		path := filepath.Join(stateDir, file.name)
+		path := filepath.Join(stateDir, filepath.FromSlash(file.name))
 		if info, err := os.Lstat(path); err == nil {
 			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("state path collision: %s", path)
@@ -332,33 +324,6 @@ func (m *Manager) Initialize() error {
 // DefaultVoiceGuideContent returns the starter voice guide for new projects.
 func DefaultVoiceGuideContent() string {
 	return voiceGuideContent
-}
-
-// ReadVoiceGuide returns the project voice guide if it exists.
-func (m *Manager) ReadVoiceGuide() (string, error) {
-	data, err := fsutil.ReadFileUnderRoot(m.root, filepath.Join(m.root, "state", "style", "voice.md"))
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-// WriteVoiceGuide saves the project voice guide.
-func (m *Manager) WriteVoiceGuide(content string) error {
-	path := filepath.Join(m.root, "state", "style", "voice.md")
-	if err := fsutil.MkdirAllUnderRoot(m.root, filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-	// Keep a .bak of the prior voice guide so an LLM overwrite is recoverable.
-	if err := fsutil.WriteFileUnderRoot(m.root, path, []byte(content), 0644, true); err != nil {
-		return err
-	}
-	return m.Refresh()
-}
-
-// CreateStateFile creates a new state file of the given type
-func (m *Manager) CreateStateFile(name string, stateType StateType) (string, error) {
-	return m.CreateStateFileInCategory(name, stateType, "")
 }
 
 // maxDisplayNameRunes caps an entry's real name as stored in its heading.
@@ -390,12 +355,7 @@ func cleanDisplayName(name string) (string, error) {
 // when the combination is invalid (e.g. a custom type with no category).
 func (m *Manager) entryDir(stateType StateType, category string) (string, error) {
 	stateDir := filepath.Join(m.root, "state")
-	switch stateType {
-	case StateCharacter:
-		return filepath.Join(stateDir, "characters"), nil
-	case StateLocation:
-		return filepath.Join(stateDir, "locations"), nil
-	case StateCustom:
+	if stateType == StateCustom {
 		if category == "" {
 			return "", nil
 		}
@@ -404,9 +364,11 @@ func (m *Manager) entryDir(stateType StateType, category string) (string, error)
 			return "", err
 		}
 		return filepath.Join(stateDir, category), nil
-	default:
-		return "", nil
 	}
+	if c, ok := CategoryFor(stateType); ok && c.Dir {
+		return filepath.Join(stateDir, c.Path), nil
+	}
+	return "", nil
 }
 
 // entryTemplate returns the default content for a new entry; the real name is
@@ -430,7 +392,7 @@ func entryTemplate(name string, stateType StateType) string {
 // category. It is a pure lookup over the last scan: call Refresh first to see
 // files changed on disk. A path is never built from name.
 func (m *Manager) FindEntry(stateType StateType, category, name string) *StateFile {
-	if stateType != StateCharacter && stateType != StateLocation && stateType != StateCustom {
+	if !HoldsEntries(stateType) {
 		return nil
 	}
 	display, err := cleanDisplayName(name)
@@ -457,21 +419,31 @@ func (m *Manager) EntryExists(stateType StateType, category, name string) bool {
 	return m.FindEntry(stateType, category, name) != nil
 }
 
-// CreateStateFileInCategory creates a new state file in a specific category
+// CreateStateFileInCategory is CreateStateFileWithBody with no body. It
+// remains only for its last caller in internal/app/prompts.go, which should
+// call CreateStateFileWithBody(name, stateType, category, "") instead; then
+// this wrapper can go.
 func (m *Manager) CreateStateFileInCategory(name string, stateType StateType, category string) (string, error) {
 	return m.CreateStateFileWithBody(name, stateType, category, "")
 }
 
 // CreateStateFileWithBody rescans, then creates a new state file, appending an
 // optional prose body (e.g. an extracted summary) after the template. It
-// refuses to overwrite an existing entry (os.ErrExist).
+// refuses to overwrite an existing entry (os.ErrExist), and refuses to create
+// anything when the rescan fails, since a duplicate check against a failed
+// scan proves nothing. A failed rescan after the write returns the new path
+// together with the error: the entry exists, but the list may be stale.
 func (m *Manager) CreateStateFileWithBody(name string, stateType StateType, category, body string) (string, error) {
-	_ = m.Refresh()
+	if err := m.Refresh(); err != nil {
+		return "", fmt.Errorf("cannot scan state/: %w", err)
+	}
 	path, err := m.CreateStateFileFromScan(name, stateType, category, body)
 	if err != nil || path == "" {
 		return path, err
 	}
-	_ = m.Refresh()
+	if err := m.Refresh(); err != nil {
+		return path, fmt.Errorf("created %s but could not rescan state/: %w", filepath.Base(path), err)
+	}
 	return path, nil
 }
 
@@ -479,6 +451,11 @@ func (m *Manager) CreateStateFileWithBody(name string, stateType StateType, cate
 // in-memory scan, for batches that Refresh once up front. The new entry is
 // recorded in memory so later creates in the batch see it; it does not rescan.
 func (m *Manager) CreateStateFileFromScan(name string, stateType StateType, category, body string) (string, error) {
+	if m.rootErr != nil {
+		// With no project root every path below would be relative to the
+		// process's working directory.
+		return "", m.rootErr
+	}
 	display, err := cleanDisplayName(name)
 	if err != nil {
 		return "", err
@@ -507,17 +484,17 @@ func (m *Manager) CreateStateFileFromScan(name string, stateType StateType, cate
 	if err != nil {
 		return "", err
 	}
+	if path, err = m.ResolvePath(path, true); err != nil {
+		return "", err
+	}
 	if err := fsutil.WriteFileUnderRoot(m.root, path, []byte(content), 0644, false); err != nil {
 		return "", err
 	}
 
 	var cat string
-	switch stateType {
-	case StateCharacter:
-		cat = "characters"
-	case StateLocation:
-		cat = "locations"
-	default:
+	if c, ok := CategoryFor(stateType); ok {
+		cat = c.Path
+	} else {
 		cat, _ = fsutil.SanitizeName(category)
 	}
 	stem := strings.TrimSuffix(filepath.Base(path), ".md")
@@ -590,17 +567,18 @@ func (m *Manager) CreateCategory(name string) error {
 
 // AppendToFile appends text to a state file (e.g., timeline.md)
 func (m *Manager) AppendToFile(filename, text string) error {
-	stateDir := filepath.Join(m.root, "state")
-	if err := fsutil.RejectSymlinkDir(stateDir); err != nil {
-		return err
+	if m.rootErr != nil {
+		return m.rootErr
 	}
-	path, err := plainStateFilePath(stateDir, filename)
+	path, err := plainStateFilePath(filepath.Join(m.root, "state"), filename)
 	if err != nil {
 		return err
 	}
-
-	// Read existing content (contained in state/, symlinks rejected)
-	existing, err := fsutil.ReadFileUnderRoot(stateDir, path)
+	// Contained in state/, with state/ itself and every component checked.
+	if path, err = ResolvePath(m.root, path, false); err != nil {
+		return err
+	}
+	existing, err := fsutil.ReadFileUnderRoot(m.root, path)
 	if err != nil {
 		return err
 	}
@@ -612,7 +590,36 @@ func (m *Manager) AppendToFile(filename, text string) error {
 	}
 	newContent += "\n" + text + "\n"
 
-	return fsutil.WriteFileUnderRoot(stateDir, path, []byte(newContent), 0644, false)
+	return fsutil.WriteFileUnderRoot(m.root, path, []byte(newContent), 0644, false)
+}
+
+// ResolvePath validates a path that must name something strictly inside
+// <projectRoot>/state: no component from the project root down (state/
+// included) may be a symlink, the path may not leave state/, and state/ itself
+// is refused. allowMissing permits a path that does not exist yet. It returns
+// the contained absolute path. Every write to a state document should resolve
+// its target here rather than pass state/ to fsutil.ContainedPath as a root.
+func ResolvePath(projectRoot, path string, allowMissing bool) (string, error) {
+	got, err := fsutil.ContainedUnder(projectRoot, "state", path, allowMissing)
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	if got == filepath.Join(root, "state") {
+		return "", fmt.Errorf("%w: refusing the state directory itself", fsutil.ErrUnsafePath)
+	}
+	return got, nil
+}
+
+// ResolvePath is the package-level ResolvePath for this manager's project.
+func (m *Manager) ResolvePath(path string, allowMissing bool) (string, error) {
+	if m.rootErr != nil {
+		return "", m.rootErr
+	}
+	return ResolvePath(m.root, path, allowMissing)
 }
 
 // plainStateFilePath validates that filename is a single plain path component

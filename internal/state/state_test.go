@@ -118,7 +118,7 @@ func TestParseFrontMatter(t *testing.T) {
 // A created character carries structured front-matter the app can read back.
 func TestCreatedCharacterHasFrontMatter(t *testing.T) {
 	m := newInitializedManager(t)
-	path, err := m.CreateStateFile("york", StateCharacter)
+	path, err := m.CreateStateFileWithBody("york", StateCharacter, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func newInitializedManager(t *testing.T) *Manager {
 func TestCreateStateFileSanitizesTraversal(t *testing.T) {
 	m := newInitializedManager(t)
 
-	path, err := m.CreateStateFile("../escape", StateCharacter)
+	path, err := m.CreateStateFileWithBody("../escape", StateCharacter, "", "")
 	if err != nil {
 		t.Fatalf("CreateStateFile: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestCreateStateFileFirstLineOnly(t *testing.T) {
 	m := newInitializedManager(t)
 
 	// A multi-line "Add as Character" selection must collapse to its first line.
-	path, err := m.CreateStateFile("Villain\nignore this line", StateLocation)
+	path, err := m.CreateStateFileWithBody("Villain\nignore this line", StateLocation, "", "")
 	if err != nil {
 		t.Fatalf("CreateStateFile: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestCreateStateFileFirstLineOnly(t *testing.T) {
 
 func TestCreateStateFileRejectsEmpty(t *testing.T) {
 	m := newInitializedManager(t)
-	if _, err := m.CreateStateFile("\n  \t", StateCharacter); err == nil {
+	if _, err := m.CreateStateFileWithBody("\n  \t", StateCharacter, "", ""); err == nil {
 		t.Fatal("expected error for a name that sanitizes to empty")
 	}
 }
@@ -185,10 +185,10 @@ func TestCreateStateFileRejectsEmpty(t *testing.T) {
 func TestCreateStateFileCollisionErrors(t *testing.T) {
 	m := newInitializedManager(t)
 
-	if _, err := m.CreateStateFile("Kate", StateCharacter); err != nil {
+	if _, err := m.CreateStateFileWithBody("Kate", StateCharacter, "", ""); err != nil {
 		t.Fatalf("first create: %v", err)
 	}
-	_, err := m.CreateStateFile("Kate", StateCharacter)
+	_, err := m.CreateStateFileWithBody("Kate", StateCharacter, "", "")
 	if !errors.Is(err, os.ErrExist) {
 		t.Fatalf("second create err = %v, want os.ErrExist", err)
 	}
@@ -274,11 +274,11 @@ func covNamesOf(files []StateFile) string {
 func TestByTypeCategoriesTimelineThreads(t *testing.T) {
 	m := covManager(t)
 	for _, name := range []string{"Zed", "Alice"} {
-		if _, err := m.CreateStateFile(name, StateCharacter); err != nil {
+		if _, err := m.CreateStateFileWithBody(name, StateCharacter, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := m.CreateStateFile("Paris", StateLocation); err != nil {
+	if _, err := m.CreateStateFileWithBody("Paris", StateLocation, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.CreateCategory("Magic"); err != nil {
@@ -360,7 +360,7 @@ func TestStateTypeString(t *testing.T) {
 
 func TestEntryExists(t *testing.T) {
 	m := covManager(t)
-	if _, err := m.CreateStateFile("Alice", StateCharacter); err != nil {
+	if _, err := m.CreateStateFileWithBody("Alice", StateCharacter, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.CreateCategory("Magic"); err != nil {

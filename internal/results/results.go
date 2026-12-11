@@ -76,11 +76,30 @@ type Model struct {
 	earlierRevision bool
 	streamTail      string
 	streamTailFrom  int
+
+	styles theme.Styles
+	// diff is the aligned diff of the shown result, computed once per Show. meta
+	// parallels lines for diff results and says how each row is coloured.
+	diff []diffRow
+	meta []rowMeta
 }
 
-// New creates a new results pane
+// rowMeta describes how one displayed diff row is coloured. In side-by-side mode
+// the two columns carry their own kind and text.
+type rowMeta struct {
+	kind, rightKind rowKind
+	sideBySide      bool
+	left, right     string
+}
+
+// New creates a new results pane with the default theme.
 func New() Model {
-	return Model{}
+	return NewWithStyles(theme.NewStyles(theme.Default()))
+}
+
+// NewWithStyles creates a results pane that renders with the given theme.
+func NewWithStyles(styles theme.Styles) Model {
+	return Model{styles: styles}
 }
 
 // SetSize sets the content dimensions (inside border). A width change rewraps
@@ -94,7 +113,7 @@ func (m *Model) SetSize(width, height int) {
 	if widthChanged && m.visible {
 		m.buildLines()
 		if m.scrollPos > 0 {
-			if maxScroll := len(m.lines) - m.height; m.scrollPos > maxScroll {
+			if maxScroll := len(m.lines) - m.bodyHeight(); m.scrollPos > maxScroll {
 				m.scrollPos = maxScroll
 			}
 			if m.scrollPos < 0 {
@@ -103,6 +122,10 @@ func (m *Model) SetSize(width, height int) {
 		}
 	}
 }
+
+// bodyHeight is the number of scrollable rows: the pane height less the header
+// and footer rows View draws around them.
+func (m Model) bodyHeight() int { return max(0, m.height-2) }
 
 // wrap soft-wraps each logical line to the pane's content width, flattening the
 // result. Width 0 (not yet laid out) passes lines through unwrapped; View still
@@ -136,6 +159,10 @@ func (m *Model) ShowAction(result command.Result, actionID uint64, operation com
 	// Any replacement of the content ends a stream: the tail bookkeeping
 	// describes lines that no longer exist.
 	m.streamTail, m.streamTailFrom = "", 0
+	m.diff = nil
+	if result.Type == command.ResultDiff {
+		m.diff = diffRows(result.OriginalText, result.ProposedText)
+	}
 	m.buildLines()
 
 	// A search list with targets is navigable: land the selection on the first
@@ -169,8 +196,8 @@ func (m *Model) followSelection() {
 	}
 	if m.selIdx < m.scrollPos {
 		m.scrollPos = m.selIdx
-	} else if m.height > 0 && m.selIdx >= m.scrollPos+m.height {
-		m.scrollPos = m.selIdx - m.height + 1
+	} else if m.bodyHeight() > 0 && m.selIdx >= m.scrollPos+m.bodyHeight() {
+		m.scrollPos = m.selIdx - m.bodyHeight() + 1
 	}
 }
 
@@ -194,7 +221,7 @@ func (m *Model) StreamText(content string) {
 	m.streaming = true
 	m.buildLines()
 	m.syncStreamTail()
-	maxScroll := len(m.lines) - m.height
+	maxScroll := len(m.lines) - m.bodyHeight()
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
@@ -224,14 +251,14 @@ func (m *Model) AppendStreamText(delta string) {
 	m.lines = append(m.lines, m.wrap([]string{m.streamTail})...)
 	m.visible, m.streaming = true, true
 	if wasBottom {
-		m.scrollPos = max(0, len(m.lines)-m.height)
+		m.scrollPos = max(0, len(m.lines)-m.bodyHeight())
 	} else {
 		m.newOutput = true
 	}
 }
 
 func (m Model) atBottom() bool {
-	maxScroll := max(0, len(m.lines)-m.height)
+	maxScroll := max(0, len(m.lines)-m.bodyHeight())
 	return m.scrollPos >= maxScroll
 }
 
@@ -277,7 +304,7 @@ func (m *Model) MarkEarlierRevision() {
 	m.earlierRevision = true
 	m.buildLines()
 	if m.streaming && wasBottom {
-		m.scrollPos = max(0, len(m.lines)-m.height)
+		m.scrollPos = max(0, len(m.lines)-m.bodyHeight())
 	}
 }
 
@@ -296,6 +323,7 @@ func (m *Model) Hide() {
 	m.actionID = 0
 	m.operation = command.Operation{}
 	m.lines = nil
+	m.diff, m.meta = nil, nil
 	m.displayTargets = nil
 	m.selectable = false
 	m.selIdx = -1
@@ -350,6 +378,13 @@ func (m *Model) buildLines() {
 	if m.earlierRevision {
 		note := m.wrap([]string{EarlierRevisionNote})
 		m.lines = append(append(note, ""), m.lines...)
+		if m.meta != nil {
+			noteMeta := make([]rowMeta, len(note)+1)
+			for i := range note {
+				noteMeta[i].kind = rowHeader
+			}
+			m.meta = append(noteMeta, m.meta...)
+		}
 	}
 	if m.streaming {
 		m.syncStreamTail()
@@ -357,7 +392,7 @@ func (m *Model) buildLines() {
 }
 
 func (m *Model) buildLinesRaw() {
-	m.lines = nil
+	m.lines, m.meta = nil, nil
 
 	switch m.result.Type {
 	case command.ResultText:
@@ -398,8 +433,7 @@ func (m *Model) buildLinesRaw() {
 		m.lines = append([]string{"Error:"}, m.wrap(strings.Split(m.result.Content, "\n"))...)
 
 	case command.ResultDiff:
-		// Build diff display
-		m.lines = m.buildDiffLines()
+		m.buildDiffLines()
 
 	case command.ResultVoiceGuide:
 		m.lines = m.buildVoiceGuideLines()
@@ -422,43 +456,79 @@ func (m *Model) buildVoiceGuideLines() []string {
 	return lines
 }
 
-func (m *Model) buildDiffLines() []string {
+// buildDiffLines lays the aligned diff rows out for the current width, filling
+// lines and meta together. Every wrapped row keeps the kind of the row it came from.
+func (m *Model) buildDiffLines() {
+	emit := func(text string, meta rowMeta) {
+		m.lines = append(m.lines, text)
+		m.meta = append(m.meta, meta)
+	}
 	if m.width < 72 {
-		var out []string
-		for _, line := range unifiedDiff(m.result.DiffLabel, m.result.OriginalText, m.result.ProposedText) {
-			if strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "- ") {
-				out = append(out, m.wrapDiff(line[:2], line[2:])...)
-			} else {
-				out = append(out, m.wrap([]string{line})...)
+		label := m.result.DiffLabel
+		if label == "" {
+			label = "selection"
+		}
+		for _, line := range m.wrap([]string{"@@ " + label + " @@"}) {
+			emit(line, rowMeta{kind: rowHeader})
+		}
+		for _, r := range m.diff {
+			switch {
+			case r.hasLeft && r.hasRight && r.leftKind == rowContext:
+				for _, line := range m.wrap([]string{"  " + r.left}) {
+					emit(line, rowMeta{})
+				}
+			default:
+				if r.hasLeft {
+					for _, line := range m.wrapDiff("- ", r.left) {
+						emit(line, rowMeta{kind: rowRemoved})
+					}
+				}
+				if r.hasRight {
+					for _, line := range m.wrapDiff("+ ", r.right) {
+						emit(line, rowMeta{kind: rowAdded})
+					}
+				}
 			}
 		}
-		return out
+		return
 	}
-	left, right := markedWords(m.result.OriginalText, m.result.ProposedText)
 	half := (m.width - 3) / 2
-	l := theme.Wrap("- "+left, half)
-	r := theme.Wrap("+ "+right, half)
-	n := len(l)
-	if len(r) > n {
-		n = len(r)
-	}
-	out := []string{"ORIGINAL | PROPOSED"}
-	for i := 0; i < n; i++ {
-		var a, b string
-		if i < len(l) {
-			a = l[i]
+	emit("ORIGINAL | PROPOSED", rowMeta{kind: rowHeader})
+	for _, r := range m.diff {
+		var l, rr []string
+		if r.hasLeft {
+			l = theme.Wrap(marker(r.leftKind)+theme.Sanitize(r.left), half)
 		}
-		if i < len(r) {
-			b = r[i]
+		if r.hasRight {
+			rr = theme.Wrap(marker(r.rightKind)+theme.Sanitize(r.right), half)
 		}
-		out = append(out, theme.Truncate(a, half)+strings.Repeat(" ", max(0, half-lipgloss.Width(a)))+" | "+b)
+		for i := 0; i < max(len(l), len(rr)); i++ {
+			var a, b string
+			if i < len(l) {
+				a = theme.Truncate(l[i], half)
+			}
+			if i < len(rr) {
+				b = rr[i]
+			}
+			emit(a+strings.Repeat(" ", max(0, half-lipgloss.Width(a)))+" | "+b,
+				rowMeta{kind: r.leftKind, rightKind: r.rightKind, sideBySide: true, left: a, right: b})
+		}
 	}
-	return out
+}
+
+// marker is the two-cell prefix of a side-by-side cell.
+func marker(k rowKind) string {
+	switch k {
+	case rowRemoved:
+		return "- "
+	case rowAdded:
+		return "+ "
+	}
+	return "  "
 }
 
 // wrapDiff wraps one diff line to the pane width and re-applies the +/- marker to
-// every wrapped segment, so continuation lines stay within the pane AND keep the
-// prefix that View colors on (removed = red, added = green).
+// every wrapped segment, so continuation lines stay within the pane.
 func (m *Model) wrapDiff(marker, line string) []string {
 	line = theme.Sanitize(line)
 	contentWidth := m.width - len(marker)
@@ -552,7 +622,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 				m.followSelection()
 				return m, nil
 			}
-			maxScroll := len(m.lines) - m.height
+			maxScroll := len(m.lines) - m.bodyHeight()
 			if maxScroll < 0 {
 				maxScroll = 0
 			}
@@ -577,7 +647,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.scrollPos = 0
 
 		case "G":
-			maxScroll := len(m.lines) - m.height
+			maxScroll := len(m.lines) - m.bodyHeight()
 			if maxScroll < 0 {
 				maxScroll = 0
 			}
@@ -598,7 +668,7 @@ func (m Model) View() string {
 	}
 
 	contentWidth := m.width
-	contentHeight := m.height - 2
+	contentHeight := m.bodyHeight()
 	if contentHeight < 0 {
 		contentHeight = 0
 	}
@@ -612,43 +682,76 @@ func (m Model) View() string {
 	rendered := make([]string, 0, contentHeight)
 	for i := m.scrollPos; i < endIdx; i++ {
 		line := m.lines[i]
-
-		// Truncate long lines (rune- and display-width-aware)
-		line = theme.Truncate(line, contentWidth)
-
-		style := lipgloss.NewStyle().Background(theme.BgPanel).Foreground(theme.Text)
+		st := m.styles
+		base := lipgloss.NewStyle().Background(st.BgPanel).Foreground(st.Text)
+		style := base
 
 		// Highlight the selected line in a navigable search list.
 		if m.selectable && i == m.selIdx {
-			style = style.Background(theme.Primary).Foreground(theme.Text).Bold(true)
+			style = style.Background(st.Primary).Foreground(st.Text).Bold(true)
 		}
 
 		// Style based on result type
 		switch m.result.Type {
 		case command.ResultError:
-			style = style.Foreground(theme.DiffRemov)
+			style = style.Foreground(st.DiffRemov)
 		case command.ResultDiff:
-			// Diff coloring
-			if strings.HasPrefix(line, "- ") {
-				style = style.Foreground(theme.DiffRemov) // removed
-			} else if strings.HasPrefix(line, "+ ") {
-				style = style.Foreground(theme.DiffAdded) // added
-			} else if strings.HasPrefix(line, "──") || strings.HasPrefix(line, "[") {
-				style = style.Foreground(theme.TextDim)
+			meta := m.metaAt(i)
+			if meta.sideBySide {
+				half := (m.width - 3) / 2
+				left := base.Foreground(m.kindColor(meta.kind)).Render(padLine(theme.Truncate(meta.left, half), half))
+				sep := base.Foreground(st.TextDim).Render(" | ")
+				right := theme.Truncate(meta.right, max(0, contentWidth-half-3))
+				right = base.Foreground(m.kindColor(meta.rightKind)).Render(padLine(right, contentWidth-half-3))
+				rendered = append(rendered, left+sep+right)
+				continue
 			}
+			style = style.Foreground(m.kindColor(meta.kind))
 		}
 
+		// Truncate long lines (rune- and display-width-aware)
+		line = theme.Truncate(line, contentWidth)
 		rendered = append(rendered, style.Render(padLine(line, contentWidth)))
 	}
-	blank := lipgloss.NewStyle().Background(theme.BgPanel).Render(strings.Repeat(" ", contentWidth))
+	blank := lipgloss.NewStyle().Background(m.styles.BgPanel).Render(strings.Repeat(" ", contentWidth))
 	for len(rendered) < contentHeight {
 		rendered = append(rendered, blank)
 	}
 
+	// The header and footer are chrome: never return more rows than the height.
+	switch {
+	case m.height < 1:
+		return ""
+	case m.height == 1:
+		return m.headerLine()
+	case m.height == 2:
+		return lipgloss.JoinVertical(lipgloss.Left, m.headerLine(), m.footerLine())
+	}
 	header := m.headerLine()
 	footer := m.footerLine()
 	body := lipgloss.JoinVertical(lipgloss.Left, rendered...)
 	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
+// metaAt returns the colouring of displayed row i; rows without diff metadata
+// are plain context.
+func (m Model) metaAt(i int) rowMeta {
+	if i >= 0 && i < len(m.meta) {
+		return m.meta[i]
+	}
+	return rowMeta{}
+}
+
+func (m Model) kindColor(k rowKind) lipgloss.Color {
+	switch k {
+	case rowRemoved:
+		return m.styles.DiffRemov
+	case rowAdded:
+		return m.styles.DiffAdded
+	case rowHeader:
+		return m.styles.TextDim
+	}
+	return m.styles.Text
 }
 
 func padLine(line string, width int) string {
@@ -668,7 +771,7 @@ func (m Model) headerLine() string {
 	meta := strings.TrimSpace(m.operation.Provider + "/" + m.operation.Model)
 	line := fmt.Sprintf("> %s | %s | %s | %s", typeName, source, meta, state)
 	line = theme.Truncate(line, m.width)
-	return lipgloss.NewStyle().Background(theme.BgPanel).Foreground(theme.Text).Bold(true).Render(padLine(line, m.width))
+	return lipgloss.NewStyle().Background(m.styles.BgPanel).Foreground(m.styles.Text).Bold(true).Render(padLine(line, m.width))
 }
 func (m Model) footerLine() string {
 	actions := "j/k scroll  Esc close"
@@ -687,11 +790,11 @@ func (m Model) footerLine() string {
 	if m.newOutput {
 		actions = "NEW OUTPUT - G follow  " + actions
 	}
-	end := m.scrollPos + max(0, m.height-2)
+	end := m.scrollPos + m.bodyHeight()
 	if end > len(m.lines) {
 		end = len(m.lines)
 	}
 	line := fmt.Sprintf("%s | %d-%d/%d", actions, min(m.scrollPos+1, max(1, len(m.lines))), end, len(m.lines))
 	line = theme.Truncate(line, m.width)
-	return lipgloss.NewStyle().Background(theme.BgPanel).Foreground(theme.TextDim).Render(padLine(line, m.width))
+	return lipgloss.NewStyle().Background(m.styles.BgPanel).Foreground(m.styles.TextDim).Render(padLine(line, m.width))
 }

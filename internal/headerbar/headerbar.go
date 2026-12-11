@@ -15,13 +15,18 @@ type Model struct {
 	Operation string
 	// Alert is persistent attention text (for example an unresolved recovery
 	// offer). It leads the bar so truncation keeps it.
-	Alert string
+	Alert  string
+	styles theme.Styles
 }
 
+// New builds a header bar with the default dark theme.
 func New() Model {
-	return Model{
-		Title: "marginctl",
-	}
+	return NewWithStyles(theme.NewStyles(theme.Default()))
+}
+
+// NewWithStyles builds a header bar that draws with styles.
+func NewWithStyles(styles theme.Styles) Model {
+	return Model{Title: "marginctl", styles: styles}
 }
 
 func (m *Model) SetWidth(width int) {
@@ -34,8 +39,8 @@ func (m Model) View() string {
 	}
 
 	style := lipgloss.NewStyle().
-		Background(theme.BgPanel).
-		Foreground(theme.Text).
+		Background(m.styles.BgPanel).
+		Foreground(m.styles.Text).
 		Bold(true).
 		Width(m.width).
 		Align(lipgloss.Center)

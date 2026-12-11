@@ -345,7 +345,7 @@ func saveLLMMetadata(provider, apiKey string) (SaveResult, error) {
 	if exists && len(edits) == 0 {
 		// Nothing to change; rewrite the same bytes so permissions are still
 		// tightened to 0600.
-		if err := fsutil.WriteFilePrivate(path, original); err != nil {
+		if err := fsutil.WriteUserFilePrivate(path, original); err != nil {
 			return SaveResult{}, err
 		}
 		return res, nil
@@ -356,7 +356,7 @@ func saveLLMMetadata(provider, apiKey string) (SaveResult, error) {
 		err = verifyEdited(edited, want)
 	}
 	if err == nil {
-		if werr := fsutil.WriteFilePrivate(path, []byte(edited)); werr != nil {
+		if werr := fsutil.WriteUserFilePrivate(path, []byte(edited)); werr != nil {
 			return SaveResult{}, werr
 		}
 		return res, nil
@@ -376,7 +376,7 @@ func saveLLMMetadata(provider, apiKey string) (SaveResult, error) {
 	if err := toml.NewEncoder(&buf).Encode(want); err != nil {
 		return SaveResult{}, err
 	}
-	if err := fsutil.WriteFilePrivate(path, buf.Bytes()); err != nil {
+	if err := fsutil.WriteUserFilePrivate(path, buf.Bytes()); err != nil {
 		return SaveResult{}, err
 	}
 	return res, nil

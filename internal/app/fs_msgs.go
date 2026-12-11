@@ -32,7 +32,7 @@ func (m *Model) handleFSResult(msg fsResultMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		m.applyLoadedFile(msg.value.(loadResult))
-		m.projectnav.SetCurrentFile(m.project.CurrentFile)
+		m.markCurrentChapter(m.project.CurrentFile)
 		m.statenav.SetCurrentFile(m.project.CurrentFile)
 		m.leftPaneMode, m.focus = PaneModeOutline, FocusEditor
 		m.editor.Focus()

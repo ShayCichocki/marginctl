@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	"github.com/ShayCichocki/marginctl/internal/notification"
 )
 
 const autosaveInterval = 2 * time.Second
@@ -225,14 +226,39 @@ func (m *Model) offeredSwapForCurrent() string {
 	return ""
 }
 
+// removeFile is os.Remove; tests replace it to make a removal fail.
+var removeFile = os.Remove
+
+// removeObsolete deletes a swap or notes file that is no longer wanted. A file
+// that is already gone is fine. Any other failure is pushed as a persistent
+// error notification, which outranks the "Saved" notice that usually follows,
+// because the file comes back: a stale swap is offered for recovery again, and
+// stale notes reload with their chapter. consequence says which.
+func (m *Model) removeObsolete(path, consequence string) {
+	err := removeFile(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	m.notifications.Push(notification.Notification{
+		Severity:    notification.Error,
+		Summary:     fmt.Sprintf("Could not remove %s; %s", filepath.Base(path), consequence),
+		Details:     err.Error(),
+		Operation:   "remove " + filepath.Base(path),
+		Persistence: notification.UntilAcknowledged,
+	})
+}
+
+// swapLeftBehind is removeObsolete's consequence for a swap file.
+const swapLeftBehind = "it may be offered for recovery again (:notifications)"
+
 // finishSwapsAfterSave deletes the swaps a save has made obsolete and rescans
 // for the buffer's current identity, which after a save-as is the new path.
 func (m *Model) finishSwapsAfterSave(oldLive, offered string) {
 	if oldLive != "" {
-		_ = os.Remove(oldLive)
+		m.removeObsolete(oldLive, swapLeftBehind)
 	}
 	if offered != "" && offered != oldLive {
-		_ = os.Remove(offered)
+		m.removeObsolete(offered, swapLeftBehind)
 	}
 	m.lastSwapContent, m.lastSwapWritten = "", false
 	m.rescanRecovery()
@@ -243,7 +269,7 @@ func (m *Model) finishSwapsAfterSave(oldLive, offered string) {
 func (m *Model) removeLiveSwap() {
 	live := m.liveSwapPath()
 	if live != "" && live != m.recovery.swapPath {
-		_ = os.Remove(live)
+		m.removeObsolete(live, swapLeftBehind)
 	}
 	m.lastSwapContent, m.lastSwapWritten = "", false
 }
@@ -368,6 +394,29 @@ func (m *Model) recoverSwap() tea.Cmd {
 		m.setErrorNotice("Recovery already applied — :w to save or :discard to delete")
 		return nil
 	}
+	// The file on disk is the baseline the recovered text is compared with.
+	// A file that is gone compares as empty; one that cannot be read refuses
+	// the recovery rather than pretend the file is empty.
+	// Read it the way the buffer was loaded: contained in the project when
+	// the buffer belongs to one, from its own path for a loose buffer, which
+	// may have been saved anywhere.
+	orig := ""
+	if m.project.CurrentFile != "" {
+		var content string
+		var err error
+		if m.project.IsProject {
+			content, err = m.project.ReadFile(m.project.CurrentFile)
+		} else {
+			var res loadResult
+			res, err = m.persistence.load(m.project.CurrentFile)
+			content = res.content
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.setErrorNotice("Recovery refused: could not read " + filepath.Base(m.project.CurrentFile) + ": " + err.Error())
+			return nil
+		}
+		orig = content
+	}
 	retained := false
 	if m.editor.Dirty {
 		// Applying the offer replaces the buffer, and the live swap would be
@@ -388,10 +437,6 @@ func (m *Model) recoverSwap() tea.Cmd {
 		m.recovery.live = next
 		m.lastSwapContent, m.lastSwapWritten = "", false
 		retained = true
-	}
-	orig, _ := m.project.ReadFile(m.project.CurrentFile)
-	if m.project.CurrentFile == "" {
-		orig = ""
 	}
 	m.editor.SetRecoveredContent(m.recovery.content, orig)
 	m.parseOutlineNow(m.editor.Content())
@@ -417,7 +462,7 @@ func (m *Model) discardRecovery() tea.Cmd {
 	}
 	// Only the offered generation goes. The live swap holds this session's own
 	// edits and stays until a save or quit.
-	if err := os.Remove(m.recovery.swapPath); err != nil && !os.IsNotExist(err) {
+	if err := removeFile(m.recovery.swapPath); err != nil && !os.IsNotExist(err) {
 		m.err = err
 		return nil
 	}

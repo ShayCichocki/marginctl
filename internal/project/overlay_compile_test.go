@@ -29,7 +29,7 @@ func TestCompileToFileWithOverlayAndIsChapter(t *testing.T) {
 	if !p.IsChapter(c1) || p.IsChapter("") || p.IsChapter(filepath.Join(root, "other.md")) {
 		t.Fatal("IsChapter misclassified paths")
 	}
-	if _, err := p.CompileToFile(); err != nil {
+	if _, err := p.CompileToFileWithOverlay("", "", false); err != nil {
 		t.Fatal(err)
 	}
 	out, err := p.CompileToFileWithOverlay(c1, "unsaved prose\n", false)
