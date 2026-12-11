@@ -34,7 +34,7 @@ func (m *Model) saveNotes() {
 	}
 	notes := m.editor.Notes()
 	if len(notes) == 0 {
-		_ = os.Remove(path)
+		m.removeObsolete(path, "its old notes will come back when the file is reopened (:notifications)")
 		return
 	}
 	data, err := json.MarshalIndent(notes, "", "  ")
