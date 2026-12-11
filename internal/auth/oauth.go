@@ -173,17 +173,6 @@ func (c *OAuthClient) postTokenForm(ctx context.Context, form url.Values, action
 	return decodeTokenResponse(resp, action, sent)
 }
 
-// removeSecrets replaces each non-trivial secret's occurrences in s with
-// RedactionMarker.
-func removeSecrets(s string, secrets []string) string {
-	for _, secret := range secrets {
-		if len(strings.TrimSpace(secret)) >= 6 {
-			s = strings.ReplaceAll(s, secret, RedactionMarker)
-		}
-	}
-	return s
-}
-
 func (c *OAuthClient) codeExchangeForm(exchange CodeExchange) url.Values {
 	return url.Values{
 		"grant_type":    {"authorization_code"},
@@ -251,14 +240,14 @@ func (c *OAuthClient) endpointString(path string) string {
 }
 
 func sanitizeOAuthErrorText(s string) string {
-	s = RedactSecrets(s)
+	s = redactOAuthText(s)
 	var parsed struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if json.Unmarshal([]byte(s), &parsed) == nil && strings.TrimSpace(parsed.Error.Message) != "" {
-		s = RedactSecrets(parsed.Error.Message)
+		s = redactOAuthText(parsed.Error.Message)
 	}
 	if r := []rune(s); len(r) > 240 {
 		s = string(r[:240])

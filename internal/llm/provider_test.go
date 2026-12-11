@@ -113,6 +113,30 @@ func TestOneShotAndStreamRequestsShareOneBuilder(t *testing.T) {
 	}
 }
 
+// A provider's error code is the word that explains the failure; the LLM error
+// path must keep it while still redacting tokens in the same body.
+func TestProviderErrorCodesSurviveRedaction(t *testing.T) {
+	for _, tc := range []struct{ body, keep string }{
+		{`{"detail":{"code":"deactivated_workspace"}}`, `"code":"deactivated_workspace"`},
+		{`{"error":{"code":"usage_limit_reached","type":"x"}}`, `"code":"usage_limit_reached"`},
+		{`{"error":{"code":"invalid_api_key","access_token":"opaqueAccess123"}}`, `"code":"invalid_api_key"`},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: srv.URL})
+		_, _, err := client.Complete(context.Background(), "s", "u")
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), tc.keep) {
+			t.Errorf("body %s: err = %v, want it to keep %s", tc.body, err, tc.keep)
+		}
+		if err != nil && strings.Contains(err.Error(), "opaqueAccess123") {
+			t.Errorf("body %s: err leaked the access token: %v", tc.body, err)
+		}
+	}
+}
+
 func TestSanitizeErrorTextRedactsJWT(t *testing.T) {
 	if got := sanitizeErrorText("token " + testJWT + " expired"); strings.Contains(got, testJWT) {
 		t.Fatalf("sanitizeErrorText leaked a JWT: %q", got)
