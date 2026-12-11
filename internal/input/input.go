@@ -7,18 +7,22 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/rivo/uniseg"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
+// Model is a single-line editor. Text is edited as extended grapheme clusters
+// (the same segmentation the editor uses, via uniseg): the cursor, deletion and
+// word motions never split a cluster, and widths are display cells.
 type Model struct {
-	runes       []rune
-	cursor      int
-	offset      int
+	clusters    []string
+	cursor      int // grapheme index in 0..len(clusters)
+	offset      int // first visible grapheme index
 	width       int
 	masked      bool
 	history     []string
@@ -26,27 +30,68 @@ type Model struct {
 	draft       string
 	completions []string
 	completePos int
+	readDir     func(string) ([]os.DirEntry, error)
 }
 
-func New() Model { return Model{historyPos: -1} }
+func New() Model { return Model{historyPos: -1, readDir: os.ReadDir} }
+
+// segment splits s into extended grapheme clusters.
+func segment(s string) []string {
+	var out []string
+	state := -1
+	for rest := s; rest != ""; {
+		var c string
+		c, rest, _, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		out = append(out, c)
+	}
+	return out
+}
+
+func clusterWidth(c string) int { return uniseg.StringWidth(c) }
+
+func (m Model) widthRange(from, to int) int {
+	w := 0
+	for _, c := range m.clusters[from:to] {
+		w += m.cellWidth(c)
+	}
+	return w
+}
+
+// cellWidth is the width a cluster occupies as drawn (masked text is one cell
+// per cluster). Every cluster takes at least one cell so the caret is visible.
+func (m Model) cellWidth(c string) int {
+	if m.masked {
+		return 1
+	}
+	return max(1, clusterWidth(c))
+}
 
 func (m *Model) SetWidth(width int) {
 	m.width = width
-	if lipgloss.Width(string(m.runes)) < width {
-		m.offset = 0
-	}
 	m.keepCursorVisible()
 }
-func (m *Model) SetMasked(masked bool) { m.masked = masked }
-func (m Model) Value() string          { return string(m.runes) }
-func (m Model) Cursor() int            { return m.cursor }
+func (m *Model) SetMasked(masked bool) { m.masked = masked; m.keepCursorVisible() }
+func (m Model) Value() string          { return strings.Join(m.clusters, "") }
+
+// Cursor is the caret position as a grapheme-cluster index (0..Len).
+func (m Model) Cursor() int { return m.cursor }
+
 func (m *Model) SetValue(value string) {
-	m.runes = clean([]rune(value))
-	m.cursor = len(m.runes)
+	m.clusters = segment(cleanString(value))
+	m.cursor = len(m.clusters)
 	m.offset = 0
 	m.resetCompletion()
+	m.keepCursorVisible()
 }
 func (m *Model) Reset() { m.SetValue(""); m.historyPos = -1; m.draft = "" }
+
+// SetReadDir replaces the directory reader used by CompletePath (nil restores os.ReadDir).
+func (m *Model) SetReadDir(fn func(string) ([]os.DirEntry, error)) {
+	if fn == nil {
+		fn = os.ReadDir
+	}
+	m.readDir = fn
+}
 
 func (m *Model) SetHistory(history []string) {
 	m.history = append([]string(nil), history...)
@@ -61,14 +106,36 @@ func (m *Model) CommitHistory() {
 }
 func (m Model) History() []string { return append([]string(nil), m.history...) }
 
-func clean(rs []rune) []rune {
-	out := make([]rune, 0, len(rs))
-	for _, r := range rs {
-		if r != '\r' && r != '\n' && !unicode.IsControl(r) {
-			out = append(out, r)
+func cleanString(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || unicode.IsControl(r) {
+			return -1
 		}
+		return r
+	}, s)
+}
+
+func (m *Model) insert(s string) {
+	before := strings.Join(m.clusters[:m.cursor], "") + s
+	all := before + strings.Join(m.clusters[m.cursor:], "")
+	m.clusters = segment(all)
+	// Cursor lands after the cluster containing the end of the inserted text.
+	pos, n := 0, 0
+	for n < len(m.clusters) && pos < len(before) {
+		pos += len(m.clusters[n])
+		n++
 	}
-	return out
+	m.cursor = n
+}
+
+func (m *Model) deleteRange(from, to int) {
+	m.clusters = append(m.clusters[:from:from], m.clusters[to:]...)
+	m.cursor = from
+}
+
+func isSpaceCluster(c string) bool {
+	r, _ := utf8.DecodeRuneInString(c)
+	return unicode.IsSpace(r)
 }
 
 func (m *Model) Update(msg tea.KeyMsg) bool {
@@ -79,35 +146,33 @@ func (m *Model) Update(msg tea.KeyMsg) bool {
 			m.cursor--
 		}
 	case "right":
-		if m.cursor < len(m.runes) {
+		if m.cursor < len(m.clusters) {
 			m.cursor++
 		}
 	case "home", "ctrl+a":
 		m.cursor = 0
 	case "end", "ctrl+e":
-		m.cursor = len(m.runes)
+		m.cursor = len(m.clusters)
 	case "backspace":
 		if m.cursor > 0 {
-			m.runes = append(m.runes[:m.cursor-1], m.runes[m.cursor:]...)
-			m.cursor--
+			m.deleteRange(m.cursor-1, m.cursor)
 			changed = true
 		}
 	case "delete", "ctrl+d":
-		if m.cursor < len(m.runes) {
-			m.runes = append(m.runes[:m.cursor], m.runes[m.cursor+1:]...)
+		if m.cursor < len(m.clusters) {
+			m.deleteRange(m.cursor, m.cursor+1)
 			changed = true
 		}
 	case "ctrl+w", "alt+backspace":
 		start := m.cursor
-		for start > 0 && unicode.IsSpace(m.runes[start-1]) {
+		for start > 0 && isSpaceCluster(m.clusters[start-1]) {
 			start--
 		}
-		for start > 0 && !unicode.IsSpace(m.runes[start-1]) {
+		for start > 0 && !isSpaceCluster(m.clusters[start-1]) {
 			start--
 		}
 		if start != m.cursor {
-			m.runes = append(m.runes[:start], m.runes[m.cursor:]...)
-			m.cursor = start
+			m.deleteRange(start, m.cursor)
 			changed = true
 		}
 	case "up":
@@ -116,15 +181,12 @@ func (m *Model) Update(msg tea.KeyMsg) bool {
 		m.historyMove(1)
 	default:
 		if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
-			rs := clean(msg.Runes)
+			text := cleanString(string(msg.Runes))
 			if msg.Type == tea.KeySpace {
-				rs = []rune{' '}
+				text = " "
 			}
-			if len(rs) > 0 {
-				m.runes = append(m.runes, make([]rune, len(rs))...)
-				copy(m.runes[m.cursor+len(rs):], m.runes[m.cursor:])
-				copy(m.runes[m.cursor:], rs)
-				m.cursor += len(rs)
+			if text != "" {
+				m.insert(text)
 				changed = true
 			}
 		}
@@ -172,9 +234,11 @@ func (m *Model) Complete(candidates []string, backward bool) bool {
 	} else {
 		m.completePos = (m.completePos + 1) % len(candidates)
 	}
-	m.SetValue(m.completions[m.completePos])
-	// SetValue resets completion, so restore the active cycle.
+	pos := m.completePos
+	m.SetValue(m.completions[pos])
+	// SetValue resets completion, so restore the active cycle and position.
 	m.completions = append([]string(nil), candidates...)
+	m.completePos = pos
 	return true
 }
 
@@ -194,7 +258,11 @@ func (m *Model) CompletePath() bool {
 	if dir == "" {
 		dir = "."
 	}
-	entries, err := os.ReadDir(dir)
+	read := m.readDir
+	if read == nil {
+		read = os.ReadDir
+	}
+	entries, err := read(dir)
 	if err != nil {
 		return false
 	}
@@ -215,39 +283,72 @@ func (m *Model) CompletePath() bool {
 	return m.Complete(matches, false)
 }
 
+func (m Model) display(c string) string {
+	if m.masked {
+		return "•"
+	}
+	return c
+}
+
+// View draws the visible window with the caret on the cluster at the cursor.
+// The result never exceeds the width in display cells.
 func (m Model) View() string {
 	if m.width <= 0 {
 		return ""
 	}
-	display := append([]rune(nil), m.runes...)
-	if m.masked {
-		for i := range display {
-			display[i] = '•'
+	start := min(m.offset, len(m.clusters))
+	var b strings.Builder
+	used := 0
+	for _, c := range m.clusters[start:min(m.cursor, len(m.clusters))] {
+		w := m.cellWidth(c)
+		if used+w > m.width {
+			return b.String()
+		}
+		b.WriteString(m.display(c))
+		used += w
+	}
+	caret, caretW := " ", 1
+	if m.cursor < len(m.clusters) {
+		caret = m.display(m.clusters[m.cursor])
+		caretW = m.cellWidth(m.clusters[m.cursor])
+	}
+	if used+caretW > m.width {
+		return b.String()
+	}
+	b.WriteString(lipgloss.NewStyle().Reverse(true).Render(caret))
+	used += caretW
+	if m.cursor < len(m.clusters) {
+		for _, c := range m.clusters[m.cursor+1:] {
+			w := m.cellWidth(c)
+			if used+w > m.width {
+				break
+			}
+			b.WriteString(m.display(c))
+			used += w
 		}
 	}
-	start := m.offset
-	if start > len(display) {
-		start = len(display)
-	}
-	left := string(display[start:m.cursor])
-	caret, right := " ", ""
-	if m.cursor < len(display) {
-		caret = string(display[m.cursor])
-		right = string(display[m.cursor+1:])
-	}
-	line := left + lipgloss.NewStyle().Reverse(true).Render(caret) + right
-	return theme.Truncate(line, m.width)
+	return b.String()
 }
 
+// keepCursorVisible scrolls so the caret cluster fits inside the width with one
+// spare column to its right.
 func (m *Model) keepCursorVisible() {
+	m.offset = min(m.offset, len(m.clusters))
 	if m.width < 2 {
 		m.offset = m.cursor
 		return
 	}
-	if m.cursor < m.offset {
-		m.offset = m.cursor
+	if m.cursor < m.offset || m.widthRange(0, len(m.clusters))+1 <= m.width {
+		m.offset = min(m.offset, m.cursor)
+		if m.widthRange(0, len(m.clusters))+1 <= m.width {
+			m.offset = 0
+		}
 	}
-	for lipgloss.Width(string(m.runes[m.offset:m.cursor])) >= m.width-1 {
+	caretW := 1
+	if m.cursor < len(m.clusters) {
+		caretW = m.cellWidth(m.clusters[m.cursor])
+	}
+	for m.offset < m.cursor && m.widthRange(m.offset, m.cursor)+caretW >= m.width {
 		m.offset++
 	}
 }
