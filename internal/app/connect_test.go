@@ -56,7 +56,7 @@ func TestConnectBrowserUsesRegisteredCodexRedirectURI(t *testing.T) {
 	// When
 	_, cmd := enterConnectCommand(m, "connect openai browser")
 	ready := runCmd[connectBrowserReadyMsg](t, cmd)
-	defer closeListener(ready.listener)
+	defer ready.flow.Close()
 
 	// Then
 	if ready.redirectURI != "http://localhost:1455/auth/callback" {
@@ -295,7 +295,7 @@ func TestConnectBrowserShowsDeviceCodeGuidance_whenRegisteredPortUnavailable(t *
 
 	// Then
 	if ready.err == nil {
-		closeListener(ready.listener)
+		ready.flow.Close()
 		t.Fatal("browser ready err = nil, want registered port unavailable")
 	}
 	if !m.noticeIsErr || !strings.Contains(m.notice, "port unavailable") || !strings.Contains(m.notice, "device code") {

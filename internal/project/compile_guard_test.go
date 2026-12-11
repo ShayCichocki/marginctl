@@ -49,11 +49,11 @@ func assertRefusal(t *testing.T, err error, want CompileRefusal) {
 
 func TestCompileFirstRunWritesManuscriptAndRecord(t *testing.T) {
 	p := compileGuardProject(t)
-	want, err := p.Compile()
+	want, err := p.CompileWithOverlay("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := p.CompileToFile()
+	path, err := p.CompileToFileWithOverlay("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestCompileFirstRunWritesManuscriptAndRecord(t *testing.T) {
 
 func TestCompileRecompilesItsOwnOutputWithoutForce(t *testing.T) {
 	p := compileGuardProject(t)
-	path, err := p.CompileToFile()
+	path, err := p.CompileToFileWithOverlay("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +92,11 @@ func TestCompileRecompilesItsOwnOutputWithoutForce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.Root, "chapters", "001_a.md"), []byte("rewritten\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want, err := p.Compile()
+	want, err := p.CompileWithOverlay("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.CompileToFile(); err != nil {
+	if _, err := p.CompileToFileWithOverlay("", "", false); err != nil {
 		t.Fatalf("recompiling unmodified output refused: %v", err)
 	}
 	if got := mustRead(t, path); got == first || got != want {
@@ -114,7 +114,7 @@ func TestCompileRefusesHandWrittenManuscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		_, err := p.CompileToFile()
+		_, err := p.CompileToFileWithOverlay("", "", false)
 		assertRefusal(t, err, CompileNotRecorded)
 		if got := mustRead(t, path); got != "MINE" {
 			t.Fatalf("run %d: manuscript = %q, want MINE", i+1, got)
@@ -144,7 +144,7 @@ func TestCompileRefusalTellsTheUserWhatToDo(t *testing.T) {
 
 func TestCompileRefusesManuscriptChangedSinceCompile(t *testing.T) {
 	p := compileGuardProject(t)
-	path, err := p.CompileToFile()
+	path, err := p.CompileToFileWithOverlay("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestCompileRefusesManuscriptChangedSinceCompile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.CompileToFile()
+	_, err = p.CompileToFileWithOverlay("", "", false)
 	assertRefusal(t, err, CompileChanged)
 	if got := mustRead(t, path); got != edited {
 		t.Fatalf("edited manuscript changed: %q", got)
@@ -210,14 +210,14 @@ func TestCompileTreatsMissingOrBadRecordAsNotOurs(t *testing.T) {
 	for name, damage := range cases {
 		t.Run(name, func(t *testing.T) {
 			p := compileGuardProject(t)
-			path, err := p.CompileToFile()
+			path, err := p.CompileToFileWithOverlay("", "", false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			before := mustRead(t, path)
 			sum := sha256.Sum256([]byte(before))
 			damage(t, p, p.compileRecordPath(), hex.EncodeToString(sum[:]))
-			_, err = p.CompileToFile()
+			_, err = p.CompileToFileWithOverlay("", "", false)
 			assertRefusal(t, err, CompileNotRecorded)
 			if got := mustRead(t, path); got != before {
 				t.Fatalf("manuscript changed to %q", got)
@@ -243,7 +243,7 @@ func TestCompileForceReplacesKeepingBak(t *testing.T) {
 	if err := os.WriteFile(path, []byte("MINE"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want, err := p.Compile()
+	want, err := p.CompileWithOverlay("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestCompileForceReplacesKeepingBak(t *testing.T) {
 	if got := p.readCompileRecord(); got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("recorded hash = %q", got)
 	}
-	if _, err := p.CompileToFile(); err != nil {
+	if _, err := p.CompileToFileWithOverlay("", "", false); err != nil {
 		t.Fatalf("compile after force refused: %v", err)
 	}
 }

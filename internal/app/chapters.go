@@ -8,6 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/project"
 	"github.com/ShayCichocki/marginctl/internal/session"
 )
@@ -64,6 +66,14 @@ func (m *Model) chapterLifecycleCommand(verb, arg string) tea.Cmd {
 			moves, err = m.project.InsertChapter(pos-1, name)
 		}
 	}
+	// A single-chapter move whose directory sync failed still moved the files
+	// (project returns the filled move with an error wrapping
+	// fsutil.ErrNotDurable). Follow it like a success, so the buffer and
+	// session never stay on a path that no longer exists, and warn.
+	var notDurable error
+	if err != nil && fsutil.Renamed(err) && move.NewPath != "" {
+		notDurable, err = err, nil
+	}
 	if err != nil {
 		m.err = err
 		return nil
@@ -94,6 +104,17 @@ func (m *Model) chapterLifecycleCommand(verb, arg string) tea.Cmd {
 	m.refreshProjectNav()
 	m.saveSession()
 	m.setNotice("Chapter operation complete")
+	if notDurable != nil {
+		summary := "Chapter moved, but the move was not confirmed on disk (:notifications)"
+		m.notifications.Push(notification.Notification{
+			Severity:    notification.Warning,
+			Summary:     summary,
+			Details:     filepath.Base(move.OldPath) + " is now " + m.project.RelativePath(move.NewPath) + ", but " + notDurable.Error() + "; a crash could undo the move.",
+			Operation:   "chapter move",
+			Persistence: notification.UntilAcknowledged,
+		})
+		m.setErrorNotice(summary)
+	}
 	return nil
 }
 
@@ -101,4 +122,20 @@ func sameFile(a, b string) bool {
 	aa, _ := filepath.Abs(a)
 	bb, _ := filepath.Abs(b)
 	return filepath.Clean(aa) == filepath.Clean(bb)
+}
+
+// markCurrentChapter points the chapter navigator at path and hands it the
+// chapter's current title heading, read here so the pane itself does no disk
+// I/O. The app calls it after every save or load of the active file, so an
+// edited title shows up immediately.
+func (m *Model) markCurrentChapter(path string) {
+	// Only a listed chapter is read: Project.Refresh lists regular, non-symlink
+	// .md files, so a state file, loose file, or swapped-in FIFO is never opened.
+	for _, c := range m.project.ListChapters() {
+		if c.Path == path {
+			m.projectnav.SetChapterTitle(path, project.ReadChapterTitle(path))
+			break
+		}
+	}
+	m.projectnav.SetCurrentFile(path)
 }

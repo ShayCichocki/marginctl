@@ -36,16 +36,56 @@ func (m *Model) resetSetup() {
 	m.prompt.setupProvider = ""
 }
 
+// setupProviderSource lists the providers :setup offers. It is a seam so a test
+// can add a provider without touching this file.
+var setupProviderSource = config.Providers
+
+// setupProviders returns the API-key providers, in menu order. OAuth providers
+// are connected with :connect, not :setup.
+func setupProviders(all []config.ProviderSpec) []config.ProviderSpec {
+	var out []config.ProviderSpec
+	for _, p := range all {
+		if p.UsesAPIKey() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// setupMenu joins the numbered provider choices with sep: "1 anthropic<sep>2 openai...".
+func setupMenu(all []config.ProviderSpec, sep string) string {
+	parts := make([]string, 0, len(all))
+	for i, p := range setupProviders(all) {
+		parts = append(parts, fmt.Sprintf("%d %s", i+1, p.ID))
+	}
+	return strings.Join(parts, sep)
+}
+
+// setupProviderNames lists the API-key provider IDs for prose: "a, b, and c".
+func setupProviderNames(all []config.ProviderSpec) string {
+	var ids []string
+	for _, p := range setupProviders(all) {
+		ids = append(ids, p.ID)
+	}
+	switch len(ids) {
+	case 0:
+		return ""
+	case 1:
+		return ids[0]
+	case 2:
+		return ids[0] + " and " + ids[1]
+	}
+	return strings.Join(ids[:len(ids)-1], ", ") + ", and " + ids[len(ids)-1]
+}
+
 // parseProviderChoice maps setup input (a menu number or a provider name) to a
 // canonical provider ID.
-func parseProviderChoice(s string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "1", config.ProviderAnthropic:
-		return config.ProviderAnthropic, true
-	case "2", config.ProviderOpenAI:
-		return config.ProviderOpenAI, true
-	case "3", config.ProviderVercel:
-		return config.ProviderVercel, true
+func parseProviderChoice(all []config.ProviderSpec, s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for i, p := range setupProviders(all) {
+		if s == fmt.Sprint(i+1) || s == p.ID {
+			return p.ID, true
+		}
 	}
 	return "", false
 }
@@ -59,10 +99,10 @@ func (m *Model) handleSetupInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyEnter:
 		if m.prompt.setupStep == setupStepProvider {
-			provider, ok := parseProviderChoice(m.prompt.input.Value())
+			provider, ok := parseProviderChoice(setupProviderSource(), m.prompt.input.Value())
 			if !ok {
 				m.prompt.input.SetValue("")
-				m.setErrorNotice("Choose a provider: 1 anthropic · 2 openai · 3 vercel (esc to cancel)")
+				m.setErrorNotice("Choose a provider: " + setupMenu(setupProviderSource(), " · ") + " (esc to cancel)")
 				return m, nil
 			}
 			m.prompt.setupProvider = provider
@@ -119,7 +159,7 @@ func (m *Model) setupPromptLine() string {
 	in := m.prompt.input
 	in.SetWidth(m.promptInputWidth())
 	if m.prompt.setupStep == setupStepProvider {
-		return "LLM provider - 1 anthropic / 2 openai / 3 vercel: " + in.View()
+		return "LLM provider - " + setupMenu(setupProviderSource(), " / ") + ": " + in.View()
 	}
 	in.SetMasked(true)
 	return fmt.Sprintf("%s API key (enter to save / esc to cancel): %s", m.prompt.setupProvider, in.View())

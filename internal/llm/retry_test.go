@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,8 +129,35 @@ func TestCtxErrorMapping(t *testing.T) {
 	d, cancel2 := context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel2()
 	<-d.Done()
-	if err := ctxError(d, 3*time.Second); err == nil || !strings.Contains(err.Error(), "timed out after 3s") {
+	err := ctxError(d, 3*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "timed out after 3s") {
 		t.Errorf("deadline => %v", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ClassifyStreamError(err) != StreamErrorTimeout {
+		t.Errorf("deadline => %v, want it to match context.DeadlineExceeded and classify as a timeout", err)
+	}
+}
+
+// A one-shot request whose provider never answers fails with an error that
+// matches context.DeadlineExceeded (not a bare string), on every provider path.
+func TestCompleteTimeoutMatchesDeadlineExceeded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the body first: the server only notices the client went away once
+		// it has consumed it.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	for _, provider := range []string{config.ProviderAnthropic, config.ProviderOpenAI, config.ProviderVercel} {
+		client := NewClient(config.LLMConfig{Provider: provider, APIKey: "k", Endpoint: srv.URL})
+		client.timeout = 50 * time.Millisecond
+		_, _, err := client.Complete(context.Background(), "s", "u")
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: err = %v, want a timeout matching context.DeadlineExceeded", provider, err)
+		}
+		if ClassifyStreamError(err) != StreamErrorTimeout {
+			t.Fatalf("%s: class = %v, want StreamErrorTimeout", provider, ClassifyStreamError(err))
+		}
 	}
 }
 
@@ -137,10 +165,8 @@ func TestConnectionErrorBackoffCancelReportsCancellation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	endpoint := srv.URL
 	srv.Close() // connection refused from here on
-	old := retryBaseDelay
-	retryBaseDelay = 5 * time.Second
-	defer func() { retryBaseDelay = old }()
 	client := NewClient(config.LLMConfig{Provider: config.ProviderOpenAI, APIKey: "k", Endpoint: endpoint})
+	client.retryBaseDelay = 5 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
 	_, _, err := client.Complete(ctx, "s", "u")

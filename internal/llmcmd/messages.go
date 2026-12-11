@@ -12,6 +12,10 @@ import (
 type ResponseMsg struct {
 	Operation command.Operation
 	Result    command.Result
+	// Err is the underlying error when Result is a ResultError caused by one (nil
+	// for guard failures such as "No text selected"). Result.Content is its text;
+	// ErrorLabel names its kind (truncated, refused, cancelled, timed out).
+	Err error
 	// Usage carries token accounting for the call (zero when the provider didn't
 	// report it) so the app can surface tokens/cost.
 	Usage llm.Usage

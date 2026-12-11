@@ -29,7 +29,7 @@ func (m *Model) openSearchMatch(msg results.OpenMatchMsg) (tea.Model, tea.Cmd) {
 			m.updateStatusBar()
 			return m, nil
 		}
-		m.projectnav.SetCurrentFile(msg.Path)
+		m.markCurrentChapter(msg.Path)
 	}
 
 	m.editor.GoToLine(msg.Line - 1)

@@ -3,7 +3,6 @@ package llm
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -67,17 +66,6 @@ func protocolError(format string, args ...any) error {
 func providerError(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrStreamProvider, fmt.Sprintf(format, args...))
 }
-
-// Stream timing. Variables so tests can shrink them.
-var (
-	// streamDurationCap is the hard cap on one stream from start to finish. The
-	// idle timeout bounds silence, not total time, so this and the byte caps bound
-	// a stream that keeps trickling data.
-	streamDurationCap = 10 * time.Minute
-	// terminalGrace is how long, after the caller cancels, the producer still waits
-	// for a draining consumer to take the terminal event.
-	terminalGrace = 500 * time.Millisecond
-)
 
 var (
 	errStreamIdle        = errors.New("LLM stream stalled")
@@ -154,10 +142,10 @@ func (b idleResettingBody) Read(p []byte) (int, error) {
 //
 // The client's timeout is an idle timeout here: it bounds the wait for the
 // response to start and each gap between bytes from the provider, so a long
-// report that keeps arriving is not cut off, while streamDurationCap bounds the
-// whole stream. The terminal error tells a user cancel (context.Canceled) from an
-// idle stall (errStreamIdle) and from the cap (errStreamDurationCap); both
-// timeouts also match context.DeadlineExceeded.
+// report that keeps arriving is not cut off, while the client's duration cap
+// (10 minutes) bounds the whole stream. The terminal error tells a user cancel
+// (context.Canceled) from an idle stall (errStreamIdle) and from the cap
+// (errStreamDurationCap); both timeouts also match context.DeadlineExceeded.
 //
 // Streaming suits text results (continuity, summarize); diff/voice-guide flows
 // stay on the one-shot Complete since they can't render until the full text is
@@ -171,48 +159,65 @@ func (c *Client) CompleteStream(ctx context.Context, systemPrompt, userPrompt st
 			out <- StreamEvent{Err: c.configErr}
 			return
 		}
-		streamCtx, cancel := context.WithCancelCause(ctx)
-		defer cancel(nil)
-		// Started before the credentials lookup and the connect, so the timeout
-		// bounds the whole wait for the response to start.
-		c.idle = newIdleWatchdog(c.timeout, func() { cancel(errStreamIdle) })
-		capTimer := time.AfterFunc(streamDurationCap, func() { cancel(errStreamDurationCap) })
-
-		usage, err := c.runStream(streamCtx, systemPrompt, userPrompt, out)
+		usage, err := c.runTimed(ctx, func(streamCtx context.Context) (Usage, error) {
+			return c.runStream(streamCtx, systemPrompt, userPrompt, out)
+		})
 		if err != nil {
-			err = c.streamStopError(ctx, streamCtx, err)
-		}
-		// The stream is over: stop both timers before waiting on the consumer.
-		c.idle.stop()
-		capTimer.Stop()
-		if err != nil {
-			sendTerminal(ctx, out, StreamEvent{Err: err})
+			sendTerminal(ctx, out, StreamEvent{Err: err}, c.terminalGrace)
 			return
 		}
-		sendTerminal(ctx, out, StreamEvent{Done: true, Usage: usage})
+		sendTerminal(ctx, out, StreamEvent{Done: true, Usage: usage}, c.terminalGrace)
 	}()
 	return out
 }
 
+// runTimed runs a streamed exchange under the stream timing rules: the client's
+// timeout as an idle timeout and its duration cap over the whole exchange. c must
+// be a private snapshot, because runTimed stores the idle watchdog on it for
+// openStream. Both timers are stopped before it returns.
+func (c *Client) runTimed(ctx context.Context, run func(context.Context) (Usage, error)) (Usage, error) {
+	streamCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Started before the credentials lookup and the connect, so the timeout
+	// bounds the whole wait for the response to start.
+	c.idle = newIdleWatchdog(c.timeout, func() { cancel(errStreamIdle) })
+	capTimer := time.AfterFunc(c.streamCap, func() { cancel(errStreamDurationCap) })
+	defer capTimer.Stop()
+	defer c.idle.stop()
+
+	usage, err := run(streamCtx)
+	if err != nil {
+		err = c.streamStopError(ctx, streamCtx, err)
+	}
+	return usage, err
+}
+
 // runStream opens the provider's stream and reads it to its verdict.
 func (c *Client) runStream(ctx context.Context, systemPrompt, userPrompt string, out chan<- StreamEvent) (Usage, error) {
-	var open func(context.Context, string, string) (*http.Response, error)
 	var dec sseDecoder
-	switch c.provider {
-	case config.ProviderAnthropic:
-		open, dec = c.openAnthropicStream, &anthropicDecoder{}
-	case config.ProviderChatGPT:
-		open, dec = c.openResponsesStream, &responsesDecoder{}
-	case config.ProviderOpenAI, config.ProviderVercel:
-		open, dec = c.openChatCompletionsStream, &chatCompletionsDecoder{}
+	switch c.spec.Wire {
+	case config.WireAnthropicMessages:
+		dec = &anthropicDecoder{}
+	case config.WireResponses:
+		dec = &responsesDecoder{}
+	case config.WireChatCompletions:
+		dec = &chatCompletionsDecoder{}
 	default:
-		return Usage{}, fmt.Errorf("unsupported LLM provider %q", c.provider)
+		return Usage{}, config.UnknownProviderError(c.provider)
 	}
-	resp, err := open(ctx, systemPrompt, userPrompt)
+	resp, err := c.openProviderStream(ctx, systemPrompt, userPrompt)
 	if err != nil {
 		return Usage{}, err
 	}
 	return c.streamResponse(ctx, resp, dec, out)
+}
+
+// openProviderStream builds and sends the streaming request for the client's
+// wire family and returns the live response.
+func (c *Client) openProviderStream(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
+	return sendRequest(ctx, c, systemPrompt, userPrompt, true, func(body []byte, headers map[string]string) (*http.Response, error) {
+		return c.openStream(ctx, body, headers)
+	})
 }
 
 // streamStopError names why a stream failed. The caller's own cancellation or
@@ -231,7 +236,7 @@ func (c *Client) streamStopError(parent, streamCtx context.Context, err error) e
 			msg: fmt.Sprintf("%v: no data from the provider for %s", errStreamIdle, c.timeout)}
 	case errStreamDurationCap:
 		return streamTimeoutError{kind: errStreamDurationCap,
-			msg: fmt.Sprintf("LLM stream exceeded the %s limit", streamDurationCap)}
+			msg: fmt.Sprintf("LLM stream exceeded the %s limit", c.streamCap)}
 	default:
 		return err
 	}
@@ -262,12 +267,12 @@ func (c *Client) sendDelta(ctx context.Context, out chan<- StreamEvent, delta st
 // still report it. While the caller is live the event stays pending however far
 // behind the consumer is, so a consumer that resumes late still gets its verdict.
 // Once the caller has cancelled, a consumer that is still draining gets the event
-// within terminalGrace; after that the oldest queued delta is dropped to make
-// room, so the event is always delivered and a consumer that has stopped reading
-// cannot pin the goroutine. A Done event is then reported as the caller's
-// cancellation instead, because the text the consumer holds has a gap and must
-// not pass as a finished answer.
-func sendTerminal(parent context.Context, out chan StreamEvent, ev StreamEvent) {
+// within grace; after that the oldest queued delta is dropped to make room, so
+// the event is always delivered and a consumer that has stopped reading cannot
+// pin the goroutine. A Done event is then reported as the caller's cancellation
+// instead, because the text the consumer holds has a gap and must not pass as a
+// finished answer.
+func sendTerminal(parent context.Context, out chan StreamEvent, ev StreamEvent, grace time.Duration) {
 	select {
 	case out <- ev:
 		return
@@ -278,12 +283,12 @@ func sendTerminal(parent context.Context, out chan StreamEvent, ev StreamEvent) 
 		return
 	case <-parent.Done():
 	}
-	grace := time.NewTimer(terminalGrace)
-	defer grace.Stop()
+	graceTimer := time.NewTimer(grace)
+	defer graceTimer.Stop()
 	select {
 	case out <- ev:
 		return
-	case <-grace.C:
+	case <-graceTimer.C:
 	}
 	if ev.Done {
 		ev = StreamEvent{Err: parent.Err()}
@@ -320,7 +325,7 @@ func (c *Client) openStream(ctx context.Context, body []byte, headers map[string
 		case errors.Is(err, context.Canceled):
 			return nil, context.Canceled
 		case errors.Is(err, context.DeadlineExceeded):
-			return nil, fmt.Errorf("LLM request timed out after %s: %w", c.timeout, context.DeadlineExceeded)
+			return nil, requestTimeoutError(c.timeout)
 		default:
 			return nil, fmt.Errorf("request failed: %w", err)
 		}
@@ -339,54 +344,6 @@ func (c *Client) openStream(ctx context.Context, body []byte, headers map[string
 		resp.Body = idleResettingBody{ReadCloser: resp.Body, w: c.idle}
 	}
 	return resp, nil
-}
-
-// openAnthropicStream builds and sends the Anthropic streaming request.
-func (c *Client) openAnthropicStream(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
-	creds, err := c.requestCredentials(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := anthropicRequest{
-		Model:     c.model,
-		MaxTokens: maxResponseTokens,
-		System:    systemPrompt,
-		Messages:  []Message{{Role: "user", Content: userPrompt}},
-		Stream:    true,
-	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
-	}
-	return c.openStream(ctx, body, map[string]string{
-		"Content-Type":      "application/json",
-		"x-api-key":         creds.APIKey,
-		"anthropic-version": apiVersion,
-	})
-}
-
-// openChatCompletionsStream builds and sends the OpenAI-compatible streaming
-// request (openai and vercel).
-func (c *Client) openChatCompletionsStream(ctx context.Context, systemPrompt, userPrompt string) (*http.Response, error) {
-	creds, err := c.requestCredentials(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := openAIRequest{
-		Model:    c.model,
-		Messages: []Message{{Role: "system", Content: systemPrompt}, {Role: "user", Content: userPrompt}},
-		Stream:   true,
-		// Ask for a usage block in the final chunk (omitted by default when streaming).
-		StreamOptions: &streamOptions{IncludeUsage: true},
-	}
-	req.setMaxTokens(c.model, maxResponseTokens)
-	body, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
-	}
-	return withChatGPTRefresh(ctx, c, creds, func(creds requestCredentials) (*http.Response, error) {
-		return c.openStream(ctx, body, c.openAICompatibleHeaders(creds))
-	})
 }
 
 // streamResponse reads an opened stream with dec, forwarding each delta to out,

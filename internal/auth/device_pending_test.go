@@ -92,7 +92,7 @@ func TestDevicePollKeepsPolling_whenRFC8628PendingOnBadRequest(t *testing.T) {
 }
 
 func TestDevicePollStopsOnOtherErrorStatuses(t *testing.T) {
-	leaky := `{"error":"access_denied","detail":"token fake-access-token-abcdef123456 rejected"}`
+	leaky := `{"error":"access_denied","detail":"token ` + leakedJWT + ` rejected"}`
 	cases := []struct {
 		status string
 		body   string
@@ -115,10 +115,10 @@ func TestDevicePollStopsOnOtherErrorStatuses(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "HTTP "+tc.status) {
 				t.Fatalf("err = %v, want HTTP %s", err, tc.status)
 			}
-			if strings.Contains(err.Error(), "fake-access-token-abcdef123456") {
+			if strings.Contains(err.Error(), leakedJWT) {
 				t.Fatalf("error leaks the token: %v", err)
 			}
-			if strings.Contains(tc.body, "fake-access-token") && !strings.Contains(err.Error(), "[redacted]") {
+			if strings.Contains(tc.body, leakedJWT) && !strings.Contains(err.Error(), "[redacted]") {
 				t.Fatalf("error %q should show the redaction marker", err)
 			}
 			if polls != 1 {

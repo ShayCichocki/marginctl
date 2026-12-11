@@ -36,8 +36,8 @@ func TestEmptyListNavigationNoPanic(t *testing.T) {
 			// G followed by enter is the classic crash: G -> cursor=-1, enter indexes.
 			m, cmd := m.Update(key("G"))
 			m, _ = m.Update(key(k))
-			if m.cursor < 0 {
-				t.Fatalf("cursor = %d, want >= 0", m.cursor)
+			if m.list.Cursor() < 0 {
+				t.Fatalf("cursor = %d, want >= 0", m.list.Cursor())
 			}
 			// Draining the preview cmd must not panic either.
 			if cmd != nil {

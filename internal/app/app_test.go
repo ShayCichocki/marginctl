@@ -117,38 +117,6 @@ func isQuit(cmd tea.Cmd) bool {
 	return ok
 }
 
-// Preview must never clobber an unsaved buffer.
-func TestChapterPreviewBlockedWhenDirty(t *testing.T) {
-	m, ch1, ch2 := openTestModel(t)
-	m = dirtyEditor(t, m)
-	dirtyContent := m.editor.Content()
-
-	m = update(m, projectnav.ChapterPreviewMsg{Path: ch2})
-
-	if m.editor.Content() != dirtyContent {
-		t.Errorf("dirty buffer was overwritten by preview:\n got: %q", m.editor.Content())
-	}
-	if m.project.CurrentFile != ch1 {
-		t.Errorf("CurrentFile changed during blocked preview: got %s want %s", m.project.CurrentFile, ch1)
-	}
-}
-
-// Navigator preview messages are ignored: movement must never change the active
-// buffer. Opening is explicit through ChapterSelectedMsg (Enter).
-func TestChapterPreviewIsNonDestructive(t *testing.T) {
-	m, ch1, ch2 := openTestModel(t)
-	want := m.editor.Content()
-
-	m = update(m, projectnav.ChapterPreviewMsg{Path: ch2})
-
-	if m.editor.Content() != want {
-		t.Errorf("preview changed editor:\n got: %q\nwant: %q", m.editor.Content(), want)
-	}
-	if m.project.CurrentFile != ch1 {
-		t.Errorf("preview changed CurrentFile: got %s want %s", m.project.CurrentFile, ch1)
-	}
-}
-
 // Selecting a chapter while dirty is blocked with feedback (not silent).
 func TestChapterSelectBlockedWhenDirty(t *testing.T) {
 	m, ch1, ch2 := openTestModel(t)
@@ -297,11 +265,6 @@ func TestCommandContextLoadsVoiceGuide(t *testing.T) {
 	}
 	if ctx.VoiceGuide != guide {
 		t.Fatalf("ctx.VoiceGuide = %q, want file content", ctx.VoiceGuide)
-	}
-	// End to end: the guide must land in a selection-edit system prompt.
-	system, _ := llm.ExpandProsePrompt("prose", ctx.VoiceGuide)
-	if !strings.Contains(system, "Terse and wry.") {
-		t.Fatalf("expand prompt missing voice guide:\n%s", system)
 	}
 }
 
@@ -746,8 +709,8 @@ func TestStreamingRendersIncrementally(t *testing.T) {
 		t.Fatalf("prefix not seeded: buf=%q visible=%v", m.llmReq.streamBuf, m.results.Visible())
 	}
 
-	m = update(m, streamDeltaMsg{operation: op, text: "No issues"})
-	m = update(m, streamDeltaMsg{operation: op, text: " found."})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "No issues"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: " found."})
 	if m.llmReq.streamBuf != "⚠ note\n\nNo issues found." {
 		t.Fatalf("streamBuf = %q", m.llmReq.streamBuf)
 	}
@@ -755,12 +718,12 @@ func TestStreamingRendersIncrementally(t *testing.T) {
 	// A delta from a superseded request must not mutate the buffer.
 	staleOp := op
 	staleOp.RequestID = 99
-	m = update(m, streamDeltaMsg{operation: staleOp, text: "GARBAGE"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: staleOp, Text: "GARBAGE"})
 	if strings.Contains(m.llmReq.streamBuf, "GARBAGE") {
 		t.Fatal("stale-reqID delta leaked into the buffer")
 	}
 
-	m = update(m, streamEndMsg{operation: op, usage: llm.Usage{InputTokens: 1500, OutputTokens: 340}})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Usage: llm.Usage{InputTokens: 1500, OutputTokens: 340}})
 	if m.llmReq.loading {
 		t.Fatal("loading should clear on stream end")
 	}
@@ -794,7 +757,7 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 	m.llmReq.id = 1
 
 	// Kick off the real streaming runner and stamp the operation like startLLM does.
-	start := llmcmd.ExecuteSummarize(m.llmClient, &command.Context{EditorContent: "Once upon a time."}, context.Background())().(llmcmd.StreamStartMsg)
+	start := runLLMDefinition(t, "llm.summarize", m.llmClient, &command.Context{EditorContent: "Once upon a time."}).(llmcmd.StreamStartMsg)
 	start.Operation = command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 
 	var cmd tea.Cmd
@@ -823,7 +786,7 @@ func TestStreamingErrorShown(t *testing.T) {
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	ch := make(chan llm.StreamEvent)
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: ch})
-	m = update(m, streamEndMsg{operation: op, err: llm.ErrTruncated})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: llm.ErrTruncated})
 	if m.llmReq.loading {
 		t.Fatal("loading should clear on error")
 	}
@@ -934,23 +897,6 @@ func TestModelCommandAndUnknown(t *testing.T) {
 	m.executeCommand("bogusverb")
 	if !strings.Contains(m.notice, "unknown command") {
 		t.Fatalf("unknown-command feedback missing, got %q", m.notice)
-	}
-}
-
-// Usage formatting: compact token counts + a cost estimate for known models,
-// and empty for no usage.
-func TestFormatUsage(t *testing.T) {
-	if got := formatUsage(llm.Usage{}, "claude-sonnet-5"); got != "" {
-		t.Fatalf("zero usage = %q, want empty", got)
-	}
-	got := formatUsage(llm.Usage{InputTokens: 1500, OutputTokens: 340}, "claude-sonnet-5")
-	if !strings.Contains(got, "1.5k in") || !strings.Contains(got, "340 out") || !strings.Contains(got, "$") {
-		t.Fatalf("usage line = %q", got)
-	}
-	// Unknown model → tokens, no cost.
-	unknown := formatUsage(llm.Usage{InputTokens: 100, OutputTokens: 50}, "some-unknown-model")
-	if strings.Contains(unknown, "$") {
-		t.Fatalf("unknown model should not show cost: %q", unknown)
 	}
 }
 
@@ -1458,7 +1404,7 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 	m.llmReq.id = 1
 
 	// Run the real runner and feed the ResponseMsg through the app.
-	resp := llmcmd.ExecuteExtractState(m.llmClient, &command.Context{EditorContent: "Jack rode into Rookhaven."}, context.Background())().(llmcmd.ResponseMsg)
+	resp := runLLMDefinition(t, "llm.extract-state", m.llmClient, &command.Context{EditorContent: "Jack rode into Rookhaven."}).(llmcmd.ResponseMsg)
 	resp.Operation = command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, resp)
 
@@ -1626,4 +1572,16 @@ func TestRootUpdateDynamicTypeIsStablePointer(t *testing.T) {
 	if _, ok := next.(*Model); !ok {
 		t.Fatalf("Update returned %T, want *app.Model", next)
 	}
+}
+
+// runLLMDefinition runs the named LLM command definition's runner to its message.
+func runLLMDefinition(t *testing.T, id string, client *llm.Client, ctx *command.Context) tea.Msg {
+	t.Helper()
+	for _, d := range llmcmd.Commands() {
+		if d.ID == id {
+			return d.Run(client, ctx, context.Background())()
+		}
+	}
+	t.Fatalf("%s is not defined", id)
+	return nil
 }

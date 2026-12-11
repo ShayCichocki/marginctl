@@ -293,17 +293,10 @@ func stagingLeftovers(dir string) ([]string, error) {
 	return out, nil
 }
 
-// renameNoReplace renames from to to and refuses when to already exists. The
-// check and the rename are not atomic: this stops marginctl from renaming onto
-// its own files, not another process racing in the same directory.
-func renameNoReplace(from, to string) error {
-	if _, err := os.Lstat(to); err == nil {
-		return &os.LinkError{Op: "rename", Old: from, New: to, Err: os.ErrExist}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	return os.Rename(from, to)
-}
+// renameNoReplace is fsutil.RenameNoReplace: it refuses to replace an existing
+// path and syncs the directories involved. When it returns an error,
+// fsutil.Renamed(err) says whether the file moved anyway.
+func renameNoReplace(from, to string) error { return fsutil.RenameNoReplace(from, to) }
 
 func (p *Project) renumberRename(phase, from, to string) error {
 	if p.renameFault != nil {
@@ -363,11 +356,13 @@ func (p *Project) normalizeOrder() ([]ChapterMove, error) {
 			if f.at != f.final {
 				continue
 			}
-			if err := p.renumberRename("rollback", f.final, f.tmp); err != nil {
-				errs = append(errs, err)
-				continue
+			err := p.renumberRename("rollback", f.final, f.tmp)
+			if fsutil.Renamed(err) {
+				f.at = f.tmp
 			}
-			f.at = f.tmp
+			if err != nil {
+				errs = append(errs, err)
+			}
 		}
 		// Phase B: every original name was vacated at staging, and no file of
 		// ours sits on a final name any more.
@@ -376,11 +371,13 @@ func (p *Project) normalizeOrder() ([]ChapterMove, error) {
 			if f.at != f.tmp {
 				continue
 			}
-			if err := p.renumberRename("rollback", f.tmp, f.old); err != nil {
-				errs = append(errs, err)
-				continue
+			err := p.renumberRename("rollback", f.tmp, f.old)
+			if fsutil.Renamed(err) {
+				f.at = f.old
 			}
-			f.at = f.old
+			if err != nil {
+				errs = append(errs, err)
+			}
 		}
 		re := &RenumberError{Cause: cause, RollbackErrs: errs}
 		for _, f := range files {
@@ -390,19 +387,27 @@ func (p *Project) normalizeOrder() ([]ChapterMove, error) {
 		}
 		return re
 	}
+	// A rename that happened but could not be synced still moved the file:
+	// record where it is, then undo the whole renumber.
 	for k := range files {
 		f := &files[k]
-		if err := p.renumberRename("stage", f.old, f.tmp); err != nil {
+		err := p.renumberRename("stage", f.old, f.tmp)
+		if fsutil.Renamed(err) {
+			f.at = f.tmp
+		}
+		if err != nil {
 			return nil, rollback(err)
 		}
-		f.at = f.tmp
 	}
 	for k := range files {
 		f := &files[k]
-		if err := p.renumberRename("commit", f.tmp, f.final); err != nil {
+		err := p.renumberRename("commit", f.tmp, f.final)
+		if fsutil.Renamed(err) {
+			f.at = f.final
+		}
+		if err != nil {
 			return nil, rollback(err)
 		}
-		f.at = f.final
 	}
 	_ = p.refreshChapters()
 	return moves, nil
@@ -426,42 +431,58 @@ func (p *Project) isChapterNotesPath(path string) bool {
 	return false
 }
 
+// renamePair moves a chapter body and its notes sidecar together. When the
+// error it returns still satisfies fsutil.Renamed, both files moved and only
+// syncing a directory failed.
 func renamePair(old, next string) error {
-	if err := renameNoReplace(old, next); err != nil {
-		return err
+	bodyErr := renameNoReplace(old, next)
+	if !fsutil.Renamed(bodyErr) {
+		return bodyErr
 	}
 	oldNotes, nextNotes := chapterNotesPath(old), chapterNotesPath(next)
 	if _, err := os.Lstat(oldNotes); err == nil {
-		if err = renameNoReplace(oldNotes, nextNotes); err != nil {
+		notesErr := renameNoReplace(oldNotes, nextNotes)
+		if !fsutil.Renamed(notesErr) {
+			err = notesErr
 			if errors.Is(err, os.ErrExist) {
 				// Name the hidden file: the navigator does not show it.
 				err = fmt.Errorf("%w: hidden notes file %s", os.ErrExist, filepath.Base(nextNotes))
 			}
-			if rbErr := renameNoReplace(next, old); rbErr != nil {
+			if rbErr := renameNoReplace(next, old); !fsutil.Renamed(rbErr) {
 				// The chapter body is now split from its sidecar; say so.
 				return errors.Join(err, fmt.Errorf("rollback of %s failed: %w", filepath.Base(next), rbErr))
+			} else if rbErr != nil {
+				// The body is back, unsynced. %v, not %w: the pair did not
+				// move, so the result must not satisfy fsutil.Renamed.
+				return errors.Join(err, fmt.Errorf("rollback of %s not synced: %v", filepath.Base(next), rbErr))
 			}
 			return err
 		}
+		return errors.Join(bodyErr, notesErr)
 	}
-	return nil
+	return bodyErr
 }
 
+// moveChapter moves a chapter and its notes to next, creating next's directory
+// under the project root. A non-empty ChapterMove that comes back with an
+// error (wrapping fsutil.ErrNotDurable) means the files did move but a
+// directory sync failed.
 func (p *Project) moveChapter(old, next string) (ChapterMove, error) {
 	if _, err := fsutil.ContainedPath(p.Root, next, true); err != nil {
 		return ChapterMove{}, err
 	}
-	if _, err := os.Stat(next); err == nil {
+	if _, err := os.Lstat(next); err == nil {
 		return ChapterMove{}, os.ErrExist
 	}
-	if err := os.MkdirAll(filepath.Dir(next), 0755); err != nil {
+	if err := fsutil.MkdirAllUnderRoot(p.Root, filepath.Dir(next), 0755); err != nil {
 		return ChapterMove{}, err
 	}
-	if err := renamePair(old, next); err != nil {
+	err := renamePair(old, next)
+	if !fsutil.Renamed(err) {
 		return ChapterMove{}, err
 	}
 	_ = p.refreshChapters()
-	return ChapterMove{old, next}, nil
+	return ChapterMove{old, next}, err
 }
 
 func (p *Project) ArchiveChapter(path string) (ChapterMove, error) {

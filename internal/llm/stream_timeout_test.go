@@ -145,8 +145,6 @@ func assertIdleTimeout(t *testing.T, err error, window string) {
 }
 
 func TestCompleteStreamTotalDurationCap(t *testing.T) {
-	defer func(old time.Duration) { streamDurationCap = old }(streamDurationCap)
-	streamDurationCap = 200 * time.Millisecond
 	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
 		for r.Context().Err() == nil {
 			write(anthropicDeltaFrame("."))
@@ -155,6 +153,7 @@ func TestCompleteStreamTotalDurationCap(t *testing.T) {
 	})
 	defer server.Close()
 	client := newAnthropicTimeoutClient(server.URL, 100*time.Millisecond)
+	client.streamCap = 200 * time.Millisecond
 
 	start := time.Now()
 	_, term := collectStream(t, client.CompleteStream(context.Background(), "sys", "user"))
@@ -198,19 +197,16 @@ func TestCompleteStreamTerminalReachesSlowConsumer(t *testing.T) {
 // still behind, with the caller's context live. The terminal event must still
 // arrive, even though the stream's own context is already done.
 func TestCompleteStreamCapReachesConsumerBehindFullBuffer(t *testing.T) {
-	defer func(capOld, graceOld time.Duration) {
-		streamDurationCap, terminalGrace = capOld, graceOld
-	}(streamDurationCap, terminalGrace)
-	streamDurationCap = 150 * time.Millisecond
-	// Shorter than the consumer's delay below, so only the wait for a live caller's
-	// consumer (not the grace that follows a caller cancel) can deliver the event.
-	terminalGrace = 50 * time.Millisecond
 	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
 		write(strings.Repeat(anthropicDeltaFrame("x"), 40))
 		<-r.Context().Done()
 	})
 	defer server.Close()
 	client := newAnthropicTimeoutClient(server.URL, 5*time.Second)
+	client.streamCap = 150 * time.Millisecond
+	// Shorter than the consumer's delay below, so only the wait for a live caller's
+	// consumer (not the grace that follows a caller cancel) can deliver the event.
+	client.terminalGrace = 50 * time.Millisecond
 
 	ch := client.CompleteStream(context.Background(), "sys", "user")
 	// The buffer holds 8 events and the producer blocks on the ninth. The cap fires
@@ -280,31 +276,93 @@ func TestCompleteStreamCancelReachesDrainingConsumer(t *testing.T) {
 	}
 }
 
-func TestCompleteOneShotKeepsSingleDeadline(t *testing.T) {
+const responsesDotFrame = "data: {\"type\":\"response.output_text.delta\",\"delta\":\".\"}\n\n"
+
+func newChatGPTTimeoutClient(t *testing.T, url string, timeout time.Duration) *Client {
+	t.Helper()
 	storePath := filepath.Join(t.TempDir(), "auth.json")
 	if err := auth.SaveTokenStore(storePath, validChatGPTTokenStore()); err != nil {
 		t.Fatalf("SaveTokenStore: %v", err)
 	}
+	client := NewClient(config.LLMConfig{Provider: config.ProviderChatGPT, Endpoint: url})
+	client.authStorePath = func() (string, error) { return storePath, nil }
+	client.timeout = timeout
+	return client
+}
+
+// The ChatGPT backend only streams, so its one-shot call reads a stream: the
+// timeout bounds gaps, not the whole answer, and a reply that keeps arriving for
+// longer than the timeout completes.
+func TestCompleteChatGPTOneShotOutlivesTimeoutWhileDataArrives(t *testing.T) {
 	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) && r.Context().Err() == nil {
-			write("data: {\"type\":\"response.output_text.delta\",\"delta\":\".\"}\n\n")
+		for i := 0; i < 20 && r.Context().Err() == nil; i++ {
+			write(responsesDotFrame)
+			time.Sleep(20 * time.Millisecond)
+		}
+		write("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	})
+	defer server.Close()
+	client := newChatGPTTimeoutClient(t, server.URL, 100*time.Millisecond)
+
+	text, _, err := client.Complete(context.Background(), "sys", "user")
+
+	if err != nil {
+		t.Fatalf("err = %v, want the 400ms reply to finish under a 100ms idle timeout", err)
+	}
+	if text != strings.Repeat(".", 20) {
+		t.Fatalf("text = %q, want twenty deltas", text)
+	}
+}
+
+func TestCompleteChatGPTOneShotIdleTimeout(t *testing.T) {
+	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
+		write(responsesDotFrame)
+		<-r.Context().Done()
+	})
+	defer server.Close()
+	client := newChatGPTTimeoutClient(t, server.URL, 50*time.Millisecond)
+
+	_, _, err := client.Complete(context.Background(), "sys", "user")
+
+	assertIdleTimeout(t, err, "50ms")
+}
+
+func TestCompleteChatGPTOneShotDurationCap(t *testing.T) {
+	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
+		for r.Context().Err() == nil {
+			write(responsesDotFrame)
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
 	defer server.Close()
-	client := NewClient(config.LLMConfig{Provider: config.ProviderChatGPT, Endpoint: server.URL})
-	client.authStorePath = func() (string, error) { return storePath, nil }
-	client.timeout = 100 * time.Millisecond
+	client := newChatGPTTimeoutClient(t, server.URL, 100*time.Millisecond)
+	client.streamCap = 200 * time.Millisecond
 
 	start := time.Now()
 	_, _, err := client.Complete(context.Background(), "sys", "user")
 
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want a timeout from the single one-shot deadline", err)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("call ran %s, want it stopped by the 200ms cap", elapsed)
 	}
-	if elapsed := time.Since(start); elapsed >= time.Second {
-		t.Fatalf("one-shot call ran %s, want it cut at its 100ms deadline even though data kept arriving", elapsed)
+	if !errors.Is(err, errStreamDurationCap) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the duration cap, classified as a timeout", err)
+	}
+}
+
+func TestCompleteChatGPTOneShotCancelIsNotTimeout(t *testing.T) {
+	server := streamingServer(func(w http.ResponseWriter, r *http.Request, write func(string)) {
+		write(responsesDotFrame)
+		<-r.Context().Done()
+	})
+	defer server.Close()
+	client := newChatGPTTimeoutClient(t, server.URL, 5*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+
+	_, _, err := client.Complete(ctx, "sys", "user")
+
+	if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.Canceled and not a timeout", err)
 	}
 }
 
@@ -329,15 +387,13 @@ func TestSendTerminalReachesConsumerResumingAfterCancel(t *testing.T) {
 		{"done", StreamEvent{Done: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer func(old time.Duration) { terminalGrace = old }(terminalGrace)
-			terminalGrace = 10 * time.Millisecond
 			out := fillStream(8)
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
 			done := make(chan struct{})
 			go func() {
-				sendTerminal(ctx, out, tc.ev)
+				sendTerminal(ctx, out, tc.ev, 10*time.Millisecond)
 				close(done)
 			}()
 			select {
@@ -378,7 +434,7 @@ func TestSendTerminalWaitsForLiveConsumer(t *testing.T) {
 		out := fillStream(8)
 		returned := make(chan struct{})
 		go func() {
-			sendTerminal(context.Background(), out, StreamEvent{Done: true})
+			sendTerminal(context.Background(), out, StreamEvent{Done: true}, defaultTerminalGrace)
 			close(returned)
 		}()
 		time.Sleep(10 * time.Minute)

@@ -12,7 +12,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/llm"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/results"
 	"github.com/ShayCichocki/marginctl/internal/state"
@@ -31,7 +30,7 @@ type llmRequest struct {
 	// deltas arrive; the results pane re-renders it on each token. streamCh is the
 	// live event channel the delta handler re-subscribes to (nil when idle).
 	streamBuf string
-	streamCh  <-chan llm.StreamEvent
+	streamCh  llmcmd.StreamChan
 	// cancel aborts the in-flight LLM request (nil when none is running).
 	cancel context.CancelFunc
 	// id is a monotonic dispatch counter: it is the RequestID of each request's
@@ -71,86 +70,8 @@ func (m *Model) llmStatusLine() string {
 	return fmt.Sprintf("%s %s (%ds · esc to cancel)", frame, m.llmReq.status, elapsed)
 }
 
-// streamDeltaMsg carries one chunk of streamed text; streamEndMsg is the terminal
-// event. Both carry the dispatch operation so a cancelled/superseded stream is dropped.
-type (
-	streamDeltaMsg struct {
-		operation command.Operation
-		text      string
-	}
-	streamEndMsg struct {
-		operation command.Operation
-		text      string
-		err       error
-		usage     llm.Usage
-	}
-)
-
-const (
-	streamFrameBudget = 16 * time.Millisecond
-	maxStreamBytes    = 16 << 20
-)
-
-// waitForStream reads one event from a streaming completion and turns it into an
-// app message; the handler re-subscribes for the next one. A closed channel (the
-// producer exited without a terminal event, e.g. on cancel) ends the loop.
-func waitForStream(ch <-chan llm.StreamEvent, operation command.Operation) tea.Cmd {
-	return func() tea.Msg {
-		ev, ok := <-ch
-		if !ok {
-			return streamEndMsg{operation: operation, err: llm.ErrStreamProtocol}
-		}
-		switch {
-		case ev.Err != nil:
-			return streamEndMsg{operation: operation, err: ev.Err}
-		case ev.Done:
-			return streamEndMsg{operation: operation, usage: ev.Usage}
-		default:
-			var b strings.Builder
-			b.WriteString(ev.Delta)
-			timer := time.NewTimer(streamFrameBudget)
-			defer timer.Stop()
-			for {
-				select {
-				case next, open := <-ch:
-					if !open {
-						return streamEndMsg{operation: operation, err: llm.ErrStreamProtocol}
-					}
-					if next.Err != nil {
-						return streamEndMsg{operation: operation, text: b.String(), err: next.Err}
-					}
-					if next.Done {
-						return streamEndMsg{operation: operation, text: b.String(), usage: next.Usage}
-					}
-					b.WriteString(next.Delta)
-				case <-timer.C:
-					return streamDeltaMsg{operation: operation, text: b.String()}
-				}
-			}
-		}
-	}
-}
-
-// formatUsage renders token counts (and cost when the model's rate is known) for
-// the transient completion notice.
-func formatUsage(u llm.Usage, model string) string {
-	if u.InputTokens == 0 && u.OutputTokens == 0 {
-		return ""
-	}
-	s := fmt.Sprintf("%s in / %s out", compactTokens(u.InputTokens), compactTokens(u.OutputTokens))
-	if cost, ok := llm.EstimateCost(model, u); ok {
-		s += fmt.Sprintf(" · ~$%.4f", cost)
-	}
-	return s
-}
-
-// compactTokens renders a token count compactly (e.g. 1.2k).
-func compactTokens(n int) string {
-	if n >= 1000 {
-		return fmt.Sprintf("%.1fk", float64(n)/1000)
-	}
-	return fmt.Sprintf("%d", n)
-}
+// maxStreamBytes caps the text one streamed report may accumulate.
+const maxStreamBytes = 16 << 20
 
 // startLLM dispatches an async LLM command from its definition d. It enters the
 // loading state with d.Status, binds the operation to d.Binding (and d.Target),
@@ -240,7 +161,7 @@ func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd
 	m.editor.Blur()
 	m.updateLayout()
 	m.updateStatusBar()
-	return m, waitForStream(msg.Ch, msg.Operation)
+	return m, llmcmd.WaitForStream(msg.Ch, msg.Operation)
 }
 
 // abandonReplacedStream stops a report stream whose results pane was replaced
@@ -261,10 +182,10 @@ func (m *Model) noteEarlierRevision(op command.Operation) {
 	}
 }
 
-func (m *Model) handleStreamDelta(msg streamDeltaMsg) (tea.Model, tea.Cmd) {
+func (m *Model) handleStreamDelta(msg llmcmd.StreamChunkMsg) (tea.Model, tea.Cmd) {
 	// A token from a cancelled/superseded stream: drop it and stop reading
 	// (the producer's ctx is already cancelled, so it won't leak).
-	if !m.llmReq.loading || !m.admitArrival(msg.operation) {
+	if !m.llmReq.loading || !m.admitArrival(msg.Operation) {
 		return m, nil
 	}
 	if !m.results.Streaming() {
@@ -273,54 +194,50 @@ func (m *Model) handleStreamDelta(msg streamDeltaMsg) (tea.Model, tea.Cmd) {
 	}
 	remaining := maxStreamBytes - len(m.llmReq.streamBuf)
 	if remaining > 0 {
-		if len(msg.text) > remaining {
-			msg.text = msg.text[:remaining]
+		if len(msg.Text) > remaining {
+			msg.Text = msg.Text[:remaining]
 		}
-		m.llmReq.streamBuf += msg.text
-		m.results.AppendStreamText(msg.text)
+		m.llmReq.streamBuf += msg.Text
+		m.results.AppendStreamText(msg.Text)
 	}
-	m.noteEarlierRevision(msg.operation)
+	m.noteEarlierRevision(msg.Operation)
 	m.updateStatusBar()
-	return m, waitForStream(m.llmReq.streamCh, msg.operation)
+	return m, llmcmd.WaitForStream(m.llmReq.streamCh, msg.Operation)
 }
 
-func (m *Model) handleStreamEnd(msg streamEndMsg) (tea.Model, tea.Cmd) {
+func (m *Model) handleStreamEnd(msg llmcmd.StreamEndMsg) (tea.Model, tea.Cmd) {
 	// The terminal event is held to the same checks as the deltas, so a report is
 	// never completed beside a different chapter.
-	if !m.admitArrival(msg.operation) {
+	if !m.admitArrival(msg.Operation) {
 		return m, nil
 	}
 	if !m.results.Streaming() {
 		m.abandonReplacedStream()
 		return m, nil
 	}
-	if msg.text != "" && len(m.llmReq.streamBuf) < maxStreamBytes {
+	if msg.Text != "" && len(m.llmReq.streamBuf) < maxStreamBytes {
 		remaining := maxStreamBytes - len(m.llmReq.streamBuf)
-		if len(msg.text) > remaining {
-			msg.text = msg.text[:remaining]
+		if len(msg.Text) > remaining {
+			msg.Text = msg.Text[:remaining]
 		}
-		m.llmReq.streamBuf += msg.text
-		m.results.AppendStreamText(msg.text)
+		m.llmReq.streamBuf += msg.Text
+		m.results.AppendStreamText(msg.Text)
 	}
 	m.llmReq.cancel = nil
 	m.llmReq.loading = false
 	m.llmReq.status = ""
 	m.llmReq.streamCh = nil
-	if msg.err != nil {
-		label := map[llm.StreamErrorKind]string{
-			llm.StreamErrorCanceled: "Cancelled", llm.StreamErrorTimeout: "Timed out",
-			llm.StreamErrorProtocol: "Incomplete response", llm.StreamErrorProvider: "Provider failed",
-		}[llm.ClassifyStreamError(msg.err)]
+	if msg.Err != nil {
 		content := m.llmReq.streamBuf
 		if content != "" {
 			content += "\n\n"
 		}
-		content += label + ": " + msg.err.Error()
+		content += llmcmd.FailureLine(msg.Err, msg.Err.Error())
 		m.results.Show(command.Result{Type: command.ResultError, Content: content})
-	} else if note := formatUsage(msg.usage, m.llmClient.Model()); note != "" {
+	} else if note := llmcmd.FormatUsage(msg.Usage, m.llmClient.Model()); note != "" {
 		m.setNotice("✓ " + note)
 	}
-	m.noteEarlierRevision(msg.operation)
+	m.noteEarlierRevision(msg.Operation)
 	m.focus = FocusResults
 	m.editor.Blur()
 	m.updateLayout()
@@ -340,6 +257,10 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	m.llmReq.loading = false
 	m.llmReq.status = ""
 	res := msg.Result
+	// A failure carries its kind, shown the way a stream failure is: label, then text.
+	if msg.Err != nil && res.Type == command.ResultError {
+		res.Content = llmcmd.FailureLine(msg.Err, res.Content)
+	}
 	// A splice-type result (diff) is only safe to apply to the exact buffer
 	// it was computed against. Guard emptiness and staleness before showing.
 	if res.Type == command.ResultDiff {
@@ -364,7 +285,7 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	m.updateLayout()
 	// Surface token usage/cost on success (non-error, non-diff-stale path).
 	if res.Type != command.ResultError {
-		if note := formatUsage(msg.Usage, m.llmClient.Model()); note != "" {
+		if note := llmcmd.FormatUsage(msg.Usage, m.llmClient.Model()); note != "" {
 			m.setNotice("✓ " + note)
 		}
 	}
@@ -391,8 +312,9 @@ func (m *Model) handleDiffAccepted(msg results.DiffAcceptedMsg) (tea.Model, tea.
 }
 
 func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea.Model, tea.Cmd) {
-	// Write on accept only, on the live model (never from a tea.Cmd
-	// goroutine). WriteVoiceGuide is atomic and keeps a .bak of the prior guide.
+	// Write on accept only, on the live model (never from a tea.Cmd goroutine),
+	// through writeExternalDocument below: it checks the target's fingerprint and
+	// writes atomically.
 	if msg.Operation.Target == "" || !m.pendingMatches(msg.ActionID, msg.Operation) || !m.stillCurrent(msg.Operation, deciding) {
 		m.setErrorNotice("Stale voice guide discarded — project or target changed")
 		m.clearPendingAction()

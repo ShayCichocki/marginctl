@@ -335,13 +335,13 @@ func TestCompleteChatGPTInvalidGrantAfter401ReturnsReconnectGuidance(t *testing.
 
 func TestChatGPTContractErrorIsComparable(t *testing.T) {
 	// Given
-	err := chatGPTContractError(errors.New("bad schema with fake-access-token-secret"))
+	err := chatGPTContractError(errors.New("bad schema with " + testJWT))
 
 	// Then
 	if !errors.Is(err, errChatGPTContractChanged) {
 		t.Fatalf("err = %v, want errChatGPTContractChanged", err)
 	}
-	if strings.Contains(err.Error(), "fake-access-token") {
+	if strings.Contains(err.Error(), testJWT) {
 		t.Fatalf("err leaked token: %q", err.Error())
 	}
 }

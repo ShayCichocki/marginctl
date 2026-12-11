@@ -333,7 +333,10 @@ func TestWordCount(t *testing.T) {
 		"001_a.md": "one two three",    // 3
 		"002_b.md": "four five\nsix\n", // 3
 	})
-	total, per := p.WordCount()
+	total, per, err := p.WordCountWithOverlay("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if total != 6 {
 		t.Fatalf("total = %d, want 6", total)
 	}
@@ -350,7 +353,7 @@ func TestCompileToFile(t *testing.T) {
 		"002_b.md": "# Two\n\nBeta.\n",
 	})
 
-	text, err := p.Compile()
+	text, err := p.CompileWithOverlay("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +361,7 @@ func TestCompileToFile(t *testing.T) {
 		t.Fatalf("compiled text not in chapter order:\n%s", text)
 	}
 
-	path, err := p.CompileToFile()
+	path, err := p.CompileToFileWithOverlay("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +514,7 @@ func TestReplaceInChaptersStagingFailureWritesNothing(t *testing.T) {
 	}
 	assertFileContent(t, a, "dragon one")
 	assertFileContent(t, b, "dragon two")
-	matches, globErr := filepath.Glob(filepath.Join(filepath.Dir(a), ".*.replace-*"))
+	matches, globErr := filepath.Glob(filepath.Join(filepath.Dir(a), ".*.tmp-*"))
 	if globErr != nil || len(matches) != 0 {
 		t.Fatalf("staging files left behind: %v, %v", matches, globErr)
 	}

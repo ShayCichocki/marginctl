@@ -3,7 +3,7 @@ package theme
 import (
 	"strings"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/rivo/uniseg"
 )
 
 // Wrap soft-wraps a single logical line (which must not itself contain newlines)
@@ -17,7 +17,7 @@ func Wrap(s string, maxWidth int) []string {
 	if maxWidth <= 0 {
 		return []string{s}
 	}
-	if runewidth.StringWidth(s) <= maxWidth {
+	if uniseg.StringWidth(s) <= maxWidth {
 		return []string{s}
 	}
 
@@ -33,7 +33,7 @@ func Wrap(s string, maxWidth int) []string {
 
 	// Split on spaces but keep the ability to hard-break over-long words.
 	for _, word := range splitPreservingSpaces(s, maxWidth) {
-		w := runewidth.StringWidth(word)
+		w := uniseg.StringWidth(word)
 		if lineWidth > 0 && lineWidth+w > maxWidth {
 			flush()
 		}
@@ -53,7 +53,7 @@ func Wrap(s string, maxWidth int) []string {
 func splitPreservingSpaces(s string, maxWidth int) []string {
 	var tokens []string
 	for _, field := range splitAfterSpace(s) {
-		if runewidth.StringWidth(field) <= maxWidth {
+		if uniseg.StringWidth(field) <= maxWidth {
 			tokens = append(tokens, field)
 			continue
 		}
@@ -63,41 +63,52 @@ func splitPreservingSpaces(s string, maxWidth int) []string {
 }
 
 // splitAfterSpace splits s into tokens, keeping each trailing space attached to
-// its token (so "a b " -> ["a ", "b "]).
+// its token (so "a b " -> ["a ", "b "]). It walks grapheme clusters, so a space
+// that carries a combining mark is not separated from it.
 func splitAfterSpace(s string) []string {
 	var tokens []string
-	var cur strings.Builder
-	for _, r := range s {
-		cur.WriteRune(r)
-		if r == ' ' {
-			tokens = append(tokens, cur.String())
-			cur.Reset()
+	start := 0
+	pos := 0
+	state := -1
+	for rest := s; rest != ""; {
+		var c string
+		c, rest, _, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		pos += len(c)
+		if c == " " {
+			tokens = append(tokens, s[start:pos])
+			start = pos
 		}
 	}
-	if cur.Len() > 0 {
-		tokens = append(tokens, cur.String())
+	if start < len(s) {
+		tokens = append(tokens, s[start:])
 	}
 	return tokens
 }
 
 // hardSplit breaks a single over-long token into chunks of at most maxWidth
-// cells, never slicing through a rune.
+// cells, never slicing through a grapheme cluster. A cluster wider than
+// maxWidth on its own still gets a chunk of its own, since splitting it would
+// lose or corrupt text.
 func hardSplit(s string, maxWidth int) []string {
 	var chunks []string
-	var cur strings.Builder
+	start := 0
+	pos := 0
 	curWidth := 0
-	for _, r := range s {
-		rw := runewidth.RuneWidth(r)
-		if curWidth+rw > maxWidth && cur.Len() > 0 {
-			chunks = append(chunks, cur.String())
-			cur.Reset()
+	state := -1
+	for rest := s; rest != ""; {
+		var c string
+		var w int
+		c, rest, w, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		if curWidth+w > maxWidth && pos > start {
+			chunks = append(chunks, s[start:pos])
+			start = pos
 			curWidth = 0
 		}
-		cur.WriteRune(r)
-		curWidth += rw
+		pos += len(c)
+		curWidth += w
 	}
-	if cur.Len() > 0 {
-		chunks = append(chunks, cur.String())
+	if start < len(s) {
+		chunks = append(chunks, s[start:])
 	}
 	return chunks
 }

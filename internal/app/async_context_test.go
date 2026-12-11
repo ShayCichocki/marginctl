@@ -112,7 +112,7 @@ func TestPartialStreamFailureAndCancellationRemainVisibleNonActionable(t *testin
 			op := operationFor(m, 1, command.BindSource)
 			m.llmReq.id, m.llmReq.loading, m.llmReq.streamBuf = 1, true, "partial text"
 			m.results.StreamText(m.llmReq.streamBuf)
-			m = update(m, streamEndMsg{operation: op, err: tc.err})
+			m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: tc.err})
 			view := strings.Join(strings.Fields(m.results.View()), " ")
 			if !strings.Contains(view, "partial text") || !strings.Contains(view, tc.want) {
 				t.Fatalf("view = %q", view)
