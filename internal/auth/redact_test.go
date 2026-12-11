@@ -54,6 +54,10 @@ var secretsForOAuthPath = []redactionCase{
 
 // benignForEveryPath must survive both paths unchanged.
 var benignForEveryPath = []string{
+	"could not save chapters/the-rain-in-spain-falls-mainly-on-the-plain.md",
+	"maintainability-and-extensibility-review-notes",
+	"renamed chapters/004_the-desk-drawer-letters.md",
+	"task-management-and-planning",
 	"usage_limit_reached",
 	"lookup auth.openai.com: no such host",
 	"https://backend-api.chatgpt.com/v1 refused",

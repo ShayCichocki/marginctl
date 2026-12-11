@@ -12,11 +12,13 @@ import (
 const RedactionMarker = "[redacted]"
 
 // secretPattern matches credential shapes that must never reach the UI: API keys
-// (sk-…, Vercel vck_…, Google AI…), bearer tokens, and JWTs and JWEs (OAuth
+// (sk-…, Vercel vck_…, Google AIza…; the prefixes are anchored so a file name
+// such as "desk-drawer-notes" or a long word containing "ai" survives),
+// bearer tokens, and JWTs and JWEs (OAuth
 // access and ID tokens: a base64url JSON header, which always starts "eyJ",
 // followed by two dot-separated parts for a JWT or four for a JWE, any of which
 // may be empty).
-var secretPattern = regexp.MustCompile(`(?i)sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._-]{6,}|vck_[A-Za-z0-9_-]{6,}|AI[A-Za-z0-9_-]{20,}` +
+var secretPattern = regexp.MustCompile(`(?i)\bsk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._-]{6,}|\bvck_[A-Za-z0-9_-]{6,}|(?-i:AIza)[A-Za-z0-9_-]{20,}` +
 	`|eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*){2,}`)
 
 // secretJSONFieldPattern matches JSON string fields that hold a token whatever
