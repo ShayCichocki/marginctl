@@ -336,9 +336,7 @@ func (m *Model) submitNewChapter(name string) (tea.Model, tea.Cmd) {
 	m.markCurrentChapter(path)
 	// Switch to outline mode and focus editor
 	m.leftPaneMode = PaneModeOutline
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.projectnav.Blur()
+	m.focusEditor()
 	return m, nil
 }
 
@@ -363,9 +361,7 @@ func (m *Model) submitNewStateEntry(name string) (tea.Model, tea.Cmd) {
 	m.statenav.SetCurrentFile(path)
 	// Switch to outline mode and focus editor
 	m.leftPaneMode = PaneModeOutline
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.statenav.Blur()
+	m.focusEditor()
 	if warn != nil {
 		m.setNotice("Created " + filepath.Base(path) + " (warning: " + warn.Error() + ")")
 	}

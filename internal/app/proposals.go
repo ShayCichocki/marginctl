@@ -245,12 +245,13 @@ func (m *Model) showProposalList() {
 		}
 	}
 	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(m.pendingAction.Proposals, targets, m.pendingAction.Skipped)}, m.pendingAction.ID, m.pendingAction.Operation)
-	if m.focus != FocusLeftPane {
-		m.focus = FocusResults
-		m.editor.Blur()
+	// A navigator the user is working in keeps focus.
+	if m.focus == FocusLeftPane {
+		m.updateLayout()
+		m.updateStatusBar()
+		return
 	}
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 }
 
 // refreshProposalPane re-renders the list after a per-proposal change, or, when
@@ -338,9 +339,8 @@ func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped i
 		targets = append(targets, target)
 	}
 
-	m.focus = FocusEditor
 	if len(fresh) == 0 {
-		m.editor.Focus()
+		m.focusEditor()
 		if len(props) == 0 && skipped.total() == 0 {
 			m.setNotice("No new state entries found to add")
 		} else {
@@ -355,10 +355,7 @@ func (m *Model) showStateProposals(props []command.StateProposal, parseSkipped i
 	m.proposalReviewN = 0
 	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: proposalListText(fresh, targets, skipped)}, m.nextActionID, shown)
 	m.noteEarlierRevision(op)
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return m, nil
 }
 
@@ -374,9 +371,7 @@ func (m *Model) applyStateProposals(id uint64) (tea.Model, tea.Cmd) {
 	}
 	earlier := skipped.total()
 	m.clearPendingAction()
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.updateLayout()
+	m.focusEditor()
 
 	if m.state == nil {
 		return m, nil

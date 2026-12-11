@@ -42,7 +42,7 @@ func shownFocus(t *testing.T, m Model) focusShown {
 func wantEditorFocus(t *testing.T, m Model, ctx string) {
 	t.Helper()
 	got := shownFocus(t, m)
-	if m.focus != FocusEditor || !got.editor || got.outline || got.chapters || got.state {
+	if m.focus != FocusEditor || !got.editor || got.outline || got.chapters || got.state || got.label != "EDIT" {
 		t.Fatalf("%s: focus=%v shown=%+v, want the editor alone\n%s", ctx, m.focus, got, m.View())
 	}
 }
@@ -50,7 +50,7 @@ func wantEditorFocus(t *testing.T, m Model, ctx string) {
 func wantResultsFocus(t *testing.T, m Model, ctx string) {
 	t.Helper()
 	got := shownFocus(t, m)
-	if m.focus != FocusResults || got.editor {
+	if m.focus != FocusResults || got.editor || got.label != "RESULT" {
 		t.Fatalf("%s: focus=%v shown=%+v, want the results pane\n%s", ctx, m.focus, got, m.View())
 	}
 }
@@ -156,4 +156,58 @@ func TestNarrowPaneOpenersExplainTheBounce(t *testing.T) {
 	if got := shownFocus(t, m); m.focus != FocusLeftPane || !got.outline || got.editor {
 		t.Fatalf("widened: focus=%v shown=%+v", m.focus, got)
 	}
+}
+
+// An LLM result that arrives while a navigator has focus takes focus without
+// leaving the navigator drawn as focused too.
+func TestArrivingResultBlursTheNavigator(t *testing.T) {
+	m, _, _ := pendingModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 160, Height: 30})
+	m = runColon(m, "ShowOutline")
+	m = update(m, llmcmd.ResponseMsg{Operation: pendingOp(&m, command.BindSource),
+		Result: command.Result{Type: command.ResultText, Content: "report"}})
+	if got := shownFocus(t, m); m.focus != FocusResults || got.outline || got.editor || got.label != "RESULT" {
+		t.Fatalf("focus=%v shown=%+v, want the results pane alone", m.focus, got)
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyEscape})
+	wantEditorFocus(t, m, "esc from the report")
+}
+
+// The status bar names the focused pane as soon as focus moves.
+func TestStatusBarNamesThePaneFocusMovedTo(t *testing.T) {
+	m := sizedModel(t)
+	m = runColon(m, "ShowOutline")
+	m = update(m, tea.KeyMsg{Type: tea.KeyEscape})
+	if got := shownFocus(t, m); got.label != "EDIT" {
+		t.Fatalf("after esc from the outline the status bar says %q", got.label)
+	}
+	m.err = errExternalChange
+	m = update(m, keyRunes("l"))
+	m = runColon(m, "notifications")
+	if got := shownFocus(t, m); got.label != "RESULT" {
+		t.Fatalf(":notifications: the status bar says %q", got.label)
+	}
+}
+
+// Every results-pane opener follows showResultAction's rules: a narrow terminal
+// gets the widen hint, and a navigator still waiting for focus gives way, so
+// closing the result does not jump into the navigator.
+func TestEveryResultOpenerFollowsTheSameRules(t *testing.T) {
+	m := sizedModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 50, Height: 24})
+	m = runColon(m, "ShowOutline") // bounced: too narrow for a navigator
+	if !m.pendingPaneFocus {
+		t.Fatal("precondition: the navigator should be waiting for focus")
+	}
+	m = runColon(m, "help")
+	if !strings.Contains(m.View(), "Result ready — widen the terminal") {
+		t.Fatalf("narrow :help gave no hint:\n%s", m.View())
+	}
+	if m.pendingPaneFocus {
+		t.Fatal(":help left the navigator waiting for focus")
+	}
+	m = update(m, tea.WindowSizeMsg{Width: 160, Height: 30})
+	wantResultsFocus(t, m, "widened")
+	m = update(m, tea.KeyMsg{Type: tea.KeyEscape})
+	wantEditorFocus(t, m, "help closed")
 }

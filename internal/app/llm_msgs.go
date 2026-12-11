@@ -157,10 +157,7 @@ func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd
 	m.llmReq.streamCh = msg.Ch
 	m.results.StreamText(m.llmReq.streamBuf)
 	m.noteEarlierRevision(msg.Operation)
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return m, llmcmd.WaitForStream(msg.Ch, msg.Operation)
 }
 
@@ -234,14 +231,16 @@ func (m *Model) handleStreamEnd(msg llmcmd.StreamEndMsg) (tea.Model, tea.Cmd) {
 		}
 		content += llmcmd.FailureLine(msg.Err, msg.Err.Error())
 		m.results.Show(command.Result{Type: command.ResultError, Content: content})
-	} else if note := llmcmd.FormatUsage(msg.Usage, m.llmClient.Model()); note != "" {
-		m.setNotice("✓ " + note)
 	}
 	m.noteEarlierRevision(msg.Operation)
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
+	// The usage note reports the finished request, so it outranks the
+	// widen-the-terminal hint.
+	if msg.Err == nil {
+		if note := llmcmd.FormatUsage(msg.Usage, m.llmClient.Model()); note != "" {
+			m.setNotice("✓ " + note)
+		}
+	}
 	return m, nil
 }
 
@@ -280,9 +279,7 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 		m.results.ShowAction(res, 0, shown)
 	}
 	m.noteEarlierRevision(msg.Operation)
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
+	m.focusResults()
 	// Surface token usage/cost on success (non-error, non-diff-stale path).
 	if res.Type != command.ResultError {
 		if note := llmcmd.FormatUsage(msg.Usage, m.llmClient.Model()); note != "" {
@@ -305,9 +302,7 @@ func (m *Model) handleDiffAccepted(msg results.DiffAcceptedMsg) (tea.Model, tea.
 	} else {
 		m.applyDiff(msg)
 	}
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.updateStatusBar()
+	m.focusEditor()
 	return m, nil
 }
 
@@ -334,9 +329,7 @@ func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea
 		m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
 		m.setNotice("Voice guide saved to state/style/voice.md")
 	}
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.updateStatusBar()
+	m.focusEditor()
 	return m, nil
 }
 
@@ -346,9 +339,7 @@ func (m *Model) handleDiffRejected(msg results.DiffRejectedMsg) (tea.Model, tea.
 		return m, nil
 	}
 	m.clearPendingAction()
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.updateStatusBar()
+	m.focusEditor()
 	return m, nil
 }
 

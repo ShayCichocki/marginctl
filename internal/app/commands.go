@@ -164,9 +164,7 @@ func (m *Model) cmdNotifications(_, _ string) tea.Cmd {
 		content = n.Operation + "\n\n" + content
 	}
 	m.results.Show(command.Result{Type: command.ResultError, Content: content})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
+	m.focusResults()
 	return nil
 }
 
@@ -277,9 +275,7 @@ func (m *Model) runRegistryCommand(c *command.Command) tea.Cmd {
 	if result.Type == command.ResultText || result.Type == command.ResultList || result.Type == command.ResultError || result.Type == command.ResultDiff {
 		if result.Content != "" || len(result.Items) > 0 || result.ProposedText != "" {
 			m.results.Show(result)
-			m.focus = FocusResults
-			m.editor.Blur()
-			m.updateLayout()
+			m.focusResults()
 		}
 	}
 

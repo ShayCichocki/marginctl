@@ -43,10 +43,10 @@ func (m *Model) clearPendingAction() {
 	if m.results.ReviewOnly() {
 		m.results.Hide()
 		if m.focus == FocusResults {
-			m.focus = FocusEditor
-			m.editor.Focus()
+			m.focusEditor()
+		} else {
+			m.updateLayout()
 		}
-		m.updateLayout()
 	}
 }
 
@@ -158,10 +158,7 @@ func (m *Model) replaceCommand(arg string) tea.Cmd {
 	m.nextActionID++
 	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingReplace, Replace: replaceRequest{old: old, replacement: replacement}}
 	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: preview}, m.nextActionID, command.Operation{})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return nil
 }
 
@@ -173,9 +170,7 @@ func (m *Model) applyPendingReplace(id uint64) (tea.Model, tea.Cmd) {
 	}
 	req := m.pendingAction.Replace
 	m.clearPendingAction()
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.updateLayout()
+	m.focusEditor()
 	// The clean-buffer check in replaceCommand predates the confirmation; the
 	// reload below would discard unsaved edits made since.
 	if m.editor.Dirty {

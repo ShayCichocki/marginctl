@@ -197,7 +197,6 @@ func New() Model {
 		styles:          styles,
 		connectDeps:     defaultConnectDeps(),
 		unnamedBufferID: loadUnnamedBufferID(),
-		focus:           FocusEditor,
 		leftPaneMode:    PaneModeOutline,
 		leftPaneVisible: true,
 		navWidth:        24,
@@ -205,6 +204,8 @@ func New() Model {
 		notice:          notice,
 		noticeIsErr:     noticeIsErr,
 	}
+	// focus starts at its zero value, FocusEditor, matching the panes: a new
+	// editor is focused and every other pane starts blurred.
 	m.recovery = detectRecovery("", m.unnamedBufferID)
 	if m.recovery.present {
 		// An informational prompt, not a failure: keep it out of the red error

@@ -62,8 +62,8 @@ func (m *Model) setResultsVisible(visible bool) {
 		m.clearPendingAction()
 		m.pendingResultsFocus = false // deliberate close: don't re-grab focus later
 		if m.focus == FocusResults {
-			m.focus = FocusEditor
-			m.editor.Focus()
+			m.focusEditor()
+			return
 		}
 	}
 	m.updateLayout()
@@ -75,8 +75,8 @@ func (m *Model) toggleLeftPane() {
 	if !m.leftPaneVisible {
 		m.pendingPaneFocus = false
 		if m.focus == FocusLeftPane {
-			m.focus = FocusEditor
-			m.editor.Focus()
+			m.focusEditor()
+			return
 		}
 	}
 	m.updateLayout()
@@ -86,8 +86,8 @@ func (m *Model) toggleDistractionFree() {
 	m.distractionFree = !m.distractionFree
 	if m.distractionFree {
 		m.pendingResultsFocus, m.pendingPaneFocus = false, false
-		m.focus = FocusEditor
-		m.editor.Focus()
+		m.focusEditor()
+		return
 	}
 	m.updateLayout()
 }
@@ -99,36 +99,20 @@ func (m *Model) showResult(result command.Result) {
 // showResultAction is showResult for a display bound to an operation, so the
 // pane takes part in the stale/invalidate paths.
 func (m *Model) showResultAction(result command.Result, id uint64, op command.Operation) {
-	m.pendingPaneFocus = false
 	m.results.ShowAction(result, id, op)
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout() // reconcileFocus bounces focus back if the pane can't fit
-	if m.focus != FocusResults {
-		m.setNotice("Result ready — widen the terminal to review it")
-	}
+	m.focusResults()
 }
 
 func (m *Model) showPane(pane command.Pane) {
-	m.pendingResultsFocus = false
 	m.leftPaneVisible, m.distractionFree = true, false
+	mode := PaneModeOutline
 	switch pane {
 	case command.PaneProject:
 		m.refreshProjectNav()
-		m.leftPaneMode = PaneModeProject
-		m.projectnav.Focus()
+		mode = PaneModeProject
 	case command.PaneState:
 		m.refreshStateNav()
-		m.leftPaneMode = PaneModeState
-		m.statenav.Focus()
-	default:
-		m.leftPaneMode = PaneModeOutline
-		m.outline.Focus()
+		mode = PaneModeState
 	}
-	m.focus = FocusLeftPane
-	m.editor.Blur()
-	m.updateLayout() // reconcileFocus bounces focus back if the pane can't fit
-	if m.focus != FocusLeftPane {
-		m.setNotice("Navigator needs a wider terminal")
-	}
+	m.focusLeftPane(mode)
 }

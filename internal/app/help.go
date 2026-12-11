@@ -13,10 +13,7 @@ import (
 // showHelp renders the keybinding/command reference in the results pane.
 func (m *Model) showHelp() tea.Cmd {
 	m.results.Show(command.Result{Type: command.ResultText, Content: m.helpText()})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return nil
 }
 

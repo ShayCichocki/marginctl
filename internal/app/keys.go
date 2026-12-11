@@ -122,11 +122,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		// If in left pane, return to editor
 		if m.focus == FocusLeftPane {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			m.outline.Blur()
-			m.projectnav.Blur()
-			m.statenav.Blur()
+			m.focusEditor()
 			return m, nil
 		}
 	}
@@ -173,10 +169,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// its width immediately; the follow-up message must not be preempted
 		// here (an accept still needs the pending action intact).
 		if !m.results.Visible() {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			m.updateLayout()
-			m.updateStatusBar()
+			m.focusEditor()
 		}
 		cmds = append(cmds, cmd)
 	default:

@@ -217,10 +217,7 @@ func (m *Model) handleResultsClosed(msg results.ResultsClosedMsg) (tea.Model, te
 func (m *Model) handleHeadingSelected(msg outline.HeadingSelectedMsg) (tea.Model, tea.Cmd) {
 	// Jump to heading in editor
 	m.editor.GoToLine(msg.Line)
-	// Switch focus back to editor
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.outline.Blur()
+	m.focusEditor()
 	return m.finishUpdate(nil)
 }
 

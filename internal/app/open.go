@@ -26,7 +26,6 @@ func (m *Model) OpenPath(path string) error {
 	staged.outline = outline.NewWithStyles(m.styles)
 	staged.editor = editor.NewWithStyles(m.styles)
 	staged.results = results.NewWithStyles(m.styles)
-	staged.focus = FocusEditor
 	staged.clearPendingAction()
 	staged.recovery = recoveryState{}
 	staged.lastSwapContent = ""
@@ -34,6 +33,7 @@ func (m *Model) OpenPath(path string) error {
 	staged.loadedFingerprint = fsutil.Fingerprint{}
 	staged.leftPaneMode = PaneModeOutline
 	staged.llmReq = llmRequest{id: m.llmReq.id + 1}
+	staged.focusEditor()
 
 	if err := staged.project.Open(path); err != nil {
 		return err

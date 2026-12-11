@@ -159,10 +159,7 @@ func (m *Model) listNotesCommand(filters ...string) tea.Cmd {
 		targets = append(targets, command.SearchTarget{Path: m.project.CurrentFile, Line: n.Row + 1})
 	}
 	m.results.Show(command.Result{Type: command.ResultList, Items: items, SearchTargets: targets})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return nil
 }
 

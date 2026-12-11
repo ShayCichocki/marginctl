@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
@@ -23,54 +22,6 @@ func (m *Model) updateLayout() {
 	m.prompt.input.SetWidth(max(1, m.width-2))
 	m.statusbar.SetWidth(m.width)
 	m.reconcileFocus()
-}
-
-// reconcileFocus keeps keyboard focus off a pane the current layout does not
-// render. Focusing an unrendered results pane would let a diff or cross-file
-// replace be accepted sight-unseen (y/n), and an unrendered navigator would take
-// Enter for a file load. When the owning pane reappears (e.g. the terminal is
-// widened) focus returns to it, so a pending result stays reachable rather than
-// stranded. Called at the end of every updateLayout, so focus and visibility can
-// never drift apart.
-//
-// Note: the FocusEditor case consults activePrompt, which includes the connect
-// prompt derived from connect state (not just the stored prompt.kind). So an
-// open connect picker also holds off pending-pane re-focus, like any other
-// bottom-line prompt.
-func (m *Model) reconcileFocus() {
-	switch m.focus {
-	case FocusResults:
-		if !m.layout.ResultsVisible {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			// Content is still shown (results.Visible()) — remember to return once
-			// it fits. A deliberate close clears visibility first, so this stays false.
-			m.pendingResultsFocus = m.results.Visible()
-		}
-	case FocusLeftPane:
-		if !m.layout.LeftVisible {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			m.pendingPaneFocus = true
-		}
-	case FocusEditor:
-		// Don't pull focus out from under active typing or a bottom-line prompt;
-		// the pending pane will be re-grabbed on the next layout pass once the user
-		// is idle in normal mode. Esc always returns to the editor regardless.
-		if m.activePrompt() != promptNone || m.editor.Mode == editor.ModeInsert {
-			return
-		}
-		switch {
-		case m.pendingResultsFocus && m.layout.ResultsVisible:
-			m.pendingResultsFocus = false
-			m.focus = FocusResults
-			m.editor.Blur()
-		case m.pendingPaneFocus && m.layout.LeftVisible:
-			m.pendingPaneFocus = false
-			m.focus = FocusLeftPane
-			m.editor.Blur()
-		}
-	}
 }
 
 func (m *Model) parseOutlineNow(content string) {
