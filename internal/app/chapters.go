@@ -102,3 +102,19 @@ func sameFile(a, b string) bool {
 	bb, _ := filepath.Abs(b)
 	return filepath.Clean(aa) == filepath.Clean(bb)
 }
+
+// markCurrentChapter points the chapter navigator at path and hands it the
+// chapter's current title heading, read here so the pane itself does no disk
+// I/O. The app calls it after every save or load of the active file, so an
+// edited title shows up immediately.
+func (m *Model) markCurrentChapter(path string) {
+	// Only a listed chapter is read: Project.Refresh lists regular, non-symlink
+	// .md files, so a state file, loose file, or swapped-in FIFO is never opened.
+	for _, c := range m.project.ListChapters() {
+		if c.Path == path {
+			m.projectnav.SetChapterTitle(path, project.ReadChapterTitle(path))
+			break
+		}
+	}
+	m.projectnav.SetCurrentFile(path)
+}

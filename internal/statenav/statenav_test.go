@@ -90,7 +90,7 @@ func covCursorOn(t *testing.T, m *Model, label string, header bool) {
 	t.Helper()
 	for i, it := range m.items {
 		if it.label == label && it.isHeader == header {
-			m.cursor = i
+			m.list.SetCursor(i)
 			return
 		}
 	}
@@ -143,7 +143,7 @@ func TestEnterOnHeaderEmitsNothing(t *testing.T) {
 		if !it.isHeader {
 			continue
 		}
-		m.cursor = i
+		m.list.SetCursor(i)
 		if _, cmd := covKey(m, "enter"); cmd != nil {
 			t.Fatalf("Enter on header %q emitted %#v", it.label, cmd())
 		}
@@ -156,9 +156,9 @@ func TestBlurredModelIgnoresKeys(t *testing.T) {
 	if m.Focused() {
 		t.Fatal("still focused")
 	}
-	before := m.cursor
+	before := m.list.Cursor()
 	nm, cmd := covKey(m, "j")
-	if cmd != nil || nm.cursor != before {
+	if cmd != nil || nm.list.Cursor() != before {
 		t.Fatal("blurred model reacted to input")
 	}
 	if _, cmd = covKey(m, "enter"); cmd != nil {
@@ -170,37 +170,37 @@ func TestMotionClampsAtBothEnds(t *testing.T) {
 	m := covModel()
 	last := len(m.items) - 1
 	m, _ = covKey(m, "G")
-	if m.cursor != last {
-		t.Fatalf("G -> %d, want %d", m.cursor, last)
+	if m.list.Cursor() != last {
+		t.Fatalf("G -> %d, want %d", m.list.Cursor(), last)
 	}
 	for i := 0; i < 3; i++ {
 		m, _ = covKey(m, "j")
 	}
-	if m.cursor != last {
-		t.Fatalf("j past end -> %d, want %d", m.cursor, last)
+	if m.list.Cursor() != last {
+		t.Fatalf("j past end -> %d, want %d", m.list.Cursor(), last)
 	}
 	m, _ = covKey(m, "down")
-	if m.cursor != last {
-		t.Fatalf("down past end -> %d", m.cursor)
+	if m.list.Cursor() != last {
+		t.Fatalf("down past end -> %d", m.list.Cursor())
 	}
 	m, _ = covKey(m, "g")
-	if m.cursor != 0 {
-		t.Fatalf("g -> %d", m.cursor)
+	if m.list.Cursor() != 0 {
+		t.Fatalf("g -> %d", m.list.Cursor())
 	}
 	for i := 0; i < 3; i++ {
 		m, _ = covKey(m, "k")
 	}
 	m, _ = covKey(m, "up")
-	if m.cursor != 0 {
-		t.Fatalf("k before start -> %d", m.cursor)
+	if m.list.Cursor() != 0 {
+		t.Fatalf("k before start -> %d", m.list.Cursor())
 	}
 	m, _ = covKey(m, "j")
-	if m.cursor != 1 {
-		t.Fatalf("j -> %d", m.cursor)
+	if m.list.Cursor() != 1 {
+		t.Fatalf("j -> %d", m.list.Cursor())
 	}
 	m, _ = covKey(m, "k")
-	if m.cursor != 0 {
-		t.Fatalf("k -> %d", m.cursor)
+	if m.list.Cursor() != 0 {
+		t.Fatalf("k -> %d", m.list.Cursor())
 	}
 }
 
@@ -209,10 +209,10 @@ func TestEscIsNotConsumedSoAppCanBackOut(t *testing.T) {
 	// swallow it into a selection/creation message nor move the cursor.
 	m := covModel()
 	covCursorOn(t, &m, "Bob", false)
-	before := m.cursor
+	before := m.list.Cursor()
 	nm, cmd := covKey(m, "esc")
-	if cmd != nil || nm.cursor != before {
-		t.Fatalf("Esc changed state: cursor %d->%d cmd=%v", before, nm.cursor, cmd != nil)
+	if cmd != nil || nm.list.Cursor() != before {
+		t.Fatalf("Esc changed state: cursor %d->%d cmd=%v", before, nm.list.Cursor(), cmd != nil)
 	}
 }
 
@@ -270,8 +270,8 @@ func TestSelectionStaysInBoundsWhenListShrinks(t *testing.T) {
 	m, _ = covKey(m, "G")
 	files, _ := covFixture()
 	m.SetStateFilesWithCategories(files[:3], []string{"characters"})
-	if m.cursor < 0 || m.cursor >= len(m.items) {
-		t.Fatalf("cursor %d out of range [0,%d)", m.cursor, len(m.items))
+	if m.list.Cursor() < 0 || m.list.Cursor() >= len(m.items) {
+		t.Fatalf("cursor %d out of range [0,%d)", m.list.Cursor(), len(m.items))
 	}
 	// Enter now either selects a real file or nothing, but never panics.
 	_, cmd := covKey(m, "enter")
@@ -313,7 +313,7 @@ func TestEmptyListIsSafe(t *testing.T) {
 
 func TestZeroItemNavigatorNeverPanicsOnMotionThenEnter(t *testing.T) {
 	// A model that was never populated has zero items. j/G drive the cursor to
-	// -1 (clamp in moveCursor/skipTopLevelHeaders uses len-1), after which
+	// -1 (the clamp in moveCursor and G uses len-1), after which
 	// Enter indexes m.items[-1].
 	m := New()
 	m.Focus()
@@ -325,21 +325,21 @@ func TestZeroItemNavigatorNeverPanicsOnMotionThenEnter(t *testing.T) {
 	for _, k := range []string{"j", "G", "enter"} {
 		m, _ = covKey(m, k)
 	}
-	if m.cursor < 0 {
-		t.Fatalf("cursor = %d on an empty navigator", m.cursor)
+	if m.list.Cursor() < 0 {
+		t.Fatalf("cursor = %d on an empty navigator", m.list.Cursor())
 	}
 }
 
 func TestSetCurrentFileMovesCursorAndMarksCurrent(t *testing.T) {
 	m := covModel()
 	m.SetCurrentFile("/s/locations/Paris.md")
-	if got := m.items[m.cursor]; got.stateFile == nil || got.stateFile.Path != "/s/locations/Paris.md" {
+	if got := m.items[m.list.Cursor()]; got.stateFile == nil || got.stateFile.Path != "/s/locations/Paris.md" {
 		t.Fatalf("cursor on %+v", got)
 	}
-	before := m.cursor
+	before := m.list.Cursor()
 	m.SetCurrentFile("/s/does/not/exist.md")
-	if m.cursor != before {
-		t.Fatalf("unknown path moved the cursor %d -> %d", before, m.cursor)
+	if m.list.Cursor() != before {
+		t.Fatalf("unknown path moved the cursor %d -> %d", before, m.list.Cursor())
 	}
 	if m.currentFile != "/s/does/not/exist.md" {
 		t.Fatalf("currentFile = %q", m.currentFile)
