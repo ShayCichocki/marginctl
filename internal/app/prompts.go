@@ -1,8 +1,6 @@
 package app
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -11,6 +9,7 @@ import (
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	inputmodel "github.com/ShayCichocki/marginctl/internal/input"
+	"github.com/ShayCichocki/marginctl/internal/project"
 	"github.com/ShayCichocki/marginctl/internal/state"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
@@ -345,8 +344,12 @@ func (m *Model) submitNewChapter(name string) (tea.Model, tea.Cmd) {
 
 func (m *Model) submitNewStateEntry(name string) (tea.Model, tea.Cmd) {
 	// Create the new state file
-	path, err := m.state.CreateStateFileInCategory(name, m.prompt.stateType, m.prompt.stateCategory)
+	path, err := m.state.CreateStateFileWithBody(name, m.prompt.stateType, m.prompt.stateCategory, "")
 	m.prompt.stateCategory = ""
+	var warn error // the entry was written but the rescan afterwards failed
+	if err != nil && path != "" {
+		warn, err = err, nil
+	}
 	if err != nil {
 		m.err = err
 		return m, nil
@@ -363,6 +366,9 @@ func (m *Model) submitNewStateEntry(name string) (tea.Model, tea.Cmd) {
 	m.focus = FocusEditor
 	m.editor.Focus()
 	m.statenav.Blur()
+	if warn != nil {
+		m.setNotice("Created " + filepath.Base(path) + " (warning: " + warn.Error() + ")")
+	}
 	return m, nil
 }
 
@@ -429,9 +435,10 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.updateLayout()
 		m.updateStatusBar()
 		return m, nil
-	case tea.KeyTab:
+	case tea.KeyTab, tea.KeyShiftTab:
+		// Tab cycles forward through the matches, Shift+Tab backward.
 		m.promptEditOnly = true
-		m.prompt.input.CompletePath()
+		m.prompt.input.CompletePathDirection(msg.Type == tea.KeyShiftTab)
 		return m, nil
 
 	default:
@@ -440,55 +447,13 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+// createNewProject scaffolds a project at path (project.Scaffold refuses a
+// non-empty directory, a file, or a symlink, and cleans up after a failure),
+// then opens it.
 func (m *Model) createNewProject(path string) error {
-	// Never scaffold over an existing project: require the target to be absent
-	// or an empty directory, so no existing chapter/state file is overwritten.
-	if info, err := os.Stat(path); err == nil {
-		if !info.IsDir() {
-			return fmt.Errorf("%s already exists and is not a directory", path)
-		}
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return err
-		}
-		if len(entries) > 0 {
-			return fmt.Errorf("%s already exists and is not empty", path)
-		}
-	} else if !os.IsNotExist(err) {
+	root, err := project.Scaffold(path)
+	if err != nil {
 		return err
 	}
-
-	// Create the project directory structure
-	chaptersDir := filepath.Join(path, "chapters")
-	if err := os.MkdirAll(chaptersDir, 0755); err != nil {
-		return err
-	}
-
-	// Create state directory structure
-	stateDir := filepath.Join(path, "state")
-	for _, sub := range []string{"characters", "locations", "style"} {
-		if err := os.MkdirAll(filepath.Join(stateDir, sub), 0755); err != nil {
-			return err
-		}
-	}
-
-	// Create default state files and chapter 1. The empty-target check above
-	// guarantees none of these exist yet, so a plain atomic write is safe.
-	files := []struct {
-		path    string
-		content string
-	}{
-		{filepath.Join(stateDir, "timeline.md"), "# Timeline\n\n"},
-		{filepath.Join(stateDir, "open_threads.md"), "# Open Threads\n\n"},
-		{filepath.Join(stateDir, "style", "voice.md"), state.DefaultVoiceGuideContent()},
-		{filepath.Join(chaptersDir, "001_chapter_1.md"), "# Chapter 1\n\n"},
-	}
-	for _, f := range files {
-		if err := fsutil.WriteFile(f.path, []byte(f.content), 0644); err != nil {
-			return err
-		}
-	}
-
-	// Open the new project
-	return m.OpenPath(path)
+	return m.OpenPath(root)
 }

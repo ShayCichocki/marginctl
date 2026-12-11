@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -95,9 +97,18 @@ func (m *Model) quitCmd() tea.Cmd {
 		m.setErrorNotice("Unsaved changes — :w to save, :q! to discard")
 		return nil
 	}
-	m.saveSession()
 	// An unresolved recovery offer survives every quit. Only :discard or a
-	// save removes it; a quit removes just this session's own swap.
+	// save removes it; a quit removes just this session's own swap. A swap
+	// that cannot be removed would be offered for recovery next time, and the
+	// notification that says so is never seen once the program exits, so a
+	// plain quit refuses and names the file; :q! quits anyway.
+	if live := m.liveSwapPath(); live != "" && live != m.recovery.swapPath {
+		if err := removeFile(live); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.setErrorNotice(fmt.Sprintf("Cannot remove swap %s: %v; :q! quits anyway", filepath.Base(live), err))
+			return nil
+		}
+	}
+	m.saveSession()
 	m.removeLiveSwap()
 	return tea.Quit
 }
@@ -346,19 +357,59 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 			if v.Category == "locations" {
 				typ = state.StateLocation
 			}
-			if _, err := m.state.CreateStateFileWithBody(v.Name, typ, "", v.Body); err != nil {
+			path, err := m.state.CreateStateFileWithBody(v.Name, typ, "", v.Body)
+			switch {
+			case err != nil && path == "":
 				m.err = err
-			} else {
+			case err != nil:
+				// The entry was written; only the rescan afterwards failed.
+				m.statenav.SetStateFilesWithCategories(m.state.All(), m.state.Categories())
+				m.setNotice("Created " + filepath.Base(path) + " (warning: " + err.Error() + ")")
+			default:
 				m.refreshStateNav()
 			}
 		}
 	case command.AppendStateIntent:
 		if m.state != nil {
-			m.err = m.state.AppendToFile(v.Path, v.Text)
+			if err := m.appendToStateFile(v.Path, v.Text); err != nil {
+				m.err = err
+			}
 		}
+	default:
+		// A new intent type with no case above would otherwise do nothing at
+		// all; say so (TestEveryRegisteredCommandIntentIsHandled fails first).
+		m.setErrorNotice(fmt.Sprintf("internal error: unhandled command intent %T", intent))
 	}
 	m.updateStatusBar()
 	return m, nil
+}
+
+// appendToStateFile appends text to a fixed top-level state file (timeline.md)
+// through the save coordinator, like a proposal append: the write carries the
+// fingerprint of what was read, a clean open buffer of the same file is
+// reloaded, and a dirty one refuses the write.
+func (m *Model) appendToStateFile(name, text string) error {
+	if err := fsutil.PlainName(name); err != nil {
+		return fmt.Errorf("invalid state file name %q", name)
+	}
+	path := filepath.Join(m.project.Root, "state", name)
+	loaded, err := m.persistence.load(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("state/%s does not exist; run :InitState first", name)
+		}
+		return err
+	}
+	content := loaded.content
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	content += "\n" + text + "\n"
+	if err := m.writeExternalDocument(path, content, loaded.fingerprint); err != nil {
+		return err
+	}
+	m.setNotice("Appended to state/" + name)
+	return nil
 }
 
 func (m *Model) executeCommand(cmd string) tea.Cmd {
