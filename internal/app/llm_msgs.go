@@ -307,10 +307,7 @@ func (m *Model) handleStreamEnd(msg streamEndMsg) (tea.Model, tea.Cmd) {
 	m.llmReq.status = ""
 	m.llmReq.streamCh = nil
 	if msg.err != nil {
-		label := map[llm.StreamErrorKind]string{
-			llm.StreamErrorCanceled: "Cancelled", llm.StreamErrorTimeout: "Timed out",
-			llm.StreamErrorProtocol: "Incomplete response", llm.StreamErrorProvider: "Provider failed",
-		}[llm.ClassifyStreamError(msg.err)]
+		label := llmcmd.ErrorLabel(msg.err)
 		content := m.llmReq.streamBuf
 		if content != "" {
 			content += "\n\n"
@@ -340,6 +337,10 @@ func (m *Model) handleLLMResponse(msg llmcmd.ResponseMsg) (tea.Model, tea.Cmd) {
 	m.llmReq.loading = false
 	m.llmReq.status = ""
 	res := msg.Result
+	// A failure carries its kind, shown the way a stream failure is: label, then text.
+	if msg.Err != nil && res.Type == command.ResultError {
+		res.Content = llmcmd.ErrorLabel(msg.Err) + ": " + res.Content
+	}
 	// A splice-type result (diff) is only safe to apply to the exact buffer
 	// it was computed against. Guard emptiness and staleness before showing.
 	if res.Type == command.ResultDiff {
@@ -391,8 +392,9 @@ func (m *Model) handleDiffAccepted(msg results.DiffAcceptedMsg) (tea.Model, tea.
 }
 
 func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea.Model, tea.Cmd) {
-	// Write on accept only, on the live model (never from a tea.Cmd
-	// goroutine). WriteVoiceGuide is atomic and keeps a .bak of the prior guide.
+	// Write on accept only, on the live model (never from a tea.Cmd goroutine),
+	// through writeExternalDocument below: it checks the target's fingerprint and
+	// writes atomically.
 	if msg.Operation.Target == "" || !m.pendingMatches(msg.ActionID, msg.Operation) || !m.stillCurrent(msg.Operation, deciding) {
 		m.setErrorNotice("Stale voice guide discarded — project or target changed")
 		m.clearPendingAction()
