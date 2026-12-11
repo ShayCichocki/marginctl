@@ -19,44 +19,22 @@ func (m *Model) startBrowserConnectCmd(ctx context.Context, attemptID int) tea.C
 		if err != nil {
 			return connectBrowserReadyMsg{attemptID: attemptID, err: fmt.Errorf("start OpenAI browser auth: %w", err)}
 		}
-		listener, port, err := listenConnectCallback()
+		flow, err := auth.StartBrowserFlow(client, auth.BrowserFlowOptions{OpenBrowser: deps.openBrowser})
 		if err != nil {
 			return connectBrowserReadyMsg{attemptID: attemptID, err: err}
 		}
-		pkce, err := client.GeneratePKCE()
-		if err != nil {
-			closeListener(listener)
-			return connectBrowserReadyMsg{attemptID: attemptID, err: err}
-		}
-		state, err := randomConnectState()
-		if err != nil {
-			closeListener(listener)
-			return connectBrowserReadyMsg{attemptID: attemptID, err: err}
-		}
-		redirectURI := fmt.Sprintf("http://localhost:%d%s", port, connectCallbackPath)
-		url, err := client.AuthorizeURL(redirectURI, state, pkce)
-		if err != nil {
-			closeListener(listener)
-			return connectBrowserReadyMsg{attemptID: attemptID, err: err}
-		}
-		if deps.openBrowser != nil {
-			_ = deps.openBrowser(url)
-		}
-		return connectBrowserReadyMsg{attemptID: attemptID, ctx: ctx, client: client, listener: listener, redirectURI: redirectURI, state: state, verifier: pkce.Verifier, url: url}
+		return connectBrowserReadyMsg{attemptID: attemptID, ctx: ctx, flow: flow, redirectURI: flow.RedirectURI(), state: flow.State(), url: flow.URL()}
 	}
 }
 
 func (m *Model) waitBrowserConnectCmd(ready connectBrowserReadyMsg) tea.Cmd {
 	deps := m.connectDeps
 	return func() tea.Msg {
-		code, state, err := waitForBrowserCallback(ready.ctx, ready.listener)
+		code, err := ready.flow.Wait(ready.ctx)
 		if err != nil {
 			return connectResultMsg{attemptID: ready.attemptID, err: err}
 		}
-		if err := ready.client.ValidateCallbackState(ready.state, state); err != nil {
-			return connectResultMsg{attemptID: ready.attemptID, err: err}
-		}
-		tokens, err := ready.client.ExchangeCode(ready.ctx, auth.CodeExchange{Code: code, RedirectURI: ready.redirectURI, Verifier: ready.verifier})
+		tokens, err := ready.flow.Exchange(ready.ctx, code)
 		if err != nil {
 			return connectResultMsg{attemptID: ready.attemptID, err: err}
 		}
