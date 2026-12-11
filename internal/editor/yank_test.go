@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ func withStubClipboard(t *testing.T) {
 	t.Helper()
 	prevW, prevR := osClipboardWrite, osClipboardRead
 	var buf string
-	osClipboardWrite = func(s string) { buf = s }
+	osClipboardWrite = func(s string) error { buf = s; return nil }
 	osClipboardRead = func() (string, bool) { return buf, true }
 	t.Cleanup(func() {
 		osClipboardWrite = prevW
@@ -162,7 +163,7 @@ func TestDeleteLastRemainingLineLeavesEmptyBuffer(t *testing.T) {
 func TestExternalClipboardPasteIsCharwise(t *testing.T) {
 	// Simulate an external copy: the clipboard holds text we never yanked.
 	prevW, prevR := osClipboardWrite, osClipboardRead
-	osClipboardWrite = func(string) {}
+	osClipboardWrite = func(string) error { return nil }
 	osClipboardRead = func() (string, bool) { return "EXTERNAL", true }
 	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
 
@@ -211,7 +212,7 @@ func TestYankWritesClipboardOffTheUpdatePath(t *testing.T) {
 	prevW, prevR := osClipboardWrite, osClipboardRead
 	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
 	var writes []string
-	osClipboardWrite = func(s string) { writes = append(writes, s) }
+	osClipboardWrite = func(s string) error { writes = append(writes, s); return nil }
 	osClipboardRead = func() (string, bool) { return "", false }
 
 	m := New()
@@ -243,7 +244,7 @@ func TestPasteRightAfterYankUsesTheYank(t *testing.T) {
 	prevW, prevR := osClipboardWrite, osClipboardRead
 	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
 	clip := "EARLIER"
-	osClipboardWrite = func(s string) { clip = s }
+	osClipboardWrite = func(s string) error { clip = s; return nil }
 	osClipboardRead = func() (string, bool) { return clip, true }
 
 	m := New()
@@ -278,7 +279,7 @@ func TestClipboardWritesLandInRequestOrder(t *testing.T) {
 	prevW, prevR := osClipboardWrite, osClipboardRead
 	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
 	clip := ""
-	osClipboardWrite = func(s string) { clip = s }
+	osClipboardWrite = func(s string) error { clip = s; return nil }
 	osClipboardRead = func() (string, bool) { return clip, true }
 
 	m := New()
@@ -296,6 +297,57 @@ func TestClipboardWritesLandInRequestOrder(t *testing.T) {
 	m = press(m, "P")
 	if got, want := m.Content(), "first\nsecond\nsecond"; got != want {
 		t.Fatalf("P after both writes: %q, want %q", got, want)
+	}
+}
+
+// TestFailedClipboardWriteKeepsTheRegisterAuthoritative: when the write that
+// mirrors a yank fails, the clipboard still holds older text, so p pastes the
+// yank. A later external copy, or a later successful write, ends that.
+func TestFailedClipboardWriteKeepsTheRegisterAuthoritative(t *testing.T) {
+	prevW, prevR := osClipboardWrite, osClipboardRead
+	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
+	clip, failing := "STALE", true
+	osClipboardWrite = func(s string) error {
+		if failing {
+			return errors.New("clipboard tool failed")
+		}
+		clip = s
+		return nil
+	}
+	osClipboardRead = func() (string, bool) { return clip, true }
+
+	m := New()
+	m.SetContent("alpha\nbeta")
+	m = pressRunningCmds(m, "y", "y", "p")
+	if got, want := m.Content(), "alpha\nalpha\nbeta"; got != want {
+		t.Fatalf("p after a failed write: %q, want %q (the yank, not the stale clipboard)", got, want)
+	}
+	m = pressRunningCmds(m, "u")
+
+	clip = "EXTERNAL" // copied in another app after the failure
+	m = pressRunningCmds(m, "p")
+	if got, want := m.Content(), "aEXTERNALlpha\nbeta"; got != want {
+		t.Fatalf("p after an external copy: %q, want %q", got, want)
+	}
+	m = pressRunningCmds(m, "u")
+
+	// A failure with an unreadable clipboard keeps the register until a write
+	// succeeds.
+	osClipboardRead = func() (string, bool) { return "", false }
+	m = pressRunningCmds(m, "j", "y", "y")
+	osClipboardRead = func() (string, bool) { return clip, true }
+	m = pressRunningCmds(m, "p")
+	if got, want := m.Content(), "alpha\nbeta\nbeta"; got != want {
+		t.Fatalf("p after a failure with no readable clipboard: %q, want %q", got, want)
+	}
+	m = pressRunningCmds(m, "u")
+
+	failing = false
+	m = pressRunningCmds(m, "k", "y", "y")
+	clip = "NEWER"
+	m = pressRunningCmds(m, "p")
+	if got, want := m.Content(), "aNEWERlpha\nbeta"; got != want {
+		t.Fatalf("p after a successful write and an external copy: %q, want %q", got, want)
 	}
 }
 

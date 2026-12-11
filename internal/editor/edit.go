@@ -53,13 +53,10 @@ func (m *Model) setRegister(text string, linewise bool) {
 // effectiveRegister returns the text to paste and whether it is linewise.
 // If the OS clipboard holds something we did not put there (an external copy),
 // that text wins as a charwise paste; otherwise the unnamed register is used so
-// linewise yy/dd behavior is preserved. Until our own last write has landed the
-// clipboard can only hold older text, so it is not read at all.
+// linewise yy/dd behavior is preserved. See externalClipboard for when the
+// clipboard can only hold older text.
 func (m Model) effectiveRegister() (string, bool) {
-	if m.clipboardBehindRegister() {
-		return m.register, m.registerLine
-	}
-	if s, ok := osClipboardRead(); ok && s != "" && s != m.clipMirror {
+	if s, ok := m.externalClipboard(); ok {
 		return sanitizeClipboard(s), false
 	}
 	return m.register, m.registerLine

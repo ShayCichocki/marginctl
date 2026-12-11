@@ -262,7 +262,7 @@ func TestCountedPasteIsOneChangeAndReadsClipboardOnce(t *testing.T) {
 	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
 	var clip string
 	reads := 0
-	osClipboardWrite = func(s string) { clip = s }
+	osClipboardWrite = func(s string) error { clip = s; return nil }
 	osClipboardRead = func() (string, bool) { reads++; return clip, true }
 
 	m := New()
