@@ -140,15 +140,3 @@ func NewStyles(p Palette) Styles {
 	s.NavEmpty = lipgloss.NewStyle().Foreground(s.TextDim)
 	return s
 }
-
-// Deprecated package colors are the immutable dark defaults, retained only for
-// internal/results, which has not been given its own Styles yet. Models own a
-// Styles value and never read these.
-var (
-	Primary   = lipgloss.Color(Default().Primary)
-	Text      = lipgloss.Color(Default().Text)
-	TextDim   = lipgloss.Color(Default().TextDim)
-	BgPanel   = lipgloss.Color(Default().BgPanel)
-	DiffAdded = lipgloss.Color(Default().DiffAdded)
-	DiffRemov = lipgloss.Color(Default().DiffRemoved)
-)
