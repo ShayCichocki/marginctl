@@ -21,9 +21,12 @@ type LeftoverFile struct{ Name, Original, Reason string }
 
 // RenumberRecovery reports what RecoverInterruptedRenumber did.
 type RenumberRecovery struct {
-	Restored []string       // original base names put back, in scan order
-	Left     []LeftoverFile // staging files left exactly as they were
-	Notify   bool           // true when the app should tell the user
+	Restored []string // original base names put back, in scan order
+	// NotSynced lists restored names whose directory sync failed: the
+	// rename happened but might not survive a crash.
+	NotSynced []string
+	Left      []LeftoverFile // staging files left exactly as they were
+	Notify    bool           // true when the app should tell the user
 }
 
 // RecoverInterruptedRenumber looks for files an interrupted renumber left under
@@ -109,11 +112,15 @@ func (p *Project) RecoverInterruptedRenumber() RenumberRecovery {
 				continue
 			}
 		}
-		if err := renamePair(body, target); err != nil {
+		err := renamePair(body, target)
+		if !fsutil.Renamed(err) {
 			leave("rename failed: " + err.Error())
 			continue
 		}
 		rec.Restored = append(rec.Restored, orig)
+		if err != nil {
+			rec.NotSynced = append(rec.NotSynced, orig)
+		}
 	}
 
 	// A staged sidecar whose chapter is not staged: never guess its owner, since
@@ -150,6 +157,9 @@ func (r RenumberRecovery) Summary() string {
 	if len(r.Left) > 0 {
 		return fmt.Sprintf("Interrupted renumber: %d file(s) kept under temporary names (:notifications)", len(r.Left))
 	}
+	if len(r.NotSynced) > 0 {
+		return fmt.Sprintf("Restored %d chapter(s) after an interrupted renumber, not synced to disk (:notifications)", len(r.Restored))
+	}
 	return fmt.Sprintf("Restored %d chapter(s) after an interrupted renumber; check the order", len(r.Restored))
 }
 
@@ -162,6 +172,10 @@ func (r RenumberRecovery) Details() string {
 		for _, n := range r.Restored {
 			b.WriteString("  " + n + "\n")
 		}
+	}
+	if len(r.NotSynced) > 0 {
+		b.WriteString("Restored, but the chapters/ directory could not be synced to disk, so these\n")
+		b.WriteString("renames might not survive a crash: " + strings.Join(r.NotSynced, ", ") + "\n")
 	}
 	if len(r.Left) > 0 {
 		b.WriteString("Left untouched in chapters/ (hidden files; their text is intact):\n")

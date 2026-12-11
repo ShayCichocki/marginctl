@@ -51,7 +51,7 @@ func TestCreateRealisticNames(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
-		path, err := m.CreateStateFile(n, StateCharacter)
+		path, err := m.CreateStateFileWithBody(n, StateCharacter, "", "")
 		if err != nil {
 			t.Fatalf("%q: %v", n, err)
 		}
@@ -76,22 +76,22 @@ func TestCreateRealisticNames(t *testing.T) {
 
 func TestSameSlugGetsNumberedSuffix(t *testing.T) {
 	m := newInitializedManager(t)
-	a, err := m.CreateStateFile("Dr. Who", StateCharacter)
+	a, err := m.CreateStateFileWithBody("Dr. Who", StateCharacter, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := m.CreateStateFile("Dr Who?", StateCharacter)
+	b, err := m.CreateStateFileWithBody("Dr Who?", StateCharacter, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := m.CreateStateFile("dr-who!", StateCharacter)
+	c, err := m.CreateStateFileWithBody("dr-who!", StateCharacter, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if filepath.Base(a) != "dr-who.md" || filepath.Base(b) != "dr-who-2.md" || filepath.Base(c) != "dr-who-3.md" {
 		t.Fatalf("got %s %s %s", a, b, c)
 	}
-	if _, err := m.CreateStateFile("DR. WHO", StateCharacter); err != os.ErrExist {
+	if _, err := m.CreateStateFileWithBody("DR. WHO", StateCharacter, "", ""); err != os.ErrExist {
 		t.Fatalf("same display name (case-insensitive) err = %v, want ErrExist", err)
 	}
 }

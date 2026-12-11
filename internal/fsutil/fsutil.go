@@ -207,6 +207,33 @@ func ContainedPath(canonicalRoot, path string, allowMissing bool) (string, error
 	return abs, nil
 }
 
+// ContainedUnder validates path the way ContainedPath does from the project
+// root, so every component from the root down, the subdirectory itself
+// included, must not be a symlink, and also requires path to lie lexically
+// inside subdir, a clean relative directory under the root such as "state".
+// The subdirectory itself is accepted; callers that need a file inside it
+// compare the result with filepath.Join(projectRoot, subdir). Use it instead
+// of passing a subdirectory to ContainedPath as the root, which never checks
+// that subdirectory.
+func ContainedUnder(projectRoot, subdir, path string, allowMissing bool) (string, error) {
+	if subdir == "" || !filepath.IsLocal(subdir) {
+		return "", fmt.Errorf("%w: subdirectory %q", ErrUnsafePath, subdir)
+	}
+	root, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	got, err := ContainedPath(root, path, allowMissing)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(filepath.Join(root, subdir), got)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("%w: %s is outside %s", ErrUnsafePath, path, subdir)
+	}
+	return got, nil
+}
+
 // RejectSymlinkDir fails with ErrUnsafePath when dir itself is a symlink.
 // ContainedPath only inspects components below its root, so callers that pass
 // a subdirectory (e.g. <project>/state) as the root must check that directory
@@ -359,7 +386,6 @@ func WriteFilePrivate(path string, data []byte) error {
 // writeFile is the shared atomic-write core. When inheritMode is true it adopts
 // an existing target's permissions; when false it writes exactly perm.
 func writeFile(path string, data []byte, perm os.FileMode, inheritMode bool) error {
-	dir := filepath.Dir(path)
 	if inheritMode {
 		if info, err := os.Stat(path); err == nil {
 			perm = info.Mode().Perm()
@@ -367,43 +393,76 @@ func writeFile(path string, data []byte, perm os.FileMode, inheritMode bool) err
 			return err
 		}
 	}
-
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	staged, err := StageFile(path, data, perm)
 	if err != nil {
 		return err
+	}
+	// Best-effort cleanup: harmless no-op once the commit's rename succeeds.
+	defer func() { _ = staged.Discard() }()
+	return staged.Commit()
+}
+
+// StagedFile is a complete, fsynced temporary copy of a target's new contents,
+// written beside the target. Commit renames it over the target; Discard removes
+// it. A transaction that writes several files stages them all before it
+// commits any.
+type StagedFile struct {
+	// Path is the temporary file; Target is the file Commit replaces.
+	Path, Target string
+}
+
+// StageFile writes data to a new hidden temporary file in path's directory,
+// fsyncs it, and gives it exactly perm. Nothing at path changes. On error no
+// temporary file is left behind.
+func StageFile(path string, data []byte, perm os.FileMode) (StagedFile, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return StagedFile{}, err
 	}
 	tmpName := tmp.Name()
-	// Best-effort cleanup: harmless no-op once the rename below succeeds.
-	defer func() { _ = os.Remove(tmpName) }()
-
-	if _, err := tmp.Write(data); err != nil {
+	fail := func(err error) (StagedFile, error) {
 		_ = tmp.Close()
-		return err
+		_ = os.Remove(tmpName)
+		return StagedFile{}, err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return fail(err)
 	}
 	if err := os.Chmod(tmpName, perm); err != nil {
-		return err
+		return fail(err)
 	}
+	return StagedFile{Path: tmpName, Target: path}, nil
+}
 
-	if err := os.Rename(tmpName, path); err != nil {
+// Commit atomically renames the staged file over its target, then syncs the
+// directory so the rename survives a crash. A sync failure comes back wrapping
+// ErrNotDurable: the target already holds the new contents (see Renamed).
+func (s StagedFile) Commit() error {
+	if err := os.Rename(s.Path, s.Target); err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
+	if err := syncDir(filepath.Dir(s.Target)); err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrNotDurable, filepath.Base(s.Target), err)
+	}
+	return nil
+}
+
+// Discard removes the staged file. One already committed (or already removed)
+// is not an error.
+func (s StagedFile) Discard() error {
+	if s.Path == "" {
+		return nil
+	}
+	if err := os.Remove(s.Path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	err = d.Sync()
-	closeErr := d.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
+	return nil
 }
 
 // WriteFileWithBackup behaves like WriteFile but, when a file already exists at

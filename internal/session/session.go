@@ -98,7 +98,7 @@ func Save(key string, e Entry) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return fsutil.WriteFilePrivate(path, data)
+	return fsutil.WriteUserFilePrivate(path, data)
 }
 
 // RewriteFilePath updates a remembered current file after a transactional
@@ -125,7 +125,7 @@ func RewriteFilePath(key, oldPath, newPath string) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return fsutil.WriteFilePrivate(path, data)
+	return fsutil.WriteUserFilePrivate(path, data)
 }
 
 // prune drops the least-recently-modified entries until at most maxEntries
