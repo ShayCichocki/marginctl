@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/lipgloss"
 )
 
 func TestWrapShortLineUnchanged(t *testing.T) {
@@ -31,7 +31,7 @@ func TestWrapEmptyStringYieldsOneEmptyLine(t *testing.T) {
 func TestWrapBreaksAtSpacesWithinWidth(t *testing.T) {
 	got := Wrap("the quick brown fox jumps", 10)
 	for _, line := range got {
-		if w := runewidth.StringWidth(line); w > 10 {
+		if w := lipgloss.Width(line); w > 10 {
 			t.Fatalf("line %q width %d exceeds 10", line, w)
 		}
 	}
@@ -48,7 +48,7 @@ func TestWrapHardBreaksOverlongUnbrokenToken(t *testing.T) {
 		t.Fatalf("Wrap = %q, want the long token hard-split into multiple lines", got)
 	}
 	for _, line := range got {
-		if w := runewidth.StringWidth(line); w > 12 {
+		if w := lipgloss.Width(line); w > 12 {
 			t.Fatalf("line %q width %d exceeds 12", line, w)
 		}
 	}
@@ -61,7 +61,7 @@ func TestWrapWideRunesRespectCellWidth(t *testing.T) {
 	// CJK runes occupy two cells; wrapping must count cells, not runes.
 	got := Wrap("日本語のテキストです", 6)
 	for _, line := range got {
-		if w := runewidth.StringWidth(line); w > 6 {
+		if w := lipgloss.Width(line); w > 6 {
 			t.Fatalf("line %q width %d exceeds 6 cells", line, w)
 		}
 	}

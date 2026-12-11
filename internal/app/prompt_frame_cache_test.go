@@ -21,7 +21,7 @@ func TestPromptFrameShowsStreamErrorWhilePromptOpen(t *testing.T) {
 	_ = m.View()
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	_ = m.View()
-	m = update(m, streamEndMsg{operation: op, err: errors.New("EXPLODED")})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: errors.New("EXPLODED")})
 	v := m.View()
 	if m.activePrompt() != promptCommand {
 		t.Fatalf("prompt closed unexpectedly")

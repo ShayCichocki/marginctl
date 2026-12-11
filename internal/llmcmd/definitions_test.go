@@ -85,7 +85,11 @@ func TestErrorLabel(t *testing.T) {
 		{fmt.Errorf("call: %w", context.DeadlineExceeded), "Timed out"},
 		{labelTimeout{}, "Timed out"},
 		{llm.ErrStreamProtocol, "Incomplete response"},
-		{errors.New("HTTP 500"), "Provider failed"},
+		{errors.New("API returned status 500: boom"), "Provider failed"},
+		{fmt.Errorf("%w: API error: overloaded", llm.ErrStreamProvider), "Provider failed"},
+		{errors.New("request failed: dial tcp: refused"), "Request failed"},
+		{errors.New("invalid LLM endpoint"), "Request failed"},
+		{errors.New("chatgpt auth unavailable; run :connect openai"), "Request failed"},
 		{nil, ""},
 	} {
 		if got := ErrorLabel(tc.err); got != tc.want {
