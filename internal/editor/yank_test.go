@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -295,6 +296,38 @@ func TestClipboardWritesLandInRequestOrder(t *testing.T) {
 	m = press(m, "P")
 	if got, want := m.Content(), "first\nsecond\nsecond"; got != want {
 		t.Fatalf("P after both writes: %q, want %q", got, want)
+	}
+}
+
+// TestOversizedCountedPasteIsRefused: a count that would make the paste insert
+// more than maxPasteBytes leaves the buffer alone and reports
+// PasteTooLargeMsg; a paste under the limit still works.
+func TestOversizedCountedPasteIsRefused(t *testing.T) {
+	withStubClipboard(t)
+	m := New()
+	m.SetContent("start")
+	reg := strings.Repeat("x", 1024)
+	m.setRegister(reg, false) // its clipboard write goes out with the first key
+	rev := m.Revision()
+
+	var cmd tea.Cmd
+	for _, k := range []string{"1", "0", "0", "0", "0", "0", "p"} {
+		m, cmd = m.Update(key(k))
+	}
+	if m.Content() != "start" || m.Revision() != rev || len(m.undoStack) != 0 {
+		t.Fatalf("refused paste changed the buffer: %d bytes, revision %d->%d", len(m.Content()), rev, m.Revision())
+	}
+	if cmd == nil {
+		t.Fatal("refused paste returned no report")
+	}
+	msg, ok := cmd().(PasteTooLargeMsg)
+	if !ok || msg.Bytes != 100000*len(reg) || msg.Limit != maxPasteBytes {
+		t.Fatalf("report = %#v, want PasteTooLargeMsg{Bytes: %d, Limit: %d}", msg, 100000*len(reg), maxPasteBytes)
+	}
+
+	m = press(m, "3", "p")
+	if got, want := len(m.Content()), len("start")+3*len(reg); got != want {
+		t.Fatalf("3p inserted %d bytes in all, want %d", got, want)
 	}
 }
 

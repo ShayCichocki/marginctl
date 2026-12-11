@@ -108,6 +108,10 @@ type Model struct {
 	clipQueued bool
 	clipSeq    uint64
 
+	// pendingMsg is a report from the current key (PasteTooLargeMsg) that
+	// Update returns as a command.
+	pendingMsg tea.Msg
+
 	// Operator-pending / count state for the vim motion machine.
 	//   count       accumulates a numeric prefix (0 = none).
 	//   pendingOp   the waiting operator: "" | "d" | "c" | "y".
@@ -381,6 +385,19 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	}
 	// A yank or delete mirrors the register to the OS clipboard as a command,
-	// so the clipboard tool never runs inside Update.
-	return m, m.takeClipboardWrite()
+	// so the clipboard tool never runs inside Update. A refusal the key caused
+	// (PasteTooLargeMsg) is returned as a message for the app to show.
+	clip := m.takeClipboardWrite()
+	var report tea.Cmd
+	if msg := m.pendingMsg; msg != nil {
+		m.pendingMsg = nil
+		report = func() tea.Msg { return msg }
+	}
+	switch {
+	case clip == nil:
+		return m, report
+	case report == nil:
+		return m, clip
+	}
+	return m, tea.Batch(clip, report)
 }

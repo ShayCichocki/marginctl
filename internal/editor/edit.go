@@ -82,6 +82,19 @@ func sanitizeClipboard(s string) string {
 	return b.String()
 }
 
+// maxPasteBytes caps the text one counted paste may insert (register size
+// times count). Above it the paste is refused rather than building a
+// gigabyte-scale string.
+const maxPasteBytes = 32 << 20
+
+// PasteTooLargeMsg is returned (as a command from Update) when a counted paste
+// is refused because it would insert more than Limit bytes. The buffer is
+// unchanged.
+type PasteTooLargeMsg struct {
+	Bytes int // what the paste would have inserted
+	Limit int
+}
+
 // paste inserts the register count times at the cursor, as one undoable
 // change. after chooses p (after) vs P (before) placement. The clipboard is
 // read once, however large the count.
@@ -91,6 +104,10 @@ func (m *Model) paste(after bool, count int) {
 		return
 	}
 	count = max(count, 1)
+	if total := len(text) * count; total > maxPasteBytes {
+		m.pendingMsg = PasteTooLargeMsg{Bytes: total, Limit: maxPasteBytes}
+		return
+	}
 	m.beginEdit(undoPush)
 	defer m.endEdit()
 
