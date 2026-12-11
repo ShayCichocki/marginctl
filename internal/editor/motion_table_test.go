@@ -207,6 +207,46 @@ func TestExclusiveMotionThatDoesNotMoveDeletesNothing(t *testing.T) {
 	}
 }
 
+// TestVerticalMotionRemembersTheColumn: consecutive j/k aim for the display
+// column they started from, so passing through a short line, a wrapped row or
+// wide characters does not lose it; `$` makes them keep to line ends; any
+// other motion or an edit resets it.
+func TestVerticalMotionRemembersTheColumn(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		content  string
+		width    int
+		start    Position
+		keys     []string
+		row, col int
+	}{
+		{"through a short line", "abcdefgh\nab\nabcdefgh", 80, Position{0, 6}, []string{"j", "j"}, 2, 6},
+		{"down and back up", "abcdefgh\nab\nabcdefgh", 80, Position{0, 6}, []string{"j", "j", "k", "k"}, 0, 6},
+		{"counted", "abcdefgh\n\nab\nabcdefgh", 80, Position{0, 5}, []string{"3", "j"}, 3, 5},
+		{"in Visual mode", "abcdefgh\nab\nabcdefgh", 80, Position{0, 6}, []string{"v", "j", "j"}, 2, 6},
+		{"h resets it", "abcdefgh\nab\nabcdefgh", 80, Position{0, 6}, []string{"j", "h", "j"}, 2, 0},
+		{"an edit resets it", "abcdefgh\nab\nabcdefgh", 80, Position{0, 6}, []string{"j", "x", "j"}, 2, 0},
+		{"$ keeps to line ends", "abcdefgh\nab\nabcdefghij", 80, Position{0, 2}, []string{"$", "j", "j"}, 2, 9},
+		{"$ then k", "abcdefghij\nab\nabc", 80, Position{2, 0}, []string{"$", "k", "k"}, 0, 9},
+		// Wide characters: display column 4 is the third 世.
+		{"wide to narrow and back", "世界世界\nab\nabcdefgh", 80, Position{0, 2}, []string{"j", "j"}, 2, 4},
+		{"narrow into a wide cell", "世界世界\nab\nabcdefgh", 80, Position{2, 3}, []string{"k", "k"}, 0, 1},
+		{"narrow, wide, narrow", "abcdefgh\n世界世界\nabcdefgh", 80, Position{0, 3}, []string{"j", "j"}, 2, 3},
+		// Wrapped rows: at width 14 the first line wraps after "aaaa bbbb ".
+		{"across wrapped rows", "aaaa bbbb cccc dddd\nx\naaaaaaaaa", 14, Position{0, 7}, []string{"j", "j", "j"}, 2, 7},
+		{"back up across wrapped rows", "aaaa bbbb cccc dddd\nx\naaaaaaaaa", 14, Position{0, 7}, []string{"j", "j", "k", "k"}, 0, 7},
+	} {
+		m := New()
+		m.SetSize(tc.width, 10)
+		m.SetContent(tc.content)
+		m.SetCursorPosition(tc.start.Row, tc.start.Col)
+		m = press(m, tc.keys...)
+		if m.cursorRow != tc.row || m.cursorCol != tc.col {
+			t.Errorf("%s: %v from %v: cursor (%d,%d), want (%d,%d)", tc.name, tc.keys, tc.start, m.cursorRow, m.cursorCol, tc.row, tc.col)
+		}
+	}
+}
+
 // TestChangeOverAnEmptyRangeStartsInsert: a change whose motion succeeds but
 // covers no text starts Insert mode without touching the text, the register
 // or the history, so what the user types next is text. A change whose motion

@@ -108,6 +108,14 @@ type Model struct {
 	clipQueued bool
 	clipSeq    uint64
 
+	// Desired display column for j/k (motions.go desiredCol): set by a vertical
+	// move or `$`, valid only while the cursor is at wantColAt and the
+	// revision is unchanged, and cleared by any other key.
+	wantCol         int
+	wantColSet      bool
+	wantColAt       Position
+	wantColRevision uint64
+
 	// pendingMsg is a report from the current key (PasteTooLargeMsg) that
 	// Update returns as a command.
 	pendingMsg tea.Msg

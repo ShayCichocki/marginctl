@@ -15,6 +15,7 @@ func (m *Model) handleInsertMode(msg tea.KeyMsg) {
 		undo = undoInsertSession
 	}
 	m.beginEdit(undo)
+	m.wantColSet = false
 	defer m.endEdit()
 
 	switch msg.Type {
@@ -147,6 +148,7 @@ func (m *Model) handleNormalMode(msg tea.KeyMsg) {
 
 	// Commands that take a count consume it; every other key drops it.
 	count, explicit := m.takeCountExplicit()
+	m.wantColSet = false
 	switch key {
 	case "i", "a", "A", "I":
 		m.armInsertUndo()

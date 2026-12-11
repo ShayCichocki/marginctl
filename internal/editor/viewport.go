@@ -45,26 +45,31 @@ func (m *Model) halfPageLines() int {
 }
 
 // displayLinesAway returns the position n display lines below (n > 0) or
-// above (n < 0) row/col, stopping at the first or last display line. Each step
-// lands on the source column whose cell is nearest the current display column.
-// Segment columns are raw grapheme indices (the row cache sanitizes each raw
-// cluster on its own), so no coordinate translation is needed. j, k and the
-// page scrolls (Ctrl+F/B/D/U) are built on it.
-func (m *Model) displayLinesAway(row, col, n int) (int, int) {
+// above (n < 0) row/col, stopping at the first or last display line. It lands
+// on the source column whose cell holds display column want on the target
+// row, or that row's end when the row is shorter; want < 0 means the starting
+// position's own display column. Segment columns are raw grapheme indices (the
+// row cache sanitizes each raw cluster on its own), so no coordinate
+// translation is needed. j, k and the page scrolls (Ctrl+F/B/D/U) are built on
+// it.
+func (m *Model) displayLinesAway(row, col, n, want int) (int, int) {
 	delta := 1
 	if n < 0 {
 		delta, n = -1, -n
 	}
 	displayLines := m.buildDisplayLines()
+	cur := m.findDisplayLine(displayLines, row, col)
+	if want < 0 {
+		want = segmentDisplayColumn(displayLines[cur], col)
+	}
 	for ; n > 0; n-- {
-		cur := m.findDisplayLine(displayLines, row, col)
 		target := cur + delta
 		if target < 0 || target >= len(displayLines) {
 			break
 		}
-		colOffset := segmentDisplayColumn(displayLines[cur], col)
+		cur = target
 		seg := displayLines[target]
-		c := segmentSourceColumn(seg, colOffset)
+		c := segmentSourceColumn(seg, want)
 		// A hard-wrapped segment with no consumed separator ends where the next
 		// one starts; that column belongs to the next display line, so stay on
 		// this one.
@@ -80,9 +85,9 @@ func (m *Model) displayLinesAway(row, col, n int) (int, int) {
 // moveDownDisplayLine and moveUpDisplayLine move the cursor one display line;
 // Insert mode's arrow keys use them.
 func (m *Model) moveDownDisplayLine() {
-	m.cursorRow, m.cursorCol = m.displayLinesAway(m.cursorRow, m.cursorCol, 1)
+	m.cursorRow, m.cursorCol = m.displayLinesAway(m.cursorRow, m.cursorCol, 1, -1)
 }
 
 func (m *Model) moveUpDisplayLine() {
-	m.cursorRow, m.cursorCol = m.displayLinesAway(m.cursorRow, m.cursorCol, -1)
+	m.cursorRow, m.cursorCol = m.displayLinesAway(m.cursorRow, m.cursorCol, -1, -1)
 }

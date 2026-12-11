@@ -25,6 +25,7 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 	}
 
 	m.count, m.countExplicit = 0, false
+	m.wantColSet = false
 	switch key {
 	case "escape", "esc":
 		// Exit visual mode

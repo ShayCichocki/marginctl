@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"math"
 	"strings"
 	"unicode"
 )
@@ -36,13 +37,31 @@ func classOfCluster(s string) charClass {
 // motion is the resolved target of a movement command. inclusive marks whether
 // an operator range should include the target character; linewise marks a
 // whole-line motion (j/k under an operator, G, gg). valid is false when the
-// motion found no target.
+// motion found no target. keepCol marks a cursor move that sets the desired
+// display column (wantCol) for the next j/k instead of clearing it.
 type motion struct {
 	row       int
 	col       int
 	inclusive bool
 	linewise  bool
 	valid     bool
+	keepCol   bool
+	wantCol   int
+}
+
+// endOfLineCol is the desired column after `$`: later j/k land on the last
+// character of each row, as in Vim.
+const endOfLineCol = math.MaxInt
+
+// desiredCol returns the display column j/k should aim for: the one remembered
+// by the previous vertical move or `$`, while the cursor and text are still
+// where that move left them; otherwise the cursor's own display column. The
+// column is a cell offset on the wrapped row, never a source index.
+func (m *Model) desiredCol() int {
+	if m.wantColSet && m.wantColRevision == m.revision && m.wantColAt == (Position{Row: m.cursorRow, Col: m.cursorCol}) {
+		return m.wantCol
+	}
+	return segmentDisplayColumn(m.cursorSegment(), m.cursorCol)
 }
 
 // takeCountExplicit returns the effective repeat count (at least 1) and
@@ -341,6 +360,13 @@ func (m *Model) moveByMotion(key string) bool {
 		m.cursorRow, m.cursorCol = mo.row, mo.col
 	}
 	m.clampNormalCol()
+	// j, k, the page scrolls and $ remember a display column for the next
+	// vertical move; any other motion forgets it.
+	m.wantColSet = mo.valid && mo.keepCol
+	if m.wantColSet {
+		m.wantCol, m.wantColRevision = mo.wantCol, m.revision
+		m.wantColAt = Position{Row: m.cursorRow, Col: m.cursorCol}
+	}
 	return true
 }
 
@@ -370,8 +396,9 @@ func (m *Model) verticalMotion(a motionArgs, n int) motion {
 		row := min(max(m.cursorRow+n, 0), len(m.lines)-1)
 		return motion{row: row, col: m.cursorCol, linewise: true, valid: true}
 	}
-	row, col := m.displayLinesAway(m.cursorRow, m.cursorCol, n)
-	return motion{row: row, col: col, valid: true}
+	want := m.desiredCol()
+	row, col := m.displayLinesAway(m.cursorRow, m.cursorCol, n, want)
+	return motion{row: row, col: col, valid: true, keepCol: true, wantCol: want}
 }
 
 func motionWordStart(m *Model, a motionArgs) motion {
@@ -412,7 +439,7 @@ func motionLineStart(m *Model, _ motionArgs) motion {
 func motionLineEnd(m *Model, a motionArgs) motion {
 	row := min(m.cursorRow+a.count-1, len(m.lines)-1)
 	last := max(graphemeCount(m.lines[row])-1, 0)
-	return motion{row: row, col: last, inclusive: true, valid: true}
+	return motion{row: row, col: last, inclusive: true, valid: true, keepCol: true, wantCol: endOfLineCol}
 }
 
 // motionScreenLineStart and motionScreenLineEnd are g0 and g$: the first and
@@ -483,7 +510,8 @@ func motionScroll(lines func(*Model) int) motionFunc {
 		if a.operator {
 			return motion{}
 		}
-		row, col := m.displayLinesAway(m.cursorRow, m.cursorCol, lines(m))
-		return motion{row: row, col: col, valid: true}
+		want := m.desiredCol()
+		row, col := m.displayLinesAway(m.cursorRow, m.cursorCol, lines(m), want)
+		return motion{row: row, col: col, valid: true, keepCol: true, wantCol: want}
 	}
 }
