@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
@@ -62,6 +63,74 @@ func TestScaffoldNeverTouchesExistingWork(t *testing.T) {
 		}
 		covAssertUnchanged(t, dir, before)
 	}
+}
+
+func setScaffoldFault(t *testing.T, f func(step string) error) {
+	t.Helper()
+	scaffoldFault = f
+	t.Cleanup(func() { scaffoldFault = nil })
+}
+
+// A scaffold that fails midway removes what it created, so a retry works,
+// and keeps a target directory that existed before it ran.
+func TestScaffoldFailureRemovesOnlyWhatItCreated(t *testing.T) {
+	for _, step := range []string{"chapter", "state"} {
+		for _, existing := range []bool{false, true} {
+			base := t.TempDir()
+			target := filepath.Join(base, "parent", "novel")
+			if existing {
+				if err := os.MkdirAll(target, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := covSnapshot(t, base)
+			setScaffoldFault(t, func(s string) error {
+				if s == step {
+					return errors.New("injected " + s)
+				}
+				return nil
+			})
+			if _, err := Scaffold(target); err == nil || !strings.Contains(err.Error(), "injected "+step) {
+				t.Fatalf("%s/existing=%v: err = %v", step, existing, err)
+			}
+			covAssertUnchanged(t, base, before)
+			scaffoldFault = nil
+			if _, err := Scaffold(target); err != nil {
+				t.Fatalf("%s/existing=%v: retry: %v", step, existing, err)
+			}
+		}
+	}
+}
+
+// Something written into the new project meanwhile is not ours: it stays,
+// the directory holding it stays, and the error says what was left.
+func TestScaffoldFailureKeepsForeignFilesAndSaysSo(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "novel")
+	foreign := filepath.Join(target, "state", "characters", "theirs.md")
+	setScaffoldFault(t, func(s string) error {
+		if s != "state" {
+			return nil
+		}
+		if err := os.WriteFile(foreign, []byte("theirs"), 0644); err != nil {
+			return err
+		}
+		return errors.New("injected state")
+	})
+	_, err := Scaffold(target)
+	if err == nil || !strings.Contains(err.Error(), "could not remove the partial project") {
+		t.Fatalf("err = %v", err)
+	}
+	if b, rerr := os.ReadFile(foreign); rerr != nil || string(b) != "theirs" {
+		t.Fatalf("foreign file = %q, %v", b, rerr)
+	}
+	if fileExistsP(filepath.Join(target, "chapters", FirstChapterName)) {
+		t.Fatal("the scaffold's own chapter was left behind")
+	}
+}
+
+func fileExistsP(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 func TestScaffoldRefusesASymlinkedTarget(t *testing.T) {
