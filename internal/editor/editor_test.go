@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 
@@ -181,6 +182,28 @@ func TestGetSelectionSurvivesBufferShrink(t *testing.T) {
 		t.Fatalf("lines out of range: start=%d end=%d len=%d", startLine, endLine, len(m.lines))
 	}
 	_ = text
+}
+
+// TestCountWordsMatchesFields pins that the allocation-free word counter
+// splits exactly where strings.Fields does, including non-ASCII spaces and
+// invalid UTF-8.
+func TestCountWordsMatchesFields(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	extra := []string{" ", "\u0085", " ", "　", "\xff", "\xe2\x80", "\v", "\f", "\n"}
+	for i := 0; i < 2000; i++ {
+		var b strings.Builder
+		for j := r.Intn(12); j > 0; j-- {
+			if r.Intn(3) == 0 {
+				b.WriteString(extra[r.Intn(len(extra))])
+			} else {
+				b.WriteString(diffPieces[r.Intn(len(diffPieces))])
+			}
+		}
+		s := b.String()
+		if got, want := countWords(s), len(strings.Fields(s)); got != want {
+			t.Fatalf("countWords(%q) = %d, strings.Fields gives %d", s, got, want)
+		}
+	}
 }
 
 func press(m Model, keys ...string) Model {

@@ -53,8 +53,19 @@ func posLess(a, b Position) bool {
 	return a.Row < b.Row || (a.Row == b.Row && a.Col < b.Col)
 }
 
-// applyOperator runs a pending operator (d/c/y) over the resolved motion.
-func (m *Model) applyOperator(op string, mo motion) {
+// runOperator applies op (d, c or y) over the range of the motion named key,
+// evaluated from the cursor with count. A key that is not a motion, or a
+// motion that finds no target, does nothing.
+func (m *Model) runOperator(op, key string, count int, explicit bool) {
+	// vim quirk: `cw` on a word acts like `ce` — it changes to the end of the
+	// word without swallowing the trailing whitespace.
+	if op == "c" && key == "w" && m.cursorCol < graphemeCount(m.lines[m.cursorRow]) {
+		key = "e"
+	}
+	mo, ok := m.resolveMotion(key, motionArgs{count: count, explicit: explicit, operator: true})
+	if !ok || !mo.valid {
+		return
+	}
 	if mo.linewise {
 		m.applyLineOperator(op, mo.row)
 		return
@@ -74,14 +85,33 @@ func (m *Model) applyCharOperator(op string, target Position, inclusive bool) {
 	}
 
 	delEnd := end
+	empty := false
 	if !inclusive {
-		delEnd = m.prevPosition(end)
-		if posLess(delEnd, start) {
-			return // empty range, nothing to do
+		// An exclusive motion that did not move covers nothing.
+		empty = !posLess(start, end)
+		if !empty {
+			delEnd = m.prevPosition(end)
+			empty = posLess(delEnd, start)
 		}
 	}
+	var text string
+	if !empty {
+		text = m.extractRange(start, delEnd)
+		empty = text == "" // an inclusive motion on an empty line
+	}
+	if empty {
+		// Nothing to yank or delete: the register, the text and the history are
+		// left alone, and the cursor goes to the start of the (empty) range as
+		// it would after a delete. A change still starts Insert mode, as in Vim
+		// (c0 at the start of a line, cw on an empty line), so what the user
+		// types next is text, not Normal-mode commands.
+		m.cursorRow, m.cursorCol = start.Row, start.Col
+		if op == "c" {
+			m.startInsertAfterChange(m.revision)
+		}
+		return
+	}
 
-	text := m.extractRange(start, delEnd)
 	m.setRegister(text, false)
 
 	switch op {
@@ -92,9 +122,24 @@ func (m *Model) applyCharOperator(op string, target Position, inclusive bool) {
 	case "d":
 		m.ReplaceRange(start, delEnd, "")
 	case "c":
+		rev := m.revision
 		m.ReplaceRange(start, delEnd, "")
-		m.Mode = ModeInsert // coalesces into ReplaceRange's undo entry
+		m.startInsertAfterChange(rev)
 	}
+}
+
+// startInsertAfterChange enters Insert mode at the end of a change (c with a
+// motion, cc, Visual c). rev is the revision before the change deleted
+// anything. When the delete changed text, its undo point also covers the
+// typing that follows. When it changed nothing (an empty range, cc on an
+// empty line), the insert session arms its own undo point, so the typing still
+// undoes as one step and clears redo. Every change ends here;
+// TestInsertModeEntryPoints keeps it that way.
+func (m *Model) startInsertAfterChange(rev uint64) {
+	if m.revision == rev {
+		m.armInsertUndo()
+	}
+	m.Mode = ModeInsert
 }
 
 // applyLineOperator runs a linewise operator over the logical lines between the
@@ -122,7 +167,9 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 		return
 	}
 
-	m.pushUndo()
+	rev := m.revision
+	m.beginEdit(undoPush)
+	defer m.endEdit()
 	if op == "c" {
 		// cc: clear the line(s) to a single empty line and enter insert.
 		m.spliceLines(startRow, endRow+1, "")
@@ -136,7 +183,7 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 	}
 	if op == "c" {
 		m.cursorCol = 0
-		m.Mode = ModeInsert
+		m.startInsertAfterChange(rev)
 	} else {
 		m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
 		m.Mode = ModeNormal
@@ -152,7 +199,8 @@ func (m *Model) applyReplace(repl rune, count int) {
 	if m.cursorCol+count > len(r) {
 		return
 	}
-	m.pushUndo()
+	m.beginEdit(undoPush)
+	defer m.endEdit()
 	for i := 0; i < count; i++ {
 		r[m.cursorCol+i] = string(repl)
 	}

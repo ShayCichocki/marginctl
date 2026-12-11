@@ -3,6 +3,7 @@ package editor
 import (
 	"strconv"
 	"strings"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -84,6 +85,14 @@ type Model struct {
 	insertUndoArmed bool
 	insertUndoSnap  snapshot
 
+	// Edit transaction (buffer.go): nesting depth of beginEdit, the revision
+	// when the outermost edit began, and the undo point it records at its
+	// first change (editUndoSnap is the pre-edit buffer for undoPush).
+	editDepth         int
+	editStartRevision uint64
+	editUndo          undoMode
+	editUndoSnap      snapshot
+
 	// Yank/paste register (vim "unnamed" register). registerLine marks a
 	// linewise yank (yy/dd) so p/P re-insert it as whole lines. clipMirror is
 	// the last text pushed to the OS clipboard, so a paste can tell an external
@@ -93,6 +102,23 @@ type Model struct {
 	register     string
 	registerLine bool
 	clipMirror   string
+	// clipQueued: the register changed and its OS clipboard write has not been
+	// handed to Update's caller yet. clipSeq: the sequence number of the last
+	// write handed out (clipboard.go).
+	clipQueued bool
+	clipSeq    uint64
+
+	// Desired display column for j/k (motions.go desiredCol): set by a vertical
+	// move or `$`, valid only while the cursor is at wantColAt and the
+	// revision is unchanged, and cleared by any other key.
+	wantCol         int
+	wantColSet      bool
+	wantColAt       Position
+	wantColRevision uint64
+
+	// pendingMsg is a report from the current key (PasteTooLargeMsg) that
+	// Update returns as a command.
+	pendingMsg tea.Msg
 
 	// Operator-pending / count state for the vim motion machine.
 	//   count       accumulates a numeric prefix (0 = none).
@@ -125,8 +151,9 @@ type Model struct {
 	// buffer.go, which bump revision via commitText.
 	//
 	//   rowCache           Per logical row: source text, sanitized text, one display
-	//                      cluster per raw grapheme, raw cluster count, and wrap
-	//                      segments. Key: the row's source string (entry i is valid
+	//                      cluster per raw grapheme, raw cluster count, wrap
+	//                      segments, and word count (filled in by WordCount).
+	//                      Key: the row's source string (entry i is valid
 	//                      iff its src == lines[i]); segments are also keyed by wrap
 	//                      width. realignRowCache keeps the unchanged leading and
 	//                      trailing rows across a line insert or delete; SetContent
@@ -137,7 +164,7 @@ type Model struct {
 	//                      base style. Key: (revision, lastSearch); the whole map is
 	//                      dropped when either changes.
 	//   searchCache        Match positions of lastSearch. Key: (revision, lastSearch).
-	//   wordCountCache     Word count. Key: revision.
+	//   wordCountCache     Word count, the sum of the rows' counts. Key: revision.
 	//   viewCache          The last View() string. Key: editorViewKey, which must list
 	//                      every input View reads: revision, cursor, viewOffset, size,
 	//                      mode, focus, lastSearch, selection anchor, notesRevision.
@@ -299,20 +326,46 @@ func (m *Model) WordCount() int {
 	if m.wordCountRevision == m.revision {
 		return m.wordCountCache
 	}
+	// Each row's count lives in the row cache, so after an edit only the
+	// changed rows are counted again.
 	count := 0
-	for _, line := range m.lines {
-		count += len(strings.Fields(line))
+	for row := range m.lines {
+		e := m.rowEntry(row)
+		if e.words < 0 {
+			e.words = countWords(e.src)
+		}
+		count += e.words
 	}
 	m.wordCountRevision, m.wordCountCache = m.revision, count
 	return count
+}
+
+// countWords is len(strings.Fields(s)) without building the fields.
+func countWords(s string) int {
+	n, inWord := 0, false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			inWord = true
+			n++
+		}
+	}
+	return n
 }
 
 func (m *Model) SetSize(width, height int) {
 	if width == m.width && height == m.height {
 		return
 	}
+	wrap := m.wrapColumns()
 	m.width = width
 	m.height = height
+	// The remembered j/k column is a cell offset on the old wrapped row; after
+	// a rewrap it would point somewhere else. `$` (line end) still holds.
+	if m.wrapColumns() != wrap && m.wantCol != endOfLineCol {
+		m.wantColSet = false
+	}
 	// Re-anchor the viewport around the cursor now that the real size is known.
 	// Crucial at startup: OpenPath restores the cursor before the first
 	// WindowSizeMsg (height still 0), so the viewport must be recomputed here or
@@ -334,7 +387,6 @@ func (m *Model) GoToLine(line int) {
 }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
-	beforeRevision := m.revision
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch m.Mode {
@@ -346,11 +398,20 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.handleNormalMode(msg)
 		}
 	}
-
-	// Keep note anchors tracking the text they were attached to.
-	if m.revision != beforeRevision && len(m.notes) > 0 {
-		m.relocateNotes()
+	// A yank or delete mirrors the register to the OS clipboard as a command,
+	// so the clipboard tool never runs inside Update. A refusal the key caused
+	// (PasteTooLargeMsg) is returned as a message for the app to show.
+	clip := m.takeClipboardWrite()
+	var report tea.Cmd
+	if msg := m.pendingMsg; msg != nil {
+		m.pendingMsg = nil
+		report = func() tea.Msg { return msg }
 	}
-
-	return m, nil
+	switch {
+	case clip == nil:
+		return m, report
+	case report == nil:
+		return m, clip
+	}
+	return m, tea.Batch(clip, report)
 }
