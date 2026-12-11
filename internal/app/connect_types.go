@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"net"
 
 	"github.com/ShayCichocki/marginctl/internal/auth"
 	"github.com/ShayCichocki/marginctl/internal/config"
@@ -20,10 +19,7 @@ const (
 	connectProviderOpenAI = "openai"
 	connectMethodBrowser  = "browser"
 	connectMethodDevice   = "device"
-	connectCallbackPath   = "/auth/callback"
 )
-
-var connectLoopbackPorts = []int{1455}
 
 type connectState struct {
 	step            int
@@ -46,11 +42,9 @@ type connectDeps struct {
 type connectBrowserReadyMsg struct {
 	attemptID   int
 	ctx         context.Context
-	client      *auth.OAuthClient
-	listener    net.Listener
+	flow        *auth.BrowserFlow
 	redirectURI string
 	state       string
-	verifier    string
 	url         string
 	err         error
 }
@@ -76,7 +70,7 @@ func defaultConnectDeps() connectDeps {
 		newOAuthClient: auth.NewOAuthClient,
 		authStorePath:  auth.AuthStorePath,
 		writeProvider:  config.SaveProviderMetadataResult,
-		openBrowser:    openBrowserBestEffort,
+		openBrowser:    auth.OpenBrowser,
 	}
 }
 

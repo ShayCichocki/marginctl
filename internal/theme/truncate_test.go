@@ -4,7 +4,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/lipgloss"
 )
 
 func TestTruncate(t *testing.T) {
@@ -33,7 +33,7 @@ func TestTruncate(t *testing.T) {
 			if !utf8.ValidString(got) {
 				t.Fatalf("Truncate(%q, %d) = %q is not valid UTF-8", tt.in, tt.width, got)
 			}
-			if w := runewidth.StringWidth(got); tt.width > 0 && w > tt.width {
+			if w := lipgloss.Width(got); tt.width > 0 && w > tt.width {
 				t.Fatalf("Truncate(%q, %d) width %d exceeds max %d", tt.in, tt.width, w, tt.width)
 			}
 		})
@@ -47,7 +47,7 @@ func TestTruncateNeverSplitsRune(t *testing.T) {
 	if !utf8.ValidString(got) {
 		t.Fatalf("result %q not valid UTF-8", got)
 	}
-	if runewidth.StringWidth(got) > 4 {
+	if lipgloss.Width(got) > 4 {
 		t.Fatalf("result %q wider than 4 cells", got)
 	}
 }

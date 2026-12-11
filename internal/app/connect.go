@@ -120,7 +120,9 @@ func (m *Model) beginConnectMethod(method string) tea.Cmd {
 
 func (m *Model) handleConnectBrowserReady(msg connectBrowserReadyMsg) (tea.Model, tea.Cmd) {
 	if msg.attemptID != m.connectAttemptID || !m.connect.active() {
-		closeListener(msg.listener)
+		if msg.flow != nil {
+			msg.flow.Close()
+		}
 		return m, nil
 	}
 	if msg.err != nil {

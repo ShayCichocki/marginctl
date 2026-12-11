@@ -13,6 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	"github.com/ShayCichocki/marginctl/internal/userdirs"
 )
 
 // Config holds all configuration options
@@ -212,18 +213,11 @@ func inferProviderKeyFromEnv(llm *LLMConfig) {
 
 // getConfigPath returns the path to the config file
 func getConfigPath() string {
-	// Check XDG_CONFIG_HOME first
-	if xdgConfig := os.Getenv("XDG_CONFIG_HOME"); xdgConfig != "" {
-		return filepath.Join(xdgConfig, "marginctl", "config.toml")
-	}
-
-	// Fall back to ~/.config
-	home, err := os.UserHomeDir()
-	if err != nil {
+	dir := userdirs.ConfigDir()
+	if dir == "" {
 		return ""
 	}
-
-	return filepath.Join(home, ".config", "marginctl", "config.toml")
+	return filepath.Join(dir, "config.toml")
 }
 
 // Path returns the config file location (for user-facing messages). Empty when
