@@ -286,7 +286,7 @@ func TestAsyncNoticeKeepsPromptFeedback(t *testing.T) {
 	if got := lastRow(m.View()); !strings.Contains(got, "Choose a provider") {
 		t.Fatalf("precondition: hint missing, got %q", got)
 	}
-	m = update(m, streamEndMsg{operation: op, usage: llm.Usage{InputTokens: 10, OutputTokens: 20}})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Usage: llm.Usage{InputTokens: 10, OutputTokens: 20}})
 	got := lastRow(m.View())
 	if !strings.Contains(got, "LLM provider") || !strings.Contains(got, "Choose a provider") {
 		t.Fatalf("async notice erased the prompt feedback, got %q", got)

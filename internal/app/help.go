@@ -62,10 +62,8 @@ Editor (vim-like)
 		b.WriteString(h.text + "\n")
 		b.WriteString(helpAfterVerb[h.verb])
 	}
-	b.WriteString(`
-LLM auth
-  :setup keeps API-key providers separate: anthropic, openai, and vercel.
-  :connect openai activates provider chatgpt and stores ChatGPT OAuth locally.
+	b.WriteString("\nLLM auth\n  :setup keeps API-key providers separate: " + setupProviderNames(setupProviderSource()) + ".\n")
+	b.WriteString(`  :connect openai activates provider chatgpt and stores ChatGPT OAuth locally.
   Auth store path is auth.json under the platform data directory.
   Unix: ${XDG_DATA_HOME:-~/.local/share}/marginctl/auth.json
   macOS: ~/Library/Application Support/marginctl/auth.json

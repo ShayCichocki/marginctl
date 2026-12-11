@@ -52,3 +52,11 @@ func drain(ch <-chan llm.StreamEvent) string {
 	}
 	return b.String()
 }
+
+// respondWithStatus returns a server that always replies with the status and body.
+func respondWithStatus(status int, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+}
