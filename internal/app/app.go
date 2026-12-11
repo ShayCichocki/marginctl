@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"time"
@@ -109,10 +108,8 @@ type Model struct {
 
 	// Interactive OAuth/device auth connection (:connect openai). The state
 	// machine mirrors setup while long-running auth work runs through tea.Cmds.
-	connect          connectState
-	connectAttemptID int
-	connectCancel    context.CancelFunc
-	connectDeps      connectDeps
+	connect     connectState
+	connectDeps connectDeps
 
 	// bottomBar owns the bottom row's messages (err, notice, deferred notices)
 	// and the prompt frame cache; its fields are promoted (m.notice, m.err).

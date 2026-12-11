@@ -375,8 +375,7 @@ func TestNewCategoryPromptTraversalAndUnusable(t *testing.T) {
 // ---- path input modes ----------------------------------------------------
 
 func openPathPrompt(m Model, p pathPrompt) Model {
-	m.openPrompt(promptPath)
-	m.prompt.path = p
+	m.openPrompt(promptPath, promptContext{path: p})
 	return m
 }
 

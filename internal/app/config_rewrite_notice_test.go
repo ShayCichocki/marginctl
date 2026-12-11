@@ -79,7 +79,7 @@ func TestConnectActivationFallbackBackupNoticeVisible(t *testing.T) {
 	if activation.Backup == "" {
 		t.Fatalf("activation dropped backup: %+v", activation)
 	}
-	next, _ := m.handleConnectResult(connectResultMsg{attemptID: m.connectAttemptID, provider: config.ProviderChatGPT, result: activation})
+	next, _ := m.handleConnectResult(connectResultMsg{attemptID: m.connect.attemptID, provider: config.ProviderChatGPT, result: activation})
 	m = asModel(next)
 
 	assertBackupVisibleAndInspectable(t, m, cfgPath)
@@ -93,7 +93,7 @@ func TestConfigRewriteNotificationDoesNotStickInBar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, _ := m.handleConnectResult(connectResultMsg{attemptID: m.connectAttemptID, provider: config.ProviderChatGPT, result: activation})
+	next, _ := m.handleConnectResult(connectResultMsg{attemptID: m.connect.attemptID, provider: config.ProviderChatGPT, result: activation})
 	m = asModel(next)
 	m.width, m.height = 80, 24
 	m.updateLayout()

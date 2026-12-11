@@ -315,13 +315,11 @@ func (m *Model) handleCommandIntent(intent command.Intent) (tea.Model, tea.Cmd) 
 		m.prompt.input.Reset()
 		switch v.Kind {
 		case command.PromptNewProject:
-			m.openPrompt(promptPath)
-			m.prompt.path = pathPrompt{purpose: pathNewProject}
+			m.openPrompt(promptPath, promptContext{path: pathPrompt{purpose: pathNewProject}})
 		case command.PromptOpenProject:
-			m.openPrompt(promptPath)
-			m.prompt.path = pathPrompt{purpose: pathOpen}
+			m.openPrompt(promptPath, promptContext{path: pathPrompt{purpose: pathOpen}})
 		case command.PromptNewChapter:
-			m.openPrompt(promptChapter)
+			m.openPrompt(promptChapter, promptContext{})
 		}
 	case command.PaneIntent:
 		m.showPane(v.Pane)

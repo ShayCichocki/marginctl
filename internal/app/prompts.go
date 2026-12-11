@@ -28,6 +28,16 @@ type bottomPrompt struct {
 	completionIdx     int
 	completionActive  bool
 
+	// promptContext is what the open prompt's handler needs besides its text. It
+	// is given when the prompt opens and handed back, and cleared, when it closes,
+	// so no prompt's context outlives it. Its fields are promoted
+	// (m.prompt.path, m.prompt.setupStep, ...).
+	promptContext
+}
+
+// promptContext is the per-kind context of a bottom-line prompt. Each kind uses
+// only its own fields.
+type promptContext struct {
 	// fromResults records that the ":" prompt was opened from the results pane,
 	// where only proposal commands and :w/:q are accepted.
 	fromResults bool
@@ -59,21 +69,23 @@ type pathPrompt struct {
 	quit, force bool // only with pathSaveAs
 }
 
-// openPrompt opens kind with an empty input. Callers set the prompt's context
-// (fromResults, path, stateType/stateCategory, setup step) after it.
-func (m *Model) openPrompt(kind promptKind) {
+// openPrompt opens kind with an empty input and the context its handler needs.
+func (m *Model) openPrompt(kind promptKind, ctx promptContext) {
 	m.setPrompt(kind)
+	m.prompt.promptContext = ctx
 	m.prompt.input.Reset()
 	m.resetCompletion()
 }
 
-// closePrompt closes the open prompt and empties its input. It leaves the
-// per-prompt context (path, state type and category, setup step and provider)
-// alone: handlers clear it exactly where they did before, after reading it.
-func (m *Model) closePrompt() {
+// closePrompt closes the open prompt, empties its input, and clears its
+// context, returning the context so a handler can act on it after closing.
+func (m *Model) closePrompt() promptContext {
+	ctx := m.prompt.promptContext
 	m.setPrompt(promptNone)
+	m.prompt.promptContext = promptContext{}
 	m.prompt.input.Reset()
 	m.resetCompletion()
+	return ctx
 }
 
 // editPrompt applies one editing key to the open prompt's input at the width
@@ -155,8 +167,7 @@ func (m *Model) handleCommandInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEnter:
 		m.prompt.input.CommitHistory()
 		commandText := m.prompt.input.Value()
-		fromResults := m.prompt.fromResults
-		m.closePrompt()
+		fromResults := m.closePrompt().fromResults
 		if fromResults && strings.TrimSpace(commandText) == "" {
 			return m, nil
 		}
@@ -299,7 +310,7 @@ func (m *Model) handleSearchInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // Esc and an empty Enter close the prompt; a non-empty Enter closes it and hands
 // the typed name to submit. Cancel is the same for all three, so only submit
 // varies.
-func (m *Model) handleNamePrompt(msg tea.KeyMsg, submit func(name string) (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
+func (m *Model) handleNamePrompt(msg tea.KeyMsg, submit func(name string, ctx promptContext) (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape:
 		m.closePrompt()
@@ -307,11 +318,11 @@ func (m *Model) handleNamePrompt(msg tea.KeyMsg, submit func(name string) (tea.M
 
 	case tea.KeyEnter:
 		name := m.prompt.input.Value()
-		m.closePrompt()
+		ctx := m.closePrompt()
 		if name == "" {
 			return m, nil
 		}
-		return submit(name)
+		return submit(name, ctx)
 
 	default:
 		m.editPrompt(msg)
@@ -319,7 +330,7 @@ func (m *Model) handleNamePrompt(msg tea.KeyMsg, submit func(name string) (tea.M
 	}
 }
 
-func (m *Model) submitNewChapter(name string) (tea.Model, tea.Cmd) {
+func (m *Model) submitNewChapter(name string, _ promptContext) (tea.Model, tea.Cmd) {
 	// Create the new chapter
 	path, err := m.project.CreateChapter(name)
 	if err != nil {
@@ -339,10 +350,9 @@ func (m *Model) submitNewChapter(name string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) submitNewStateEntry(name string) (tea.Model, tea.Cmd) {
+func (m *Model) submitNewStateEntry(name string, ctx promptContext) (tea.Model, tea.Cmd) {
 	// Create the new state file
-	path, err := m.state.CreateStateFileWithBody(name, m.prompt.stateType, m.prompt.stateCategory, "")
-	m.prompt.stateCategory = ""
+	path, err := m.state.CreateStateFileWithBody(name, ctx.stateType, ctx.stateCategory, "")
 	var warn error // the entry was written but the rescan afterwards failed
 	if err != nil && path != "" {
 		warn, err = err, nil
@@ -367,7 +377,7 @@ func (m *Model) submitNewStateEntry(name string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) submitNewCategory(name string) (tea.Model, tea.Cmd) {
+func (m *Model) submitNewCategory(name string, _ promptContext) (tea.Model, tea.Cmd) {
 	// Create the new category
 	if err := m.state.CreateCategory(name); err != nil {
 		m.err = err
@@ -382,20 +392,14 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyEscape:
 		m.closePrompt()
-		m.prompt.path = pathPrompt{}
 		return m, nil
 
 	case tea.KeyEnter:
 		path := m.prompt.input.Value()
+		p := m.closePrompt().path
 		if path == "" {
-			m.closePrompt()
-			m.prompt.path = pathPrompt{}
 			return m, nil
 		}
-
-		p := m.prompt.path
-		m.closePrompt()
-		m.prompt.path = pathPrompt{}
 		expanded, err := fsutil.ExpandHome(path)
 		if err != nil {
 			m.err = err

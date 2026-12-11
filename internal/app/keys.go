@@ -77,15 +77,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Focus is never moved, so closing the prompt leaves it where it was.
 		fromResults := m.focus == FocusResults && m.results.Visible() && m.proposalsPending()
 		if fromResults || (m.focus == FocusEditor && (m.editor.Mode == editor.ModeNormal || m.editor.Mode == editor.ModeVisual)) {
-			m.openPrompt(promptCommand)
-			m.prompt.fromResults = fromResults
+			m.openPrompt(promptCommand, promptContext{fromResults: fromResults})
 			return m, nil
 		}
 
 	case "/":
 		// Enter search input (only from the editor in normal mode)
 		if m.editor.Mode == editor.ModeNormal && m.focus == FocusEditor {
-			m.openPrompt(promptSearch)
+			m.openPrompt(promptSearch, promptContext{})
 			return m, nil
 		}
 

@@ -24,16 +24,12 @@ func (m *Model) startSetup(force bool) tea.Cmd {
 		m.setErrorNotice("config already exists at " + config.Path() + " — :setup! to overwrite, or edit the file directly")
 		return nil
 	}
-	m.openPrompt(promptSetup)
-	m.prompt.setupStep = setupStepProvider
-	m.prompt.setupProvider = ""
+	m.openPrompt(promptSetup, promptContext{setupStep: setupStepProvider})
 	return nil
 }
 
 func (m *Model) resetSetup() {
 	m.closePrompt()
-	m.prompt.setupStep = setupStepProvider
-	m.prompt.setupProvider = ""
 }
 
 // setupProviderSource lists the providers :setup offers. It is a seam so a test

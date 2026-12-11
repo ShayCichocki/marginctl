@@ -150,7 +150,7 @@ func (m *Model) updateTooSmall(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc", "ctrl+c":
 			m.cancelLLM()
 			m.cancelConnect()
-			m.setPrompt(promptNone)
+			m.closePrompt()
 			m.clearPendingAction()
 			return m, nil
 		}
@@ -234,7 +234,7 @@ func (m *Model) handleChapterCreate(msg projectnav.ChapterCreateMsg) (tea.Model,
 		return m, nil
 	}
 	// Enter new chapter name input mode
-	m.openPrompt(promptChapter)
+	m.openPrompt(promptChapter, promptContext{})
 	return m.finishUpdate(nil)
 }
 
@@ -249,14 +249,13 @@ func (m *Model) handleStateCreate(msg statenav.StateCreateMsg) (tea.Model, tea.C
 		return m, nil
 	}
 	// Enter new state file name input mode
-	m.openPrompt(promptStateName)
-	m.prompt.stateType, m.prompt.stateCategory = msg.Type, msg.Category
+	m.openPrompt(promptStateName, promptContext{stateType: msg.Type, stateCategory: msg.Category})
 	return m.finishUpdate(nil)
 }
 
 func (m *Model) handleCategoryCreate(msg statenav.CategoryCreateMsg) (tea.Model, tea.Cmd) {
 	// Enter new category name input mode
-	m.openPrompt(promptCategory)
+	m.openPrompt(promptCategory, promptContext{})
 	return m.finishUpdate(nil)
 }
 
