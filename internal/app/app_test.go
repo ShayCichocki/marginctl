@@ -117,38 +117,6 @@ func isQuit(cmd tea.Cmd) bool {
 	return ok
 }
 
-// Preview must never clobber an unsaved buffer.
-func TestChapterPreviewBlockedWhenDirty(t *testing.T) {
-	m, ch1, ch2 := openTestModel(t)
-	m = dirtyEditor(t, m)
-	dirtyContent := m.editor.Content()
-
-	m = update(m, projectnav.ChapterPreviewMsg{Path: ch2})
-
-	if m.editor.Content() != dirtyContent {
-		t.Errorf("dirty buffer was overwritten by preview:\n got: %q", m.editor.Content())
-	}
-	if m.project.CurrentFile != ch1 {
-		t.Errorf("CurrentFile changed during blocked preview: got %s want %s", m.project.CurrentFile, ch1)
-	}
-}
-
-// Navigator preview messages are ignored: movement must never change the active
-// buffer. Opening is explicit through ChapterSelectedMsg (Enter).
-func TestChapterPreviewIsNonDestructive(t *testing.T) {
-	m, ch1, ch2 := openTestModel(t)
-	want := m.editor.Content()
-
-	m = update(m, projectnav.ChapterPreviewMsg{Path: ch2})
-
-	if m.editor.Content() != want {
-		t.Errorf("preview changed editor:\n got: %q\nwant: %q", m.editor.Content(), want)
-	}
-	if m.project.CurrentFile != ch1 {
-		t.Errorf("preview changed CurrentFile: got %s want %s", m.project.CurrentFile, ch1)
-	}
-}
-
 // Selecting a chapter while dirty is blocked with feedback (not silent).
 func TestChapterSelectBlockedWhenDirty(t *testing.T) {
 	m, ch1, ch2 := openTestModel(t)

@@ -185,11 +185,11 @@ func New() Model {
 
 	m := Model{
 		editor:          editor.NewWithStyles(styles),
-		outline:         outline.New(),
-		projectnav:      projectnav.New(),
-		statenav:        statenav.New(),
-		headerbar:       headerbar.New(),
-		statusbar:       statusbar.New(),
+		outline:         outline.NewWithStyles(styles),
+		projectnav:      projectnav.NewWithStyles(styles),
+		statenav:        statenav.NewWithStyles(styles),
+		headerbar:       headerbar.NewWithStyles(styles),
+		statusbar:       statusbar.NewWithStyles(styles),
 		project:         project.New(),
 		results:         results.NewWithStyles(styles),
 		config:          cfg,

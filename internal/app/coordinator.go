@@ -222,7 +222,7 @@ func (m *Model) saveBufferTo(path string, force bool) error {
 		// see it. A plain save of the open file changes no chapter list.
 		refreshErr = m.tryRefreshProjectNav()
 	}
-	m.projectnav.SetCurrentFile(path)
+	m.markCurrentChapter(path)
 	m.editor.MarkClean()
 	m.loadedFingerprint = writtenFingerprint
 	// The buffer is now safely on disk — drop the live swap and the offered
