@@ -10,7 +10,7 @@ import (
 // ErrNotDurable reports that a rename (or a staged commit) took effect but a
 // directory holding it could not be synced, so the change might not survive a
 // crash. The file is already under its new name.
-var ErrNotDurable = errors.New("change made but not synced to disk")
+var ErrNotDurable = errors.New("the directory could not be synced to disk")
 
 // Renamed reports whether err, as returned by RenameNoReplace or
 // StagedFile.Commit, still means the rename happened: err is nil or wraps
@@ -22,6 +22,16 @@ func Renamed(err error) bool {
 // syncDir is the directory sync every rename and commit uses. Tests replace it
 // to observe or fail syncs.
 var syncDir = SyncDir
+
+// SetSyncDirForTesting replaces the directory sync used by RenameNoReplace and
+// StagedFile.Commit and returns a function that restores it. It exists so
+// tests in other packages can make a sync fail; production code never calls
+// it. Not safe for parallel tests.
+func SetSyncDirForTesting(f func(dir string) error) (restore func()) {
+	prev := syncDir
+	syncDir = f
+	return func() { syncDir = prev }
+}
 
 // SyncDir fsyncs a directory so that entries created, renamed, or removed in it
 // are durable.

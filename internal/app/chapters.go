@@ -8,6 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/project"
 	"github.com/ShayCichocki/marginctl/internal/session"
 )
@@ -64,6 +66,14 @@ func (m *Model) chapterLifecycleCommand(verb, arg string) tea.Cmd {
 			moves, err = m.project.InsertChapter(pos-1, name)
 		}
 	}
+	// A single-chapter move whose directory sync failed still moved the files
+	// (project returns the filled move with an error wrapping
+	// fsutil.ErrNotDurable). Follow it like a success, so the buffer and
+	// session never stay on a path that no longer exists, and warn.
+	var notDurable error
+	if err != nil && fsutil.Renamed(err) && move.NewPath != "" {
+		notDurable, err = err, nil
+	}
 	if err != nil {
 		m.err = err
 		return nil
@@ -94,6 +104,17 @@ func (m *Model) chapterLifecycleCommand(verb, arg string) tea.Cmd {
 	m.refreshProjectNav()
 	m.saveSession()
 	m.setNotice("Chapter operation complete")
+	if notDurable != nil {
+		summary := "Chapter moved, but the move was not confirmed on disk (:notifications)"
+		m.notifications.Push(notification.Notification{
+			Severity:    notification.Warning,
+			Summary:     summary,
+			Details:     filepath.Base(move.OldPath) + " is now " + m.project.RelativePath(move.NewPath) + ", but " + notDurable.Error() + "; a crash could undo the move.",
+			Operation:   "chapter move",
+			Persistence: notification.UntilAcknowledged,
+		})
+		m.setErrorNotice(summary)
+	}
 	return nil
 }
 
