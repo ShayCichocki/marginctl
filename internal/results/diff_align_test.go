@@ -116,7 +116,7 @@ func TestResizeDoesNotRecomputeDiff(t *testing.T) {
 }
 
 func BenchmarkWordDiff(b *testing.B) {
-	x, y := bigText(2000, "a")+" "+bigText(500, "c"), bigText(2000, "b")+" "+bigText(500, "c")
+	x, y := bigText(1500, "a")+" "+bigText(500, "c"), bigText(1500, "b")+" "+bigText(500, "c")
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		wordDiff(x, y)

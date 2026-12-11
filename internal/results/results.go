@@ -113,7 +113,7 @@ func (m *Model) SetSize(width, height int) {
 	if widthChanged && m.visible {
 		m.buildLines()
 		if m.scrollPos > 0 {
-			if maxScroll := len(m.lines) - m.height; m.scrollPos > maxScroll {
+			if maxScroll := len(m.lines) - m.bodyHeight(); m.scrollPos > maxScroll {
 				m.scrollPos = maxScroll
 			}
 			if m.scrollPos < 0 {
@@ -122,6 +122,10 @@ func (m *Model) SetSize(width, height int) {
 		}
 	}
 }
+
+// bodyHeight is the number of scrollable rows: the pane height less the header
+// and footer rows View draws around them.
+func (m Model) bodyHeight() int { return max(0, m.height-2) }
 
 // wrap soft-wraps each logical line to the pane's content width, flattening the
 // result. Width 0 (not yet laid out) passes lines through unwrapped; View still
@@ -192,8 +196,8 @@ func (m *Model) followSelection() {
 	}
 	if m.selIdx < m.scrollPos {
 		m.scrollPos = m.selIdx
-	} else if m.height > 0 && m.selIdx >= m.scrollPos+m.height {
-		m.scrollPos = m.selIdx - m.height + 1
+	} else if m.bodyHeight() > 0 && m.selIdx >= m.scrollPos+m.bodyHeight() {
+		m.scrollPos = m.selIdx - m.bodyHeight() + 1
 	}
 }
 
@@ -217,7 +221,7 @@ func (m *Model) StreamText(content string) {
 	m.streaming = true
 	m.buildLines()
 	m.syncStreamTail()
-	maxScroll := len(m.lines) - m.height
+	maxScroll := len(m.lines) - m.bodyHeight()
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
@@ -247,14 +251,14 @@ func (m *Model) AppendStreamText(delta string) {
 	m.lines = append(m.lines, m.wrap([]string{m.streamTail})...)
 	m.visible, m.streaming = true, true
 	if wasBottom {
-		m.scrollPos = max(0, len(m.lines)-m.height)
+		m.scrollPos = max(0, len(m.lines)-m.bodyHeight())
 	} else {
 		m.newOutput = true
 	}
 }
 
 func (m Model) atBottom() bool {
-	maxScroll := max(0, len(m.lines)-m.height)
+	maxScroll := max(0, len(m.lines)-m.bodyHeight())
 	return m.scrollPos >= maxScroll
 }
 
@@ -300,7 +304,7 @@ func (m *Model) MarkEarlierRevision() {
 	m.earlierRevision = true
 	m.buildLines()
 	if m.streaming && wasBottom {
-		m.scrollPos = max(0, len(m.lines)-m.height)
+		m.scrollPos = max(0, len(m.lines)-m.bodyHeight())
 	}
 }
 
@@ -611,7 +615,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 				m.followSelection()
 				return m, nil
 			}
-			maxScroll := len(m.lines) - m.height
+			maxScroll := len(m.lines) - m.bodyHeight()
 			if maxScroll < 0 {
 				maxScroll = 0
 			}
@@ -636,7 +640,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.scrollPos = 0
 
 		case "G":
-			maxScroll := len(m.lines) - m.height
+			maxScroll := len(m.lines) - m.bodyHeight()
 			if maxScroll < 0 {
 				maxScroll = 0
 			}
@@ -657,7 +661,7 @@ func (m Model) View() string {
 	}
 
 	contentWidth := m.width
-	contentHeight := m.height - 2
+	contentHeight := m.bodyHeight()
 	if contentHeight < 0 {
 		contentHeight = 0
 	}
@@ -770,7 +774,7 @@ func (m Model) footerLine() string {
 	if m.newOutput {
 		actions = "NEW OUTPUT - G follow  " + actions
 	}
-	end := m.scrollPos + max(0, m.height-2)
+	end := m.scrollPos + m.bodyHeight()
 	if end > len(m.lines) {
 		end = len(m.lines)
 	}
