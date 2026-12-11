@@ -27,15 +27,27 @@ type ReplaceFileStatus struct {
 	Rollback string
 }
 
-// ReplaceError retains the complete per-file transaction ledger.
+// ReplaceError retains the complete per-file transaction ledger. NotRestored
+// lists (full paths) committed chapters the rollback left alone because they
+// changed on disk after this replace wrote them: they hold someone else's
+// newer text, not the original and not the replacement.
 type ReplaceError struct {
-	Cause error
-	Files []ReplaceFileStatus
+	Cause       error
+	Files       []ReplaceFileStatus
+	NotRestored []string
 }
 
 func (e *ReplaceError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "replace failed: %v", e.Cause)
+	if len(e.NotRestored) > 0 {
+		names := make([]string, len(e.NotRestored))
+		for i, p := range e.NotRestored {
+			names[i] = filepath.Base(p)
+		}
+		fmt.Fprintf(&b, "; not rolled back, because they changed on disk after the replace wrote them: %s; check them by hand",
+			strings.Join(names, ", "))
+	}
 	for _, file := range e.Files {
 		fmt.Fprintf(&b, "; %s [read=%s stage=%s commit=%s rollback=%s]",
 			filepath.Base(file.Path), file.Read, file.Stage, file.Commit, file.Rollback)
@@ -51,6 +63,7 @@ type replaceJournalEntry struct {
 	mode         os.FileMode
 	fingerprint  fsutil.Fingerprint // the file as read; re-checked before commit
 	staged       fsutil.StagedFile
+	written      [sha256.Size]byte // hash of the replacement text; re-checked before rollback
 	replacements int
 	read         string
 	stage        string
@@ -80,7 +93,10 @@ func (p *Project) CountReplacements(old string) (int, error) {
 // rolled back from the in-memory journal if any later commit fails. Each
 // chapter's strong fingerprint is compared again immediately before its commit,
 // so a chapter edited outside marginctl after it was read is never overwritten:
-// the transaction stops and rolls back instead.
+// the transaction stops and rolls back instead. The rollback likewise restores
+// a committed chapter only while it still holds exactly what this replace
+// wrote; one edited since is left alone and named in ReplaceError.NotRestored.
+// (Each check and the write after it are not atomic.)
 func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, error) {
 	var res ReplaceResult
 	if old == "" {
@@ -92,7 +108,13 @@ func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, err
 	}
 	fail := func(err error) (ReplaceResult, error) {
 		res.Files = replaceStatuses(journal)
-		return res, &ReplaceError{Cause: err, Files: res.Files}
+		var notRestored []string
+		for _, entry := range journal {
+			if entry.rollback == rollbackChanged {
+				notRestored = append(notRestored, entry.path)
+			}
+		}
+		return res, &ReplaceError{Cause: err, Files: res.Files, NotRestored: notRestored}
 	}
 	for i, ch := range p.chapters {
 		journal[i].read = "failed"
@@ -143,8 +165,9 @@ func (p *Project) ReplaceInChapters(old, replacement string) (ReplaceResult, err
 			cleanupReplaceStages(journal)
 			return fail(fmt.Errorf("stage %s: %w", filepath.Base(entry.path), err))
 		}
-		staged, err := fsutil.StageFile(entry.path,
-			[]byte(strings.ReplaceAll(string(entry.original), old, replacement)), entry.mode.Perm())
+		next := []byte(strings.ReplaceAll(string(entry.original), old, replacement))
+		entry.written = sha256.Sum256(next)
+		staged, err := fsutil.StageFile(entry.path, next, entry.mode.Perm())
 		if err != nil {
 			entry.stage = "failed: " + err.Error()
 			cleanupReplaceStages(journal)
@@ -224,6 +247,10 @@ func cleanupReplaceStages(journal []replaceJournalEntry) {
 	}
 }
 
+// rollbackChanged is the rollback status of a committed chapter that changed
+// on disk after the replace wrote it, and was therefore left alone.
+const rollbackChanged = "skipped: changed on disk after the replace wrote it"
+
 func rollbackReplace(p *Project, journal []replaceJournalEntry, committed []int) {
 	for i := len(committed) - 1; i >= 0; i-- {
 		entry := &journal[committed[i]]
@@ -232,6 +259,17 @@ func rollbackReplace(p *Project, journal []replaceJournalEntry, committed []int)
 			continue
 		}
 		if _, err := fsutil.ContainedPath(p.Root, entry.path, false); err == nil {
+			// Restore only what this replace wrote. A chapter edited since
+			// holds newer text than either version: leave it.
+			current, fpErr := fsutil.FileFingerprint(entry.path)
+			if fpErr != nil {
+				entry.rollback = "failed: " + fpErr.Error()
+				continue
+			}
+			if !current.Exists || current.SHA256 != entry.written {
+				entry.rollback = rollbackChanged
+				continue
+			}
 			err = fsutil.WriteFile(entry.path, entry.original, entry.mode)
 			if err == nil {
 				entry.rollback = "restored"

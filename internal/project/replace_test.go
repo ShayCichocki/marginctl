@@ -47,3 +47,31 @@ func TestReplaceInChaptersNeverOverwritesAChapterEditedAfterItWasRead(t *testing
 		t.Fatalf("staging files left behind: %v, %v", matches, globErr)
 	}
 }
+
+// A chapter already committed, then edited outside marginctl before a later
+// commit fails, must not be rolled back over: the rollback leaves it and the
+// error names it.
+func TestReplaceRollbackNeverOverwritesACommittedChapterEditedSince(t *testing.T) {
+	p, a, b := newReplaceProject(t)
+	const outside = "edited after the replace"
+	p.replaceFault = func(phase, path string) error {
+		if phase == "commit" && filepath.Base(path) == filepath.Base(b) {
+			if err := os.WriteFile(a, []byte(outside), 0600); err != nil {
+				return err
+			}
+			return errors.New("injected commit")
+		}
+		return nil
+	}
+	_, err := p.ReplaceInChapters("dragon", "griffin")
+	var re *ReplaceError
+	if !errors.As(err, &re) || len(re.NotRestored) != 1 || filepath.Base(re.NotRestored[0]) != filepath.Base(a) {
+		t.Fatalf("err = %v, want a ReplaceError naming %s", err, filepath.Base(a))
+	}
+	if !strings.Contains(err.Error(), "not rolled back, because they changed on disk after the replace wrote them: 001_a.md") ||
+		!strings.Contains(err.Error(), "rollback="+rollbackChanged) {
+		t.Fatalf("error = %v", err)
+	}
+	assertFileContent(t, a, outside)
+	assertFileContent(t, b, "dragon two")
+}
