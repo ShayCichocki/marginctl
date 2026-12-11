@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	"github.com/ShayCichocki/marginctl/internal/state"
 )
 
 // persistenceCoordinator is the only app-level gateway for durable document
@@ -25,20 +26,14 @@ func (m *Model) writeExternalDocument(path, content string, expected fsutil.Fing
 		return err
 	}
 	// Every caller writes state documents (LLM state proposals, the voice
-	// guide), so confine writes to <root>/state: a crafted target must not be
-	// able to reach chapters or anything else in the project. ContainedPath
-	// also rejects symlinked components.
+	// guide, timeline appends), so confine writes to <root>/state: a crafted
+	// target must not reach chapters or anything else in the project.
+	// state.ResolvePath checks every component from the project root (state/
+	// included) for symlinks and refuses state/ itself.
 	if m.project != nil && m.project.Root != "" {
-		stateDir := filepath.Join(m.project.Root, "state")
-		if cerr := fsutil.RejectSymlinkDir(stateDir); cerr != nil {
-			return cerr
-		}
-		contained, cerr := fsutil.ContainedPath(stateDir, canonical, true)
+		contained, cerr := state.ResolvePath(m.project.Root, canonical, true)
 		if cerr != nil {
 			return cerr
-		}
-		if contained == filepath.Clean(stateDir) {
-			return errors.New("refusing to write the state directory itself")
 		}
 		canonical = contained
 	}
