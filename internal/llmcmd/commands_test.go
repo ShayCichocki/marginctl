@@ -250,11 +250,23 @@ func TestChatGPTCommandPreflightRefreshHonorsRequestCancellation(t *testing.T) {
 	if msg.Result.Type != command.ResultError || !errors.Is(reqCtx.Err(), context.Canceled) {
 		t.Fatalf("msg = %+v, want cancelled error result", msg)
 	}
-	got, err := auth.LoadTokenStore(storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.AccessToken != "fake-access-token-old" || got.RefreshToken != "fake-refresh-token-old" {
-		t.Fatalf("stored tokens = %q/%q, want original tokens preserved after cancellation", got.AccessToken, got.RefreshToken)
+	// The refresh runs on its own context and persists even though the request
+	// was cancelled (CLAUDE.md, "Token refresh"), so the request's error returns
+	// before the store is rewritten. Wait for that write (with a deadline) instead
+	// of racing it, both for the assertion and so the temp dir is not removed
+	// under the writer.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, loadErr := auth.LoadTokenStore(storePath)
+		if loadErr == nil && got.AccessToken == "fake-access-token-refreshed" {
+			if got.RefreshToken != "fake-refresh-token-refreshed" {
+				t.Fatalf("stored refresh token = %q, want the refreshed one", got.RefreshToken)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("completed refresh was not persisted after cancellation: %+v, err %v", got, loadErr)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
