@@ -144,7 +144,7 @@ func TestCommandBarShowsCompletionHint(t *testing.T) {
 	m = enterCommand(m, "Show")
 	m = tab(m)
 
-	out := m.commandBarView()
+	out := m.commandBarView(m.width)
 	if !strings.Contains(out, "ShowOutline") || !strings.Contains(out, "ShowState") {
 		t.Fatalf("completion hint should list the other candidates, got:\n%s", out)
 	}

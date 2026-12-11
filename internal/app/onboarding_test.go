@@ -76,7 +76,7 @@ func TestSetupFlowWritesConfigAndReconfiguresClient(t *testing.T) {
 
 	m = update(m, keyRunes("test api key value"))
 	// The key is masked in the rendered prompt.
-	if line := m.setupPromptLine(); strings.Contains(line, "test api key value") || !strings.Contains(line, "•") {
+	if line := m.setupPromptLine(m.width); strings.Contains(line, "test api key value") || !strings.Contains(line, "•") {
 		t.Fatalf("API key must be masked in the prompt, got %q", line)
 	}
 	m = pressEnter(m)

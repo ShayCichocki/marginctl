@@ -84,7 +84,7 @@ func (m *Model) editPrompt(msg tea.KeyMsg) {
 	if k := msg.String(); (k == "up" || k == "down") && m.activePrompt() != promptCommand {
 		return
 	}
-	m.prompt.input.SetWidth(m.promptInputWidth())
+	m.prompt.input.SetWidth(m.promptInputWidth(m.width))
 	m.prompt.input.Update(msg)
 }
 
@@ -117,33 +117,34 @@ func (m *Model) promptPrefix() string {
 	return ""
 }
 
-// promptInputWidth is the width the open prompt's input is drawn at. Renderers
-// and editPrompt both use it.
-func (m *Model) promptInputWidth() int {
+// promptInputWidth is the width the open prompt's input is drawn at in a row
+// width columns wide. Renderers and editPrompt both use it.
+func (m *Model) promptInputWidth(width int) int {
 	switch m.activePrompt() {
 	case promptCommand:
-		return max(1, m.width-1)
+		return max(1, width-1)
 	case promptSetup:
-		if m.width <= 0 {
+		if width <= 0 {
 			return 120
 		}
-		return m.width
+		return width
 	case promptConnect:
 		// Drawn as plain text; the width only bounds scrolling.
-		return max(1, m.width-2)
+		return max(1, width-2)
 	default:
-		return max(1, m.width-lipgloss.Width(m.promptPrefix()))
+		return max(1, width-lipgloss.Width(m.promptPrefix()))
 	}
 }
 
 // promptLine draws the open line prompt (search, chapter, state entry,
-// category, path) from a copy of the input, so drawing never writes prompt state.
-func (m *Model) promptLine() string {
+// category, path) width columns wide from a copy of the input, so drawing never
+// writes prompt state.
+func (m *Model) promptLine(width int) string {
 	prefix := m.promptPrefix()
 	in := m.prompt.input
-	in.SetWidth(m.promptInputWidth())
+	in.SetWidth(m.promptInputWidth(width))
 	line := m.styles.StatusBar.Render(theme.Sanitize(prefix)) + in.View()
-	return m.styles.StatusBar.Width(m.width).Render(line)
+	return m.styles.StatusBar.Width(width).Render(line)
 }
 
 func (m *Model) handleCommandInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -250,12 +251,12 @@ func (m *Model) completeCommand(forward bool) {
 // more than one candidate is active, it appends a dim, width-truncated hint
 // listing the candidates with the selected one bracketed (e.g.
 // ":Show   [ShowChapters] ShowOutline ShowState").
-func (m *Model) commandBarView() string {
+func (m *Model) commandBarView(width int) string {
 	in := m.prompt.input
-	in.SetWidth(m.promptInputWidth())
+	in.SetWidth(m.promptInputWidth(width))
 	prompt := ":" + in.View()
 	if !m.prompt.completionActive || len(m.prompt.completionMatches) <= 1 {
-		return m.styles.StatusBar.Width(m.width).Render(prompt)
+		return m.styles.StatusBar.Width(width).Render(prompt)
 	}
 	parts := make([]string, len(m.prompt.completionMatches))
 	for i, v := range m.prompt.completionMatches {
@@ -266,9 +267,9 @@ func (m *Model) commandBarView() string {
 		}
 	}
 	promptSeg := m.styles.StatusBar.Render(prompt + "  ")
-	remaining := m.width - lipgloss.Width(promptSeg)
+	remaining := width - lipgloss.Width(promptSeg)
 	if remaining < 1 {
-		return m.styles.StatusBar.Width(m.width).Render(prompt)
+		return m.styles.StatusBar.Width(width).Render(prompt)
 	}
 	hint := theme.Truncate(strings.Join(parts, " "), remaining)
 	hintSeg := m.styles.StatusBar.Foreground(m.styles.TextDim).Width(remaining).Render(hint)

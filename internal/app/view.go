@@ -61,7 +61,10 @@ const (
 	minTermHeight = 10
 )
 
-func (m *Model) View() string {
+// View renders the model. It has a value receiver and writes nothing: the
+// prompt frame it may reuse is kept by Update (keepPromptFrame), and the
+// recovery alert is derived into a copy of the header.
+func (m Model) View() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
 	}
@@ -72,38 +75,18 @@ func (m *Model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 	}
 
-	// Header bar. The recovery alert is set here, not in updateStatusBar, because
-	// the command-prompt paths return without updating the status bar.
-	m.headerbar.Alert = m.recoveryAlert()
-	header := m.headerbar.View()
+	// Header bar. The recovery alert is derived from the recovery state on every
+	// render, into this copy of the header, so it is never stale.
+	header := m.headerbar
+	header.Alert = m.recoveryAlert()
 
 	// Prompt edits only change the bottom row. Reuse the expensive pane frame
-	// while nothing else has been handled since it was stored: Update clears
-	// promptMainValid for every message that is not a pure prompt edit.
-	promptOpen := m.activePrompt() != promptNone
+	// Update keeps while a prompt is open (see keepPromptFrame).
 	mainContent := ""
-	if promptOpen && m.promptMainValid {
+	if m.activePrompt() != promptNone && m.promptMainValid {
 		mainContent = m.promptMainView
 	} else {
-		editorView := m.editorView()
-		panes := make([]string, 0, 3)
-		if m.layout.LeftVisible {
-			panes = append(panes, m.leftPaneView())
-		}
-		panes = append(panes, editorView)
-		if m.layout.ResultsVisible {
-			panes = append(panes, m.resultsView())
-		}
-		mainContent = lipgloss.JoinHorizontal(lipgloss.Top, panes...)
-		if promptOpen {
-			m.promptMainView, m.promptMainValid = mainContent, true
-		} else {
-			// Blank the cache AND its validity together. A stale "valid" flag
-			// with an empty view would let the next prompt reuse the empty
-			// string, collapsing the whole main pane so the ":" bar renders up
-			// under the header instead of a real editor frame.
-			m.promptMainView, m.promptMainValid = "", false
-		}
+		mainContent = m.panesView()
 	}
 
 	// Bottom row. An open prompt always owns it: nothing replaces the prompt
@@ -133,24 +116,61 @@ func (m *Model) View() string {
 	// terminal height (scrolling/clipping the editor). Hard-cap it to one line.
 	bottomBar = lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(1).Render(bottomBar)
 
-	content := lipgloss.JoinVertical(lipgloss.Left, header, mainContent, bottomBar)
+	content := lipgloss.JoinVertical(lipgloss.Left, header.View(), mainContent, bottomBar)
 
 	// Ensure we fit exactly in the terminal
 	return lipgloss.Place(m.width, m.height, lipgloss.Left, lipgloss.Top, content)
 }
 
+// panesView composes the left pane, editor, and results pane as laid out.
+func (m *Model) panesView() string {
+	editorView := m.editorView()
+	panes := make([]string, 0, 3)
+	if m.layout.LeftVisible {
+		panes = append(panes, m.leftPaneView())
+	}
+	panes = append(panes, editorView)
+	if m.layout.ResultsVisible {
+		panes = append(panes, m.resultsView())
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, panes...)
+}
+
+// keepPromptFrame runs at the end of every Update. While a prompt is open it
+// stores the pane frame View reuses, rendering it again only when something
+// other than a prompt edit was handled (Update cleared promptMainValid). With
+// no prompt open the cache AND its validity are blanked together: a stale
+// "valid" flag with an empty view would let the next prompt reuse the empty
+// string, collapsing the whole main pane so the ":" bar renders up under the
+// header instead of a real editor frame.
+func (m *Model) keepPromptFrame() {
+	if m.activePrompt() == promptNone {
+		m.promptMainView, m.promptMainValid = "", false
+		return
+	}
+	if m.promptMainValid || m.width == 0 || m.height == 0 || m.tooSmall() {
+		return
+	}
+	m.promptMainView, m.promptMainValid = m.panesView(), true
+	m.promptFrameRenders++
+}
+
 // promptRow returns the renderer of the open bottom-line prompt row, or nil when
-// no prompt row is showing. The renderer draws at the current m.width.
-func (m *Model) promptRow() func() string {
+// no prompt row is showing. The renderer draws at the width it is given.
+func (m *Model) promptRow() func(width int) string {
 	switch pk := m.activePrompt(); {
 	case pk == promptCommand:
 		return m.commandBarView
 	case pk == promptSearch:
 		return m.promptLine
 	case pk == promptSetup:
-		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.setupPromptLine())) }
+		return func(width int) string {
+			return m.styles.StatusBar.Width(width).Render(theme.Sanitize(m.setupPromptLine(width)))
+		}
 	case m.connect.active():
-		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.connectPromptLine())) }
+		return func(width int) string {
+			return m.styles.StatusBar.Width(width).Render(theme.Sanitize(m.connectPromptLine()))
+		}
 	case pk == promptChapter, pk == promptStateName, pk == promptCategory, pk == promptPath:
 		return m.promptLine
 	}
@@ -162,8 +182,8 @@ func (m *Model) promptRow() func() string {
 // draws that feedback after the input on the same row. The prompt is rendered
 // narrower to make room, so the cursor stays visible; the feedback gets the
 // space the typed text leaves free, but at least a third of the row.
-func (m *Model) promptRowWithHint(row func() string) string {
-	full := row()
+func (m *Model) promptRowWithHint(row func(width int) string) string {
+	full := row(m.width)
 	if m.notice == "" || m.width < 3 {
 		return full
 	}
@@ -181,10 +201,7 @@ func (m *Model) promptRowWithHint(row func() string) string {
 	}
 	promptCols := m.width - hintCols
 
-	// Render the narrower prompt on a copy so m.width is never touched.
-	narrow := *m
-	narrow.width = promptCols
-	seg := narrow.promptRow()()
+	seg := row(promptCols)
 	seg = lipgloss.NewStyle().Width(promptCols).MaxWidth(promptCols).MaxHeight(1).Render(seg)
 
 	hintSeg := style.Width(hintCols).MaxWidth(hintCols).MaxHeight(1).Render(theme.Truncate(hint, hintCols-frame))

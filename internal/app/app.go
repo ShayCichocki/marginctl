@@ -132,11 +132,14 @@ type Model struct {
 	// prompt is the bottom-line prompt: the open prompt's kind, its text (owned
 	// by prompt.input alone), and the context its handler needs.
 	prompt bottomPrompt
-	// promptMainView is the pane frame reused while a prompt is open.
+	// promptMainView is the pane frame View reuses while a prompt is open.
 	// promptMainValid is true only while nothing but prompt editing has been
-	// handled since View stored it; Update clears it for every other message.
+	// handled since Update stored it (keepPromptFrame).
 	promptMainView  string
 	promptMainValid bool
+	// promptFrameRenders counts the frames keepPromptFrame rendered (tests
+	// observe the cache through it).
+	promptFrameRenders uint64
 	// promptEditOnly is set by prompt-buffer edits during the current Update.
 	promptEditOnly bool
 

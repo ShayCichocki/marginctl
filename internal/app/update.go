@@ -15,8 +15,9 @@ import (
 //
 // Prompt frame cache: the pane frame stored while a prompt is open stays valid
 // only when the message did nothing but edit the prompt buffer. Every other
-// message may have changed a pane, so it invalidates the frame. The cache is
-// correct by construction, not by listing the state a frame depends on.
+// message may have changed a pane, so it invalidates the frame, and
+// keepPromptFrame renders it again. The cache is correct by construction, not
+// by listing the state a frame depends on.
 //
 // Deferred notices: a notice set by anything other than the open prompt's own
 // key handling would replace or be cleared under the prompt the user is typing
@@ -37,6 +38,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice, m.noticeIsErr = prevNotice, prevIsErr
 		}
 	}
+	m.keepPromptFrame()
 	return next, cmd
 }
 

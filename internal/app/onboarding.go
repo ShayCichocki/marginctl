@@ -153,11 +153,12 @@ func (m *Model) finishSetup(provider, key string) tea.Cmd {
 	return nil
 }
 
-// setupPromptLine renders the bottom-bar prompt for the current setup step.
+// setupPromptLine renders the bottom-bar prompt for the current setup step in a
+// row width columns wide.
 // The API key is masked; only its length shows.
-func (m *Model) setupPromptLine() string {
+func (m *Model) setupPromptLine(width int) string {
 	in := m.prompt.input
-	in.SetWidth(m.promptInputWidth())
+	in.SetWidth(m.promptInputWidth(width))
 	if m.prompt.setupStep == setupStepProvider {
 		return "LLM provider - " + setupMenu(setupProviderSource(), " / ") + ": " + in.View()
 	}
