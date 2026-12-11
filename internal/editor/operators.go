@@ -101,12 +101,13 @@ func (m *Model) applyCharOperator(op string, target Position, inclusive bool) {
 	}
 	if empty {
 		// Nothing to yank or delete: the register, the text and the history are
-		// left alone. A change still starts Insert mode, as in Vim (c0 at the
-		// start of a line, cw on an empty line), so what the user types next is
-		// text, not Normal-mode commands.
+		// left alone, and the cursor goes to the start of the (empty) range as
+		// it would after a delete. A change still starts Insert mode, as in Vim
+		// (c0 at the start of a line, cw on an empty line), so what the user
+		// types next is text, not Normal-mode commands.
+		m.cursorRow, m.cursorCol = start.Row, start.Col
 		if op == "c" {
-			m.armInsertUndo()
-			m.Mode = ModeInsert
+			m.startInsertAfterChange(m.revision)
 		}
 		return
 	}
@@ -121,9 +122,24 @@ func (m *Model) applyCharOperator(op string, target Position, inclusive bool) {
 	case "d":
 		m.ReplaceRange(start, delEnd, "")
 	case "c":
+		rev := m.revision
 		m.ReplaceRange(start, delEnd, "")
-		m.Mode = ModeInsert // coalesces into ReplaceRange's undo entry
+		m.startInsertAfterChange(rev)
 	}
+}
+
+// startInsertAfterChange enters Insert mode at the end of a change (c with a
+// motion, cc, Visual c). rev is the revision before the change deleted
+// anything. When the delete changed text, its undo point also covers the
+// typing that follows. When it changed nothing (an empty range, cc on an
+// empty line), the insert session arms its own undo point, so the typing still
+// undoes as one step and clears redo. Every change ends here;
+// TestInsertModeEntryPoints keeps it that way.
+func (m *Model) startInsertAfterChange(rev uint64) {
+	if m.revision == rev {
+		m.armInsertUndo()
+	}
+	m.Mode = ModeInsert
 }
 
 // applyLineOperator runs a linewise operator over the logical lines between the
@@ -151,6 +167,7 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 		return
 	}
 
+	rev := m.revision
 	m.beginEdit(undoPush)
 	defer m.endEdit()
 	if op == "c" {
@@ -166,7 +183,7 @@ func (m *Model) applyLineOperator(op string, endRow int) {
 	}
 	if op == "c" {
 		m.cursorCol = 0
-		m.Mode = ModeInsert
+		m.startInsertAfterChange(rev)
 	} else {
 		m.cursorCol = firstNonBlank(m.lines[m.cursorRow])
 		m.Mode = ModeNormal

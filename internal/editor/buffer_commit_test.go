@@ -122,6 +122,59 @@ func TestEditsOwnUndoAndNotes(t *testing.T) {
 	}
 }
 
+// TestInsertModeEntryPoints fails when production code enters Insert mode
+// anywhere but the Normal-mode insert commands (handleNormalMode: i, a, A, I,
+// o, O) and startInsertAfterChange, which every change operator must use so
+// that a change that deleted nothing still arms an undo point for its typing.
+func TestInsertModeEntryPoints(t *testing.T) {
+	allowed := map[string]bool{"handleNormalMode": true, "startInsertAfterChange": true}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	found := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				as, ok := n.(*ast.AssignStmt)
+				if !ok {
+					return true
+				}
+				for i, lhs := range as.Lhs {
+					if writtenField(lhs) != "Mode" || i >= len(as.Rhs) {
+						continue
+					}
+					if id, ok := as.Rhs[i].(*ast.Ident); !ok || id.Name != "ModeInsert" {
+						continue
+					}
+					found++
+					if !allowed[fn.Name.Name] {
+						t.Errorf("%s: %s enters Insert mode directly; a change operator must call startInsertAfterChange",
+							fset.Position(as.Pos()), fn.Name.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if found == 0 {
+		t.Fatal("found no assignment of ModeInsert; the guard needs updating after a rename")
+	}
+}
+
 // TestTextChangeOutsideAnEditPanicsUnderTest pins the dynamic half of the
 // guard, and that a change inside an edit relocates notes when it ends.
 func TestTextChangeOutsideAnEditPanicsUnderTest(t *testing.T) {

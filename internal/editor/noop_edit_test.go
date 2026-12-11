@@ -43,6 +43,23 @@ func TestNoOpEditsLeaveHistoryAndRevisionAlone(t *testing.T) {
 		}
 	}
 
+	// The no-op changes above still start an insert session whose typing is
+	// one undo step that clears redo.
+	for _, keys := range []string{"jvc", "jcc"} {
+		m := New()
+		m.SetContent("a\n\nb")
+		m = feed(m, keysOf("x"+"u"+keys+"z<esc>")...)
+		if m.Content() != "a\nz\nb" || len(m.redoStack) != 0 {
+			t.Fatalf("x u %s z: %q with %d redo entries, want %q and none", keys, m.Content(), len(m.redoStack), "a\nz\nb")
+		}
+		if m = feed(m, keysOf("u")...); m.Content() != "a\n\nb" {
+			t.Fatalf("%s z then u: %q, want %q", keys, m.Content(), "a\n\nb")
+		}
+		if m = feed(m, keysOf("<c-r>")...); m.Content() != "a\nz\nb" {
+			t.Fatalf("%s z then u <c-r>: %q, want %q", keys, m.Content(), "a\nz\nb")
+		}
+	}
+
 	// A no-op first key in an insert session leaves the session's undo point
 	// armed: the real typing after it still undoes as one step.
 	m := New()

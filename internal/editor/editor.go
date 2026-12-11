@@ -358,8 +358,14 @@ func (m *Model) SetSize(width, height int) {
 	if width == m.width && height == m.height {
 		return
 	}
+	wrap := m.wrapColumns()
 	m.width = width
 	m.height = height
+	// The remembered j/k column is a cell offset on the old wrapped row; after
+	// a rewrap it would point somewhere else. `$` (line end) still holds.
+	if m.wrapColumns() != wrap && m.wantCol != endOfLineCol {
+		m.wantColSet = false
+	}
 	// Re-anchor the viewport around the cursor now that the real size is known.
 	// Crucial at startup: OpenPath restores the cursor before the first
 	// WindowSizeMsg (height still 0), so the viewport must be recomputed here or

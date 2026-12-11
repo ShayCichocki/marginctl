@@ -49,13 +49,13 @@ func (m *Model) handleVisualMode(msg tea.KeyMsg) {
 
 	case "c":
 		// Change: delete the selection, then drop into insert mode. The delete
-		// and the ensuing typing coalesce into a single undo (ReplaceRange left
-		// insertUndoArmed false, so no new undo point is pushed while typing).
+		// and the ensuing typing coalesce into a single undo step.
 		text, _, _ := m.GetSelection()
 		start, end, _ := m.SelectionRange()
 		m.setRegister(text, false)
+		rev := m.revision
 		m.ReplaceRange(start, end, "")
-		m.Mode = ModeInsert
+		m.startInsertAfterChange(rev)
 	}
 
 	// Returning to Normal mode (esc, y, d/x) must leave the cursor on a real
