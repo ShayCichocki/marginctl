@@ -43,6 +43,11 @@ func TestUnreadableVoiceGuideIsReported(t *testing.T) {
 	if _, err := os.ReadFile(voice); err == nil {
 		t.Skip("the voice guide is still readable (running as root?)")
 	}
+	// The snapshot itself changes nothing; it hands the warning back.
+	before := m.notice
+	if ctx, warning := m.commandContext(); ctx.VoiceGuide != "" || !strings.Contains(warning, "Voice guide unreadable") || m.notice != before {
+		t.Fatalf("commandContext: guide=%q warning=%q notice %q -> %q", ctx.VoiceGuide, warning, before, m.notice)
+	}
 	m = runColon(m, "WordCount")
 	if !m.results.Visible() || !strings.Contains(m.View(), "Voice guide unreadable, proceeding without it") {
 		t.Fatalf("no unreadable-voice-guide notice:\n%s", m.View())

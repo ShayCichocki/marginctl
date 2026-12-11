@@ -212,10 +212,11 @@ func (m *Model) cmdModel(_, arg string) tea.Cmd {
 	return nil
 }
 
-// commandContext snapshots the model into an immutable command.Context. The
-// voice guide's content is loaded here, on the main goroutine, so every LLM
-// prompt builder receives it (an unreadable guide degrades to none).
-func (m *Model) commandContext() *command.Context {
+// commandContext snapshots the model into an immutable command.Context and
+// changes nothing. The voice guide's content is loaded here, on the main
+// goroutine, so every LLM prompt builder receives it; an unreadable guide
+// degrades to none, and warning says so for the caller to show.
+func (m *Model) commandContext() (ctx *command.Context, warning string) {
 	selectedText, selStart, selEnd := m.editor.GetSelection()
 	selStartPos, selEndPos, _ := m.editor.SelectionRange()
 
@@ -246,7 +247,7 @@ func (m *Model) commandContext() *command.Context {
 		if data, err := os.ReadFile(voiceGuidePath); err == nil {
 			voiceGuide = string(data)
 		} else {
-			m.setErrorNotice("Voice guide unreadable, proceeding without it: " + err.Error())
+			warning = "Voice guide unreadable, proceeding without it: " + err.Error()
 		}
 	}
 
@@ -266,13 +267,17 @@ func (m *Model) commandContext() *command.Context {
 		StateFilePaths:    statePaths,
 		VoiceGuide:        voiceGuide,
 		VoiceGuidePath:    voiceGuidePath,
-	}
+	}, warning
 }
 
 // runRegistryCommand runs a synchronous named command on a Context snapshot and
 // carries out its intent or shows its result.
 func (m *Model) runRegistryCommand(c *command.Command) tea.Cmd {
-	result := c.Execute(m.commandContext())
+	ctx, warning := m.commandContext()
+	if warning != "" {
+		m.setErrorNotice(warning)
+	}
+	result := c.Execute(ctx)
 	if result.Intent != nil {
 		_, cmd := m.handleCommandIntent(result.Intent)
 		return cmd
@@ -293,7 +298,11 @@ func (m *Model) runRegistryCommand(c *command.Command) tea.Cmd {
 // runLLMCommand starts an LLM command from its definition. The client is read
 // here, at dispatch, so a replaced m.llmClient is always the one used.
 func (m *Model) runLLMCommand(d *llmcmd.Command) tea.Cmd {
-	ctx := m.commandContext() // first: it may set the unreadable-voice-guide notice
+	// First, so the checks below can replace the unreadable-voice-guide notice.
+	ctx, warning := m.commandContext()
+	if warning != "" {
+		m.setErrorNotice(warning)
+	}
 
 	// Single-flight: never stack two LLM calls, and never start a new one while a
 	// diff/voice-guide proposal is still awaiting the user's accept/reject —

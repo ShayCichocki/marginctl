@@ -259,7 +259,7 @@ func TestCommandContextLoadsVoiceGuide(t *testing.T) {
 	}
 	m.state = state.New(m.project.Root)
 
-	ctx := m.commandContext()
+	ctx, _ := m.commandContext()
 	if ctx.VoiceGuidePath == "" {
 		t.Fatal("voice guide path not discovered")
 	}
@@ -271,7 +271,7 @@ func TestCommandContextLoadsVoiceGuide(t *testing.T) {
 // Without a state/ directory the context carries no voice guide and no notice.
 func TestCommandContextWithoutVoiceGuide(t *testing.T) {
 	m, _, _ := openTestModel(t)
-	ctx := m.commandContext()
+	ctx, _ := m.commandContext()
 	if ctx.VoiceGuide != "" || ctx.VoiceGuidePath != "" {
 		t.Fatalf("unexpected voice guide: path=%q content=%q", ctx.VoiceGuidePath, ctx.VoiceGuide)
 	}
