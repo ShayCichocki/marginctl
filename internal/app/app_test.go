@@ -266,11 +266,6 @@ func TestCommandContextLoadsVoiceGuide(t *testing.T) {
 	if ctx.VoiceGuide != guide {
 		t.Fatalf("ctx.VoiceGuide = %q, want file content", ctx.VoiceGuide)
 	}
-	// End to end: the guide must land in a selection-edit system prompt.
-	system, _ := llm.ExpandProsePrompt("prose", ctx.VoiceGuide)
-	if !strings.Contains(system, "Terse and wry.") {
-		t.Fatalf("expand prompt missing voice guide:\n%s", system)
-	}
 }
 
 // Without a state/ directory the context carries no voice guide and no notice.
@@ -762,7 +757,7 @@ func TestStreamingEndToEndThroughApp(t *testing.T) {
 	m.llmReq.id = 1
 
 	// Kick off the real streaming runner and stamp the operation like startLLM does.
-	start := llmcmd.ExecuteSummarize(m.llmClient, &command.Context{EditorContent: "Once upon a time."}, context.Background())().(llmcmd.StreamStartMsg)
+	start := runLLMDefinition(t, "llm.summarize", m.llmClient, &command.Context{EditorContent: "Once upon a time."}).(llmcmd.StreamStartMsg)
 	start.Operation = command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 
 	var cmd tea.Cmd
@@ -1426,7 +1421,7 @@ func TestExtractStateProposalsAndCreate(t *testing.T) {
 	m.llmReq.id = 1
 
 	// Run the real runner and feed the ResponseMsg through the app.
-	resp := llmcmd.ExecuteExtractState(m.llmClient, &command.Context{EditorContent: "Jack rode into Rookhaven."}, context.Background())().(llmcmd.ResponseMsg)
+	resp := runLLMDefinition(t, "llm.extract-state", m.llmClient, &command.Context{EditorContent: "Jack rode into Rookhaven."}).(llmcmd.ResponseMsg)
 	resp.Operation = command.Operation{RequestID: 1, Binding: command.BindSource, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, resp)
 
@@ -1594,4 +1589,16 @@ func TestRootUpdateDynamicTypeIsStablePointer(t *testing.T) {
 	if _, ok := next.(*Model); !ok {
 		t.Fatalf("Update returned %T, want *app.Model", next)
 	}
+}
+
+// runLLMDefinition runs the named LLM command definition's runner to its message.
+func runLLMDefinition(t *testing.T, id string, client *llm.Client, ctx *command.Context) tea.Msg {
+	t.Helper()
+	for _, d := range llmcmd.Commands() {
+		if d.ID == id {
+			return d.Run(client, ctx, context.Background())()
+		}
+	}
+	t.Fatalf("%s is not defined", id)
+	return nil
 }

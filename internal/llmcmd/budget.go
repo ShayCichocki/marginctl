@@ -1,4 +1,4 @@
-package llm
+package llmcmd
 
 import (
 	"fmt"
@@ -180,11 +180,4 @@ func budgetContinuity(chapter string, stateFiles map[string]string, maxTokens in
 	}
 
 	return chapter, selected, notes
-}
-
-// BudgetContinuity trims a continuity request to the package's configured
-// token budget (see budgetContinuity). It lets callers outside llm (the
-// llmcmd command adapter) use the budget without reaching into internals.
-func BudgetContinuity(chapter string, stateFiles map[string]string) (string, map[string]string, []string) {
-	return budgetContinuity(chapter, stateFiles, maxContinuityInputTokens)
 }
