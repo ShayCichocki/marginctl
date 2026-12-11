@@ -113,6 +113,30 @@ func TestParseThematicBreakIsNotHeading(t *testing.T) {
 	}
 }
 
+// A list item or quote above a dash line is not a heading, and a lone "-"
+// (a bullet being typed) never underlines the line above it.
+func TestParseListItemsAndLoneDashAreNotSetextHeadings(t *testing.T) {
+	for _, content := range []string{
+		"# Ideas\n\n1. twisters\n\n2. nighthawk\n3.\n-\n",
+		"# Ideas\n\n3. third idea\n---\n",
+		"# Ideas\n\n- a bullet\n---\n",
+		"# Ideas\n\n* a bullet\n---\n",
+		"# Ideas\n\n2) second\n---\n",
+		"# Ideas\n\n> a quote\n---\n",
+		"# Ideas\n\nsome prose\n-\n",
+	} {
+		if got, want := headingText(Parse(content)), []string{"Ideas"}; !eqStrings(got, want) {
+			t.Errorf("Parse(%q) headings = %v, want %v", content, got, want)
+		}
+	}
+	// Prose that merely starts with a digit or dash is still heading text.
+	for _, content := range []string{"1984 was a year\n---\n", "-not a bullet\n---\n", "3.5 stars\n===\n"} {
+		if got := Parse(content); len(got) != 1 {
+			t.Errorf("Parse(%q) headings = %v, want one", content, headingText(got))
+		}
+	}
+}
+
 // TestEmptyOutlineNavigationNoPanic covers G-then-enter on an outline with no
 // headings, which used to leave cursor at -1 and then index into m.headings.
 func TestEmptyOutlineNavigationNoPanic(t *testing.T) {

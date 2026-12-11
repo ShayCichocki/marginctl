@@ -36,7 +36,8 @@ func New() Model {
 // end-of-line) after the run of #, a trailing run of # is stripped, fenced code
 // blocks are skipped so `# not a heading` inside a fence is ignored, a leading
 // YAML frontmatter block (--- … ---) is skipped, and setext underlines (=== / ---)
-// promote the preceding paragraph line to a heading.
+// promote the preceding paragraph line to a heading. List items and block
+// quotes are never setext heading text, and a lone "-" is not an underline.
 func (m *Model) ParseContent(content string) {
 	m.SetHeadings(Parse(content))
 }
@@ -85,8 +86,10 @@ func Parse(content string) []Heading {
 			continue
 		}
 
-		// Setext: a non-blank line followed by a line of only = (H1) or - (H2).
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && i+1 < len(lines) {
+		// Setext: a paragraph line followed by a line of only = (H1) or - (H2).
+		// A list item or block quote is not a paragraph, so "3." above a
+		// half-typed "-" bullet stays out of the outline.
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && !startsBlock(trimmed) && i+1 < len(lines) {
 			if level, ok := setextLevel(strings.TrimSpace(lines[i+1])); ok {
 				headings = append(headings, Heading{Level: level, Text: trimmed, Line: i})
 			}
@@ -152,10 +155,37 @@ func fenceMarkerOf(trimmed string) string {
 	return ""
 }
 
+// startsBlock reports whether trimmed opens a list item ("- x", "* x", "+ x",
+// "3. x", "3) x", or the bare marker) or a block quote, and so cannot be the
+// text of a setext heading.
+func startsBlock(trimmed string) bool {
+	if trimmed[0] == '>' {
+		return true
+	}
+	rest := ""
+	switch c := trimmed[0]; {
+	case c == '-' || c == '*' || c == '+':
+		rest = trimmed[1:]
+	case c >= '0' && c <= '9':
+		n := 0
+		for n < len(trimmed) && trimmed[n] >= '0' && trimmed[n] <= '9' {
+			n++
+		}
+		if n > 9 || n == len(trimmed) || (trimmed[n] != '.' && trimmed[n] != ')') {
+			return false
+		}
+		rest = trimmed[n+1:]
+	default:
+		return false
+	}
+	return rest == "" || rest[0] == ' ' || rest[0] == '\t'
+}
+
 // setextLevel reports the heading level of a setext underline: 1 for a run of
-// only '=', 2 for a run of only '-'. An empty line or mixed run is not one.
+// only '=', 2 for a run of two or more '-'. An empty line or mixed run is not
+// one, and neither is a lone "-", which is an empty bullet.
 func setextLevel(trimmed string) (int, bool) {
-	if trimmed == "" {
+	if trimmed == "" || trimmed == "-" {
 		return 0, false
 	}
 	all := func(c byte) bool {
