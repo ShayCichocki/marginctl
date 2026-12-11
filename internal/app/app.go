@@ -31,14 +31,6 @@ const (
 	FocusResults
 )
 
-type LeftPaneMode int
-
-const (
-	PaneModeOutline LeftPaneMode = iota
-	PaneModeProject
-	PaneModeState
-)
-
 type Model struct {
 	editor      editor.Model
 	outline     outline.Model

@@ -123,20 +123,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Route to focused component
 	switch m.focus {
 	case FocusLeftPane:
-		switch m.leftPaneMode {
-		case PaneModeOutline:
-			var cmd tea.Cmd
-			m.outline, cmd = m.outline.Update(msg)
-			cmds = append(cmds, cmd)
-		case PaneModeProject:
-			var cmd tea.Cmd
-			m.projectnav, cmd = m.projectnav.Update(msg)
-			cmds = append(cmds, cmd)
-		case PaneModeState:
-			var cmd tea.Cmd
-			m.statenav, cmd = m.statenav.Update(msg)
-			cmds = append(cmds, cmd)
-		}
+		cmds = append(cmds, m.leftNav().update(msg))
 	case FocusResults:
 		var cmd tea.Cmd
 		m.results, cmd = m.results.Update(msg)

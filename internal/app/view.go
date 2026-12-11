@@ -14,9 +14,7 @@ import (
 func (m *Model) updateLayout() {
 	m.layout = calculateLayout(m.width, m.height, m.leftPaneVisible, m.results.Visible(), m.distractionFree, m.navWidth, m.resultsWidth)
 	m.headerbar.SetWidth(m.width)
-	m.outline.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
-	m.projectnav.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
-	m.statenav.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
+	m.eachNav(func(n navigator) { n.SetSize(m.layout.LeftWidth, m.layout.PaneHeight) })
 	m.editor.SetSize(m.layout.EditorWidth, max(0, m.layout.PaneHeight-1))
 	m.results.SetSize(m.layout.ResultsWidth, m.layout.PaneHeight)
 	m.prompt.input.SetWidth(max(1, m.width-2))
@@ -40,7 +38,7 @@ func (m *Model) updateStatusBar() {
 	m.statusbar.WordCount = m.editor.WordCount()
 	m.statusbar.Dirty = m.editor.Dirty
 	m.statusbar.IsProject = m.project.IsProject
-	m.statusbar.LeftPaneMode = m.leftPaneModeString()
+	m.statusbar.LeftPaneMode = leftPaneLabel(m.leftPaneMode)
 	m.statusbar.Line, m.statusbar.Column = m.editor.CursorPosition()
 	m.statusbar.PendingCount, m.statusbar.PendingOperator = m.editor.PendingState()
 	m.statusbar.SearchQuery, m.statusbar.SearchCurrent, m.statusbar.SearchTotal = m.editor.SearchStatus()
@@ -207,26 +205,8 @@ func (m *Model) promptRowWithHint(row func(width int) string) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, seg, hintSeg)
 }
 
-func (m Model) leftPaneView() string {
-	switch m.leftPaneMode {
-	case PaneModeProject:
-		return m.projectnav.View()
-	case PaneModeState:
-		return m.statenav.View()
-	default:
-		return m.outline.View()
-	}
-}
-
-func (m Model) leftPaneModeString() string {
-	switch m.leftPaneMode {
-	case PaneModeProject:
-		return "project"
-	case PaneModeState:
-		return "state"
-	default:
-		return "outline"
-	}
+func (m *Model) leftPaneView() string {
+	return m.leftNav().View()
 }
 
 func (m Model) editorView() string {

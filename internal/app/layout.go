@@ -105,14 +105,14 @@ func (m *Model) showResultAction(result command.Result, id uint64, op command.Op
 
 func (m *Model) showPane(pane command.Pane) {
 	m.leftPaneVisible, m.distractionFree = true, false
-	mode := PaneModeOutline
-	switch pane {
-	case command.PaneProject:
-		m.refreshProjectNav()
-		mode = PaneModeProject
-	case command.PaneState:
-		m.refreshStateNav()
-		mode = PaneModeState
+	if int(pane) >= len(leftPanes) {
+		pane = PaneModeOutline // an unknown pane shows the outline
 	}
-	m.focusLeftPane(mode)
+	switch pane {
+	case PaneModeProject:
+		m.refreshProjectNav()
+	case PaneModeState:
+		m.refreshStateNav()
+	}
+	m.focusLeftPane(pane)
 }

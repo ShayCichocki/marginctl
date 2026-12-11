@@ -18,23 +18,14 @@ func (m *Model) setFocus(f Focus) {
 	m.focus = f
 	m.editor.Blur()
 	m.results.Blur()
-	m.outline.Blur()
-	m.projectnav.Blur()
-	m.statenav.Blur()
+	m.eachNav(navigator.Blur)
 	switch f {
 	case FocusEditor:
 		m.editor.Focus()
 	case FocusResults:
 		m.results.Focus()
 	case FocusLeftPane:
-		switch m.leftPaneMode {
-		case PaneModeProject:
-			m.projectnav.Focus()
-		case PaneModeState:
-			m.statenav.Focus()
-		default:
-			m.outline.Focus()
-		}
+		m.leftNav().Focus()
 	}
 }
 
