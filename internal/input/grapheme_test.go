@@ -34,6 +34,9 @@ func checkView(t *testing.T, m Model, label string) {
 	if w := uniseg.StringWidth(m.View()); w > m.width {
 		t.Fatalf("%s: view %q width %d exceeds %d", label, m.View(), w, m.width)
 	}
+	if m.width >= 2 && m.View() == "" {
+		t.Fatalf("%s: empty view for width %d", label, m.width)
+	}
 }
 
 func joinFrom(g []string, i int) string { return strings.Join(g[i:], "") }
@@ -95,7 +98,7 @@ func TestGraphemeEditingKeys(t *testing.T) {
 	}
 }
 
-func TestGraphemeWordDelete(t *testing.T) {
+func TestWordDeleteOverClusters(t *testing.T) {
 	for name, text := range samples {
 		t.Run(name, func(t *testing.T) {
 			m := New()

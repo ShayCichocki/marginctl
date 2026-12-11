@@ -129,8 +129,16 @@ func (m *Model) insert(s string) {
 }
 
 func (m *Model) deleteRange(from, to int) {
-	m.clusters = append(m.clusters[:from:from], m.clusters[to:]...)
-	m.cursor = from
+	before := strings.Join(m.clusters[:from], "")
+	m.clusters = segment(before + strings.Join(m.clusters[to:], ""))
+	// The join may merge clusters (a flag split by a deleted letter); land the
+	// cursor after the cluster that contains the end of the kept prefix.
+	pos, n := 0, 0
+	for n < len(m.clusters) && pos < len(before) {
+		pos += len(m.clusters[n])
+		n++
+	}
+	m.cursor = n
 }
 
 func isSpaceCluster(c string) bool {
@@ -195,6 +203,9 @@ func (m *Model) Update(msg tea.KeyMsg) bool {
 		m.historyPos = -1
 		m.resetCompletion()
 	}
+	if changed {
+		m.fillWindow()
+	}
 	m.keepCursorVisible()
 	return changed
 }
@@ -242,7 +253,16 @@ func (m *Model) Complete(candidates []string, backward bool) bool {
 	return true
 }
 
-func (m *Model) CompletePath() bool {
+// CompletePath completes the value as a filesystem path; repeated calls cycle
+// through the matches until the text is edited.
+func (m *Model) CompletePath() bool { return m.CompletePathDirection(false) }
+
+// CompletePathDirection is CompletePath with a choice of cycling direction.
+func (m *Model) CompletePathDirection(backward bool) bool {
+	if len(m.completions) > 0 && m.completePos < len(m.completions) &&
+		m.Value() == m.completions[m.completePos] {
+		return m.Complete(append([]string(nil), m.completions...), backward)
+	}
 	v := m.Value()
 	expanded, err := fsutil.ExpandHome(v)
 	if err != nil {
@@ -280,7 +300,7 @@ func (m *Model) CompletePath() bool {
 		}
 	}
 	sort.Strings(matches)
-	return m.Complete(matches, false)
+	return m.Complete(matches, backward)
 }
 
 func (m Model) display(c string) string {
@@ -328,6 +348,26 @@ func (m Model) View() string {
 		}
 	}
 	return b.String()
+}
+
+// fillWindow restores left context after an edit that shrank the text. Without
+// it, backspacing in a scrolled line leaves the offset at the caret and the
+// view shows nothing but the caret. It only lowers the offset while less than
+// half the window sits left of the caret, so a nearly full window is untouched
+// (the long-input scroll rows in internal/app depend on that).
+func (m *Model) fillWindow() {
+	if m.width < 2 {
+		return
+	}
+	caretW := 1
+	if m.cursor < len(m.clusters) {
+		caretW = m.cellWidth(m.clusters[m.cursor])
+	}
+	m.offset = min(m.offset, m.cursor)
+	for m.offset > 0 && m.widthRange(m.offset, m.cursor) < (m.width-1)/2 &&
+		m.widthRange(m.offset-1, m.cursor)+caretW < m.width {
+		m.offset--
+	}
 }
 
 // keepCursorVisible scrolls so the caret cluster fits inside the width with one
