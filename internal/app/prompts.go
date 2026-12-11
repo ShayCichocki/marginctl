@@ -80,7 +80,6 @@ func (m *Model) closePrompt() {
 // the prompt is drawn at, so the input scrolls exactly as it appears. Up and
 // Down recall history only in the ":" prompt.
 func (m *Model) editPrompt(msg tea.KeyMsg) {
-	m.promptEditOnly = true
 	if k := msg.String(); (k == "up" || k == "down") && m.activePrompt() != promptCommand {
 		return
 	}
@@ -216,7 +215,6 @@ func (m *Model) resetCompletion() {
 // matches for the typed prefix and selects one; subsequent Tabs cycle through
 // them (the stored matches, not the now-completed buffer, drive the cycle).
 func (m *Model) completeCommand(forward bool) {
-	m.promptEditOnly = true
 	typed := m.prompt.input.Value()
 	if strings.ContainsRune(typed, ' ') {
 		return
@@ -434,7 +432,6 @@ func (m *Model) handlePathInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyTab, tea.KeyShiftTab:
 		// Tab cycles forward through the matches, Shift+Tab backward.
-		m.promptEditOnly = true
 		m.prompt.input.CompletePathDirection(msg.Type == tea.KeyShiftTab)
 		return m, nil
 

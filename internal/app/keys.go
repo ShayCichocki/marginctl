@@ -7,32 +7,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/editor"
-	"github.com/ShayCichocki/marginctl/internal/notification"
 )
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	// A deferred notice that is on screen is acknowledged by this key. Pop it
-	// before m.err is cleared, which bottomMessage reads.
-	if !m.promptRowShowing() {
-		if _, _, src := m.bottomMessage(); src == barDeferred {
-			m.deferredNotices = m.deferredNotices[1:]
-		}
-	}
-	// Promote a genuine operation error (m.err, set by save/load/state writes)
-	// to a persistent typed notification before clearing the compatibility
-	// fields, so an async failure isn't lost when the next key is pressed.
-	//
-	// Transient string notices (m.notice) are NOT promoted, even error-styled
-	// ones: they are command-line status like vim's — shown while present,
-	// cleared on the next key. Promoting them turned informational prompts
-	// (recovery hint, connect prompts) into UntilAcknowledged errors that
-	// stuck red and masked every later message until an explicit :ack.
-	if m.err != nil {
-		m.notifications.Push(notification.Notification{Severity: notification.Error, Summary: m.err.Error(), Persistence: notification.UntilAcknowledged})
-	}
-	m.err = nil
-	m.clearNotice()
+	m.acknowledgeKey()
 
 	// Ctrl+C is vim's "cancel / return to Normal mode" — treat it exactly like
 	// Esc everywhere (back out of a prompt, leave Insert/Visual, close a pane).
@@ -62,7 +41,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Exactly one tagged prompt owns keyboard input. Feedback it sets about its
 	// own input is drawn beside the prompt, not deferred.
 	if m.activePrompt() != promptNone {
-		m.keyToPrompt = true
+		m.keyRoutedToPrompt(msg)
 	}
 	switch m.activePrompt() {
 	case promptCommand:

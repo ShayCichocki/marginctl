@@ -23,21 +23,9 @@ import (
 // key handling would replace or be cleared under the prompt the user is typing
 // in. It is queued instead and shown, one per keystroke, once the prompt closes.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	seq, wasShowing := m.noticeSeq, m.promptRowShowing()
-	prevNotice, prevIsErr := m.notice, m.noticeIsErr
-	m.keyToPrompt, m.promptEditOnly = false, false
+	m.beginUpdate(m.promptRowShowing())
 	next, cmd := m.route(msg)
-	if !m.promptEditOnly {
-		m.promptMainValid = false
-	}
-	if m.notice != "" && !m.keyToPrompt && m.promptRowShowing() && (m.noticeSeq != seq || !wasShowing) {
-		m.deferNotice()
-		if wasShowing {
-			// What stood in the slot was the prompt's own feedback (anything else is
-			// deferred, never left in the slot), so it stays on the prompt row.
-			m.notice, m.noticeIsErr = prevNotice, prevIsErr
-		}
-	}
+	m.endUpdate(m.promptRowShowing())
 	m.keepPromptFrame()
 	return next, cmd
 }

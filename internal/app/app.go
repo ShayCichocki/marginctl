@@ -114,42 +114,14 @@ type Model struct {
 	connectCancel    context.CancelFunc
 	connectDeps      connectDeps
 
-	err error
-
-	// Error surfaces (three, with different lifetimes):
-	//   - err: a hard failure; the only one promoted (on the next key) to a
-	//     persistent notification and shown until acknowledged.
-	//   - notice/noticeIsErr: a transient bottom-line message (hints, blocked
-	//     actions, soft errors), rendered until the next keystroke. Always set
-	//     through setNotice/setErrorNotice/clearNotice so the pair stays in
-	//     sync; transient notices are never promoted, even error-styled ones.
-	//     A notice set while a prompt row is showing (other than by that
-	//     prompt's own key handling) moves to deferredNotices.
-	//   - notifications: the persistent, typed notification queue.
-	notice        string
-	noticeIsErr   bool
+	// bottomBar owns the bottom row's messages (err, notice, deferred notices)
+	// and the prompt frame cache; its fields are promoted (m.notice, m.err).
+	bottomBar
+	// notifications is the persistent, typed notification queue.
 	notifications notification.Model
 	// prompt is the bottom-line prompt: the open prompt's kind, its text (owned
 	// by prompt.input alone), and the context its handler needs.
 	prompt bottomPrompt
-	// promptMainView is the pane frame View reuses while a prompt is open.
-	// promptMainValid is true only while nothing but prompt editing has been
-	// handled since Update stored it (keepPromptFrame).
-	promptMainView  string
-	promptMainValid bool
-	// promptFrameRenders counts the frames keepPromptFrame rendered (tests
-	// observe the cache through it).
-	promptFrameRenders uint64
-	// promptEditOnly is set by prompt-buffer edits during the current Update.
-	promptEditOnly bool
-
-	// deferredNotices holds transient notices that arrived while a prompt row
-	// owned the bottom row. noticeSeq counts notices set; keyToPrompt marks the
-	// current message as a key routed to a prompt handler, whose own feedback
-	// is drawn beside the prompt instead of being deferred.
-	deferredNotices []noticeLine
-	noticeSeq       uint64
-	keyToPrompt     bool
 }
 
 type outlineDebounceMsg struct{ generation uint64 }
@@ -204,8 +176,7 @@ func New() Model {
 		leftPaneVisible: true,
 		navWidth:        24,
 		resultsWidth:    60,
-		notice:          notice,
-		noticeIsErr:     noticeIsErr,
+		bottomBar:       bottomBar{notice: notice, noticeIsErr: noticeIsErr},
 	}
 	// focus starts at its zero value, FocusEditor, matching the panes: a new
 	// editor is focused and every other pane starts blurred.

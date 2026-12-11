@@ -145,14 +145,13 @@ func (m *Model) panesView() string {
 // header instead of a real editor frame.
 func (m *Model) keepPromptFrame() {
 	if m.activePrompt() == promptNone {
-		m.promptMainView, m.promptMainValid = "", false
+		m.dropFrame()
 		return
 	}
 	if m.promptMainValid || m.width == 0 || m.height == 0 || m.tooSmall() {
 		return
 	}
-	m.promptMainView, m.promptMainValid = m.panesView(), true
-	m.promptFrameRenders++
+	m.storeFrame(m.panesView())
 }
 
 // promptRow returns the renderer of the open bottom-line prompt row, or nil when
