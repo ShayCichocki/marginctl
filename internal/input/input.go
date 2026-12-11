@@ -259,7 +259,8 @@ func (m *Model) CompletePath() bool { return m.CompletePathDirection(false) }
 
 // CompletePathDirection is CompletePath with a choice of cycling direction.
 func (m *Model) CompletePathDirection(backward bool) bool {
-	if len(m.completions) > 0 && m.completePos < len(m.completions) &&
+	// A lone match is not a cycle: Tab on a completed directory descends into it.
+	if len(m.completions) > 1 && m.completePos < len(m.completions) &&
 		m.Value() == m.completions[m.completePos] {
 		return m.Complete(append([]string(nil), m.completions...), backward)
 	}

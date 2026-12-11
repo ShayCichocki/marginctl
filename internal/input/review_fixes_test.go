@@ -88,3 +88,20 @@ func TestCompletePathEditEndsCycle(t *testing.T) {
 		t.Fatalf("after edit: %q", m.Value())
 	}
 }
+
+// A second Tab on a lone directory match descends into it instead of
+// re-offering the directory.
+func TestCompletePathDescendsIntoLoneDirectory(t *testing.T) {
+	m := New()
+	m.SetReadDir(fakeFS(map[string][]fakeEntry{
+		"/w":          {{"chapters", true}, {"notes.md", false}},
+		"/w/chapters": {{"001_one.md", false}, {"002_two.md", false}},
+	}))
+	m.SetValue("/w/ch")
+	if !m.CompletePath() || m.Value() != "/w/chapters/" {
+		t.Fatalf("first tab: %q, want /w/chapters/", m.Value())
+	}
+	if !m.CompletePath() || m.Value() != "/w/chapters/001_one.md" {
+		t.Fatalf("second tab: %q, want /w/chapters/001_one.md", m.Value())
+	}
+}
