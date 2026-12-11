@@ -191,7 +191,7 @@ func New() Model {
 		headerbar:       headerbar.New(),
 		statusbar:       statusbar.New(),
 		project:         project.New(),
-		results:         results.New(),
+		results:         results.NewWithStyles(styles),
 		config:          cfg,
 		llmClient:       llmClient,
 		styles:          styles,
