@@ -147,8 +147,8 @@ func TestEmptyOutlineNavigationNoPanic(t *testing.T) {
 
 			m, _ = m.Update(key("G"))
 			m, _ = m.Update(key(k))
-			if m.cursor < 0 {
-				t.Fatalf("cursor = %d, want >= 0", m.cursor)
+			if m.list.Cursor() < 0 {
+				t.Fatalf("cursor = %d, want >= 0", m.list.Cursor())
 			}
 		})
 	}

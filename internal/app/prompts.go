@@ -334,7 +334,7 @@ func (m *Model) submitNewChapter(name string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.projectnav.SetChapters(m.project.ListChapters())
-	m.projectnav.SetCurrentFile(path)
+	m.markCurrentChapter(path)
 	// Switch to outline mode and focus editor
 	m.leftPaneMode = PaneModeOutline
 	m.focus = FocusEditor
