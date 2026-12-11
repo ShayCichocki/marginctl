@@ -207,6 +207,33 @@ func ContainedPath(canonicalRoot, path string, allowMissing bool) (string, error
 	return abs, nil
 }
 
+// ContainedUnder validates path the way ContainedPath does from the project
+// root, so every component from the root down, the subdirectory itself
+// included, must not be a symlink, and also requires path to lie lexically
+// inside subdir, a clean relative directory under the root such as "state".
+// The subdirectory itself is accepted; callers that need a file inside it
+// compare the result with filepath.Join(projectRoot, subdir). Use it instead
+// of passing a subdirectory to ContainedPath as the root, which never checks
+// that subdirectory.
+func ContainedUnder(projectRoot, subdir, path string, allowMissing bool) (string, error) {
+	if subdir == "" || !filepath.IsLocal(subdir) {
+		return "", fmt.Errorf("%w: subdirectory %q", ErrUnsafePath, subdir)
+	}
+	root, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	got, err := ContainedPath(root, path, allowMissing)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(filepath.Join(root, subdir), got)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("%w: %s is outside %s", ErrUnsafePath, path, subdir)
+	}
+	return got, nil
+}
+
 // RejectSymlinkDir fails with ErrUnsafePath when dir itself is a symlink.
 // ContainedPath only inspects components below its root, so callers that pass
 // a subdirectory (e.g. <project>/state) as the root must check that directory

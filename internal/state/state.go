@@ -507,6 +507,9 @@ func (m *Manager) CreateStateFileFromScan(name string, stateType StateType, cate
 	if err != nil {
 		return "", err
 	}
+	if path, err = m.ResolvePath(path, true); err != nil {
+		return "", err
+	}
 	if err := fsutil.WriteFileUnderRoot(m.root, path, []byte(content), 0644, false); err != nil {
 		return "", err
 	}
@@ -590,17 +593,18 @@ func (m *Manager) CreateCategory(name string) error {
 
 // AppendToFile appends text to a state file (e.g., timeline.md)
 func (m *Manager) AppendToFile(filename, text string) error {
-	stateDir := filepath.Join(m.root, "state")
-	if err := fsutil.RejectSymlinkDir(stateDir); err != nil {
-		return err
+	if m.rootErr != nil {
+		return m.rootErr
 	}
-	path, err := plainStateFilePath(stateDir, filename)
+	path, err := plainStateFilePath(filepath.Join(m.root, "state"), filename)
 	if err != nil {
 		return err
 	}
-
-	// Read existing content (contained in state/, symlinks rejected)
-	existing, err := fsutil.ReadFileUnderRoot(stateDir, path)
+	// Contained in state/, with state/ itself and every component checked.
+	if path, err = ResolvePath(m.root, path, false); err != nil {
+		return err
+	}
+	existing, err := fsutil.ReadFileUnderRoot(m.root, path)
 	if err != nil {
 		return err
 	}
@@ -612,7 +616,36 @@ func (m *Manager) AppendToFile(filename, text string) error {
 	}
 	newContent += "\n" + text + "\n"
 
-	return fsutil.WriteFileUnderRoot(stateDir, path, []byte(newContent), 0644, false)
+	return fsutil.WriteFileUnderRoot(m.root, path, []byte(newContent), 0644, false)
+}
+
+// ResolvePath validates a path that must name something strictly inside
+// <projectRoot>/state: no component from the project root down (state/
+// included) may be a symlink, the path may not leave state/, and state/ itself
+// is refused. allowMissing permits a path that does not exist yet. It returns
+// the contained absolute path. Every write to a state document should resolve
+// its target here rather than pass state/ to fsutil.ContainedPath as a root.
+func ResolvePath(projectRoot, path string, allowMissing bool) (string, error) {
+	got, err := fsutil.ContainedUnder(projectRoot, "state", path, allowMissing)
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	if got == filepath.Join(root, "state") {
+		return "", fmt.Errorf("%w: refusing the state directory itself", fsutil.ErrUnsafePath)
+	}
+	return got, nil
+}
+
+// ResolvePath is the package-level ResolvePath for this manager's project.
+func (m *Manager) ResolvePath(path string, allowMissing bool) (string, error) {
+	if m.rootErr != nil {
+		return "", m.rootErr
+	}
+	return ResolvePath(m.root, path, allowMissing)
 }
 
 // plainStateFilePath validates that filename is a single plain path component
