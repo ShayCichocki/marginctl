@@ -82,7 +82,26 @@ func TestREADMEProviderTableMatchesConfigProviders(t *testing.T) {
 	}
 	row := regexp.MustCompile("(?m)^\\| `([a-z]+)`[^|]*\\| `([^`]+)` \\|$")
 	got := map[string]string{}
-	for _, mm := range row.FindAllStringSubmatch(string(data), -1) {
+	lines := strings.Split(string(data), "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "| Provider | Default model |" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatal("README has no '| Provider | Default model |' table")
+	}
+	// The table is the header, its separator, and the rows up to the first non-table line.
+	for _, l := range lines[start+2:] {
+		if !strings.HasPrefix(l, "|") {
+			break
+		}
+		mm := row.FindStringSubmatch(l)
+		if mm == nil {
+			t.Fatalf("unparseable README provider row: %q", l)
+		}
 		got[mm[1]] = mm[2]
 	}
 	for _, p := range config.Providers() {

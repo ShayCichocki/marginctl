@@ -41,6 +41,12 @@ func TestEditRefreshesOutlineAndEnterJumpsToHeading(t *testing.T) {
 	m.focus = FocusEditor
 	m.editor.Focus()
 	m = typeNewHeading(m, "Midpoint")
+	m = typeNewHeading(m, "Endpoint")
+	m = update(m, keyRunes("g"))
+	m = update(m, keyRunes("g")) // cursor to the top, away from every typed heading
+	if row, _ := m.editor.CursorPosition(); row != 0 {
+		t.Fatalf("cursor row = %d before the jump, want 0", row)
+	}
 	m = settleOutline(t, m)
 
 	m.showPane(command.PaneOutline)
@@ -51,7 +57,7 @@ func TestEditRefreshesOutlineAndEnterJumpsToHeading(t *testing.T) {
 	if !strings.Contains(rows, "Midpoint") || !strings.Contains(rows, "Chapter 1") {
 		t.Fatalf("outline did not refresh after the debounce:\n%s", rows)
 	}
-	m = update(m, keyRunes("G")) // last heading: the one just typed
+	m = update(m, keyRunes("j")) // Chapter 1 -> Midpoint, which is neither under the cursor nor last
 	m, cmd := updateCmd(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("Enter on a heading emitted nothing")
