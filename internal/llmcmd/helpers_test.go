@@ -9,19 +9,18 @@ import (
 	"testing"
 
 	"github.com/ShayCichocki/marginctl/internal/llm"
+	"github.com/ShayCichocki/marginctl/internal/testenv"
 )
 
 // TestMain keeps user-level directories (config, auth store) off the real home.
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "marginctl-test-home-")
+	cleanup, err := testenv.Isolate()
 	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA"} {
-		_ = os.Setenv(k, dir)
-	}
 	code := m.Run()
-	_ = os.RemoveAll(dir)
+	cleanup()
 	os.Exit(code)
 }
 
