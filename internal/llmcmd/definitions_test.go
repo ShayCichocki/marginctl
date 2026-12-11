@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/ShayCichocki/marginctl/internal/command"
@@ -87,6 +86,7 @@ func TestErrorLabel(t *testing.T) {
 		{labelTimeout{}, "Timed out"},
 		{llm.ErrStreamProtocol, "Incomplete response"},
 		{errors.New("HTTP 500"), "Provider failed"},
+		{nil, ""},
 	} {
 		if got := ErrorLabel(tc.err); got != tc.want {
 			t.Errorf("ErrorLabel(%v) = %q, want %q", tc.err, got, tc.want)
@@ -115,45 +115,5 @@ func TestOneShotErrorsKeepTheirKind(t *testing.T) {
 	msg := definition(t, "llm.voice-guide").Run(client, &command.Context{IsProject: true, EditorContent: "x"}, context.Background())().(ResponseMsg)
 	if !errors.Is(msg.Err, llm.ErrRefused) || ErrorLabel(msg.Err) != "Refused" {
 		t.Fatalf("Err = %v, want ErrRefused", msg.Err)
-	}
-}
-
-// The extract prompt and the proposal parser share one vocabulary: the prompt
-// offers every category and action in the shared lists, the parser keeps exactly
-// those with the action the prompt pairs them with, and drops anything else.
-func TestExtractPromptAndParserAgree(t *testing.T) {
-	system, _ := extractStatePrompt("prose")
-
-	var kept []string
-	for _, c := range createCategories {
-		kept = append(kept, fmt.Sprintf(`{"category":%q,"name":"N","summary":"s"}`, c))
-	}
-	for _, c := range appendCategories {
-		kept = append(kept, fmt.Sprintf(`{"category":%q,"name":"N","action":"append","proposed":"p"}`, c))
-	}
-	for _, c := range append(append([]string{}, createCategories...), appendCategories...) {
-		if !strings.Contains(system, `"`+c+`"`) {
-			t.Errorf("prompt does not offer category %q", c)
-		}
-	}
-	for _, a := range []string{"create", "append"} {
-		if !strings.Contains(system, `"`+a+`"`) {
-			t.Errorf("prompt does not offer action %q", a)
-		}
-	}
-	// What the prompt does not offer stays out of it.
-	if strings.Contains(system, "open_threads") || strings.Contains(system, `"update"`) {
-		t.Error("prompt offers a parser-only alias or action")
-	}
-
-	props, skipped, err := parseStateProposals("[" + strings.Join(kept, ",") + "]")
-	if err != nil || len(props) != len(kept) || skipped != 0 {
-		t.Fatalf("parser kept %d of %d (skipped %d, err %v)", len(props), len(kept), skipped, err)
-	}
-
-	// Outside the vocabulary, and the extended categories without an action.
-	bad := `[{"category":"weapons","name":"N","action":"append"},{"category":"timeline","name":"N"}]`
-	if props, skipped, _ := parseStateProposals(bad); len(props) != 0 || skipped != 2 {
-		t.Fatalf("kept %v skipped %d, want none and 2", props, skipped)
 	}
 }

@@ -224,7 +224,7 @@ Keep the summary to 3-5 bullet points. Be factual, not interpretive.`
 func extractStatePrompt(chapterText string) (system, user string) {
 	system = `You extract story-bible entries from fiction prose for a writing tool.
 
-Identify the notable NEW characters and locations that appear in the text. For each, produce a concise, factual one-sentence summary drawn only from the text (no invention). You may also propose short additions to the story's records: a fact for the timeline or the open threads, or a new fact about a relationship, object, or other entry that already exists.
+Identify the notable NEW characters and locations that appear in the text. For each, produce a concise, factual one-sentence summary drawn only from the text (no invention). You may also propose short additions to the story's records: a fact for the timeline or the open threads.
 
 Respond with ONLY a JSON array — no prose, no code fences — of objects with these fields:
   "category": ` + quotedList(createCategories) + ` for new entries; ` + quotedList(appendCategories) + ` only with "append"

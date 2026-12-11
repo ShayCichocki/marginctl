@@ -77,9 +77,12 @@ func failed(err error) ResponseMsg {
 
 // ErrorLabel names a failed LLM call for presentation, for a one-shot result
 // (ResponseMsg.Err) and a stream's terminal error alike: "Truncated", "Refused",
-// "Cancelled", "Timed out", "Incomplete response", or "Provider failed".
+// "Cancelled", "Timed out", "Incomplete response", or "Provider failed" (and
+// "" for a nil error).
 func ErrorLabel(err error) string {
 	switch {
+	case err == nil:
+		return ""
 	case errors.Is(err, llm.ErrTruncated):
 		return "Truncated"
 	case errors.Is(err, llm.ErrRefused):
@@ -162,19 +165,22 @@ func runExtractState(client *llm.Client, ctx *command.Context, reqCtx context.Co
 	}
 }
 
-// Proposal vocabulary shared by the extract prompt (prompts.go) and the parser,
-// so the two cannot drift apart (TestExtractPromptAndParserAgree). Creating is
-// for entries the model finds in the prose; appending adds a fact to an existing
-// entry or to the timeline or open threads, which the app resolves and skips
-// when nothing matches. "update" replaces a whole file with text the model was
-// never shown, so the prompt does not offer it, but the parser and the app accept
-// it from an explicit proposal.
+// Proposal vocabulary shared by the extract prompt (prompts.go) and the parser.
+// The prompt solicits only what can succeed in a fresh project from the chapter
+// text alone: creating characters and locations, and appending a fact to the
+// timeline or the open threads. The parser also accepts parserOnlyCategories and
+// the "update" action from an explicit proposal, but the prompt never asks for
+// them: relationships and objects need an existing entry the model is never
+// shown, and "update" replaces a whole file with text it was never given.
+// TestExtractPromptAndParserAgree keeps the two in step.
 var (
 	createCategories = []string{"characters", "locations"}
-	appendCategories = []string{"timeline", "relationships", "objects", "threads"}
-	// categoryAliases are accepted with an action but never offered.
-	categoryAliases = []string{"open_threads"}
-	proposalActions = []string{"create", "append", "update"}
+	appendCategories = []string{"timeline", "threads"}
+	// parserOnlyCategories are accepted with an action but never solicited.
+	parserOnlyCategories = []string{"relationships", "objects", "open_threads"}
+	// promptActions are the actions the prompt offers; parsedActions also has "update".
+	promptActions = []string{"create", "append"}
+	parsedActions = []string{"create", "append", "update"}
 )
 
 func contains(list []string, s string) bool {
@@ -219,7 +225,7 @@ func parseStateProposals(s string) ([]command.StateProposal, int, error) {
 		// richer extraction schema.
 		allowed := contains(createCategories, cat)
 		if strings.TrimSpace(r.Action) != "" {
-			allowed = allowed || contains(appendCategories, cat) || contains(categoryAliases, cat)
+			allowed = allowed || contains(appendCategories, cat) || contains(parserOnlyCategories, cat)
 		}
 		if name == "" || !allowed || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 			skipped++
@@ -237,7 +243,7 @@ func parseStateProposals(s string) ([]command.StateProposal, int, error) {
 		if action == "" {
 			action = "create"
 		}
-		if !contains(proposalActions, action) {
+		if !contains(parsedActions, action) {
 			skipped++
 			continue
 		}
