@@ -419,10 +419,10 @@ func (m *Manager) EntryExists(stateType StateType, category, name string) bool {
 	return m.FindEntry(stateType, category, name) != nil
 }
 
-// CreateStateFileInCategory is CreateStateFileWithBody with no body.
-//
-// Deprecated: call CreateStateFileWithBody(name, stateType, category, "").
-// It remains only for its last caller in internal/app/prompts.go.
+// CreateStateFileInCategory is CreateStateFileWithBody with no body. It
+// remains only for its last caller in internal/app/prompts.go, which should
+// call CreateStateFileWithBody(name, stateType, category, "") instead; then
+// this wrapper can go.
 func (m *Manager) CreateStateFileInCategory(name string, stateType StateType, category string) (string, error) {
 	return m.CreateStateFileWithBody(name, stateType, category, "")
 }
