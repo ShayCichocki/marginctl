@@ -3,6 +3,7 @@ package editor
 import (
 	"strconv"
 	"strings"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -135,8 +136,9 @@ type Model struct {
 	// buffer.go, which bump revision via commitText.
 	//
 	//   rowCache           Per logical row: source text, sanitized text, one display
-	//                      cluster per raw grapheme, raw cluster count, and wrap
-	//                      segments. Key: the row's source string (entry i is valid
+	//                      cluster per raw grapheme, raw cluster count, wrap
+	//                      segments, and word count (filled in by WordCount).
+	//                      Key: the row's source string (entry i is valid
 	//                      iff its src == lines[i]); segments are also keyed by wrap
 	//                      width. realignRowCache keeps the unchanged leading and
 	//                      trailing rows across a line insert or delete; SetContent
@@ -147,7 +149,7 @@ type Model struct {
 	//                      base style. Key: (revision, lastSearch); the whole map is
 	//                      dropped when either changes.
 	//   searchCache        Match positions of lastSearch. Key: (revision, lastSearch).
-	//   wordCountCache     Word count. Key: revision.
+	//   wordCountCache     Word count, the sum of the rows' counts. Key: revision.
 	//   viewCache          The last View() string. Key: editorViewKey, which must list
 	//                      every input View reads: revision, cursor, viewOffset, size,
 	//                      mode, focus, lastSearch, selection anchor, notesRevision.
@@ -309,12 +311,32 @@ func (m *Model) WordCount() int {
 	if m.wordCountRevision == m.revision {
 		return m.wordCountCache
 	}
+	// Each row's count lives in the row cache, so after an edit only the
+	// changed rows are counted again.
 	count := 0
-	for _, line := range m.lines {
-		count += len(strings.Fields(line))
+	for row := range m.lines {
+		e := m.rowEntry(row)
+		if e.words < 0 {
+			e.words = countWords(e.src)
+		}
+		count += e.words
 	}
 	m.wordCountRevision, m.wordCountCache = m.revision, count
 	return count
+}
+
+// countWords is len(strings.Fields(s)) without building the fields.
+func countWords(s string) int {
+	n, inWord := 0, false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			inWord = true
+			n++
+		}
+	}
+	return n
 }
 
 func (m *Model) SetSize(width, height int) {

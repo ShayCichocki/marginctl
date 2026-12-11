@@ -132,6 +132,7 @@ type rowWrap struct {
 	rawLen   int      // len(graphemes(src)) == len(clusters)
 	width    int      // wrap width segs was computed for; valid only when segs != nil
 	segs     []displayLine
+	words    int // countWords(src), or -1 until WordCount first needs it
 }
 
 // realignRowCache resizes the row cache to the current line count, carrying
@@ -181,7 +182,7 @@ func (m *Model) rowEntry(row int) *rowWrap {
 				clusters[i] = theme.Sanitize(c)
 			}
 		}
-		*e = rowWrap{src: src, ok: true, clean: clean, clusters: clusters, rawLen: len(clusters)}
+		*e = rowWrap{src: src, ok: true, clean: clean, clusters: clusters, rawLen: len(clusters), words: -1}
 	}
 	return e
 }

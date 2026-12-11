@@ -55,6 +55,33 @@ func BenchmarkEnterViewManyShortLines20K(b *testing.B) {
 	}
 }
 
+// benchTypeAndWordCount measures one keystroke followed by WordCount, which
+// the app's status bar reads on every frame.
+func benchTypeAndWordCount(b *testing.B, content string) {
+	m := New()
+	m.SetContent(content)
+	m.SetSize(100, 40)
+	m.cursorRow = len(m.lines) / 2
+	m = press(m, "A")
+	_ = m.View()
+	_ = m.WordCount()
+	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m, _ = m.Update(msg)
+		_ = m.WordCount()
+	}
+}
+
+func BenchmarkTypeWordCountParagraphs2000x250B(b *testing.B) {
+	benchTypeAndWordCount(b, strings.Repeat(strings.Repeat("word ", 50)+"\n", 2000))
+}
+
+func BenchmarkTypeWordCountManyShortLines20K(b *testing.B) {
+	benchTypeAndWordCount(b, strings.Repeat("Some ordinary sentence of prose here.\n", 20000))
+}
+
 // A 500KB paragraph containing a tab: Sanitize rewrites the row, so every edit
 // also recomputes the raw grapheme count.
 func BenchmarkTypeViewParagraphWithTab500KB(b *testing.B) {
