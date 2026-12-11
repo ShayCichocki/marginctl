@@ -378,6 +378,13 @@ func (m *Model) buildLines() {
 	if m.earlierRevision {
 		note := m.wrap([]string{EarlierRevisionNote})
 		m.lines = append(append(note, ""), m.lines...)
+		if m.meta != nil {
+			noteMeta := make([]rowMeta, len(note)+1)
+			for i := range note {
+				noteMeta[i].kind = rowHeader
+			}
+			m.meta = append(noteMeta, m.meta...)
+		}
 	}
 	if m.streaming {
 		m.syncStreamTail()
@@ -711,6 +718,15 @@ func (m Model) View() string {
 		rendered = append(rendered, blank)
 	}
 
+	// The header and footer are chrome: never return more rows than the height.
+	switch {
+	case m.height < 1:
+		return ""
+	case m.height == 1:
+		return m.headerLine()
+	case m.height == 2:
+		return lipgloss.JoinVertical(lipgloss.Left, m.headerLine(), m.footerLine())
+	}
 	header := m.headerLine()
 	footer := m.footerLine()
 	body := lipgloss.JoinVertical(lipgloss.Left, rendered...)

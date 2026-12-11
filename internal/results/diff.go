@@ -153,11 +153,11 @@ func diffRows(a, b string) []diffRow {
 			var r diffRow
 			switch {
 			case i < len(removed) && i < len(added):
-				r.left, r.right = markedWords(removed[i], added[i])
+				r.left, r.right = markLines(removed[i], added[i])
 			case i < len(removed):
-				r.left, _ = markedWords(removed[i], "")
+				r.left, _ = markLines(removed[i], "")
 			default:
-				_, r.right = markedWords("", added[i])
+				_, r.right = markLines("", added[i])
 			}
 			if i < len(removed) {
 				r.hasLeft, r.leftKind = true, rowRemoved
@@ -182,4 +182,34 @@ func diffRows(a, b string) []diffRow {
 	}
 	flush()
 	return rows
+}
+
+// whitespaceOnlyNote is appended to both sides of a paired line whose words are
+// identical but whose spacing differs.
+const whitespaceOnlyNote = " [whitespace only]"
+
+func leadingSpace(s string) string {
+	return s[:len(s)-len(strings.TrimLeft(s, " \t"))]
+}
+
+// visibleSpace makes spaces, tabs, and carriage returns visible.
+func visibleSpace(s string) string {
+	return strings.NewReplacer(" ", "·", "\t", "␉", "\r", "␍").Replace(s)
+}
+
+// markLines marks the word edits between two paired lines and keeps their
+// indentation. When only the whitespace differs, both sides show the raw line
+// with visible spaces and say so.
+func markLines(a, b string) (string, string) {
+	if a != b && strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ") {
+		return visibleSpace(a) + whitespaceOnlyNote, visibleSpace(b) + whitespaceOnlyNote
+	}
+	old, fresh := markedWords(a, b)
+	if a != "" {
+		old = leadingSpace(a) + old
+	}
+	if b != "" {
+		fresh = leadingSpace(b) + fresh
+	}
+	return old, fresh
 }
