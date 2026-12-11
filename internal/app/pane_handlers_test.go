@@ -197,3 +197,33 @@ func TestResultsClosedMsgReclaimsTheResultsColumn(t *testing.T) {
 		t.Fatalf("pane boxes = %d, want %d", got, panesOpen-1)
 	}
 }
+
+// "q" hides the pane and then emits ResultsClosedMsg. A proposal result that is
+// shown in between must not be dismissed by that late message.
+func TestLateResultsClosedDoesNotDismissANewerResult(t *testing.T) {
+	m, _, _ := pendingModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 200, Height: 40})
+	m = runColon(m, "WordCount")
+	m, closed := updateCmd(m, keyRunes("q"))
+	if closed == nil || m.results.Visible() {
+		t.Fatalf("q should hide the pane and emit its close message (visible=%v)", m.results.Visible())
+	}
+	showTestProposals(t, &m, command.StateProposal{Category: "characters", Name: "Zed", Action: "create", Summary: "new", Proposed: "# Zed\n"})
+	id := m.pendingAction.ID
+
+	m = update(m, closed()) // the late message
+	if !m.results.Visible() || m.pendingAction == nil || m.pendingAction.ID != id || m.focus != FocusResults {
+		t.Fatalf("late close dismissed the proposal: visible=%v pending=%v focus=%v", m.results.Visible(), m.pendingAction, m.focus)
+	}
+	if v := m.View(); !strings.Contains(v, "state proposal") || !strings.Contains(v, "Zed") {
+		t.Fatalf("proposal not shown:\n%s", v)
+	}
+	m, cmd := updateCmd(m, keyRunes("y"))
+	if cmd == nil {
+		t.Fatal("the proposal can no longer be accepted")
+	}
+	m = update(m, cmd())
+	if m.pendingAction != nil {
+		t.Fatal("accept did not apply the proposal")
+	}
+}

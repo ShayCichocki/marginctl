@@ -203,6 +203,12 @@ func (m *Model) handleWindowSize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleResultsClosed(msg results.ResultsClosedMsg) (tea.Model, tea.Cmd) {
+	// The pane hides itself before it emits this message, so a visible pane now
+	// holds a newer result that arrived in between: the late close is stale and
+	// must not dismiss it or clear its pending action.
+	if m.results.Visible() {
+		return m, nil
+	}
 	// Results pane was closed — reclaim its width for the editor.
 	m.setResultsVisible(false)
 	return m, nil
