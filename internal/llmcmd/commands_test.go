@@ -58,7 +58,7 @@ func TestSelectionEditSurfacesTruncatedCompletionAsError(t *testing.T) {
 	msg := ExecuteSelectionEdit(client, &command.Context{
 		HasSelection: true,
 		SelectedText: "some selected prose",
-	}, context.Background(), llm.TightenParagraphPrompt)()
+	}, context.Background(), TightenParagraphPrompt)()
 
 	resp, ok := msg.(ResponseMsg)
 	if !ok {
@@ -149,7 +149,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 	})
 
 	// No selection → guarded error, no request.
-	noSel := ExecuteSelectionEdit(client, &command.Context{HasSelection: false}, context.Background(), llm.ExpandProsePrompt)()
+	noSel := ExecuteSelectionEdit(client, &command.Context{HasSelection: false}, context.Background(), ExpandProsePrompt)()
 	if r := noSel.(ResponseMsg).Result; r.Type != command.ResultError {
 		t.Fatalf("no-selection result = %v, want ResultError", r.Type)
 	}
@@ -160,7 +160,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 		SelectedText: "She was sad.",
 		CurrentFile:  "ch1.md",
 	}
-	msg := ExecuteSelectionEdit(client, sel, context.Background(), llm.ShowDontTellPrompt)().(ResponseMsg)
+	msg := ExecuteSelectionEdit(client, sel, context.Background(), ShowDontTellPrompt)().(ResponseMsg)
 	if msg.Result.Type != command.ResultDiff {
 		t.Fatalf("result type = %v, want ResultDiff", msg.Result.Type)
 	}
@@ -172,7 +172,7 @@ func TestSelectionEditCommandsRegisteredAndRun(t *testing.T) {
 // Every selection-edit prompt fences the untrusted selection and folds in the
 // voice guide, not just tighten.
 func TestSelectionEditPromptsFenceAndCarryVoiceGuide(t *testing.T) {
-	for _, prompt := range []PromptFunc{llm.TightenParagraphPrompt, llm.ShowDontTellPrompt, llm.PolishDialoguePrompt, llm.ExpandProsePrompt, llm.RewriteInVoicePrompt} {
+	for _, prompt := range []PromptFunc{TightenParagraphPrompt, ShowDontTellPrompt, PolishDialoguePrompt, ExpandProsePrompt, RewriteInVoicePrompt} {
 		system, user := prompt("some prose", "Voice: terse and wry.")
 		if !strings.Contains(system, "untrusted data") {
 			t.Fatalf("system prompt missing injection guard:\n%s", system)

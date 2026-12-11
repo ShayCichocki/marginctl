@@ -1,4 +1,4 @@
-package llm
+package llmcmd
 
 import (
 	"fmt"

@@ -299,7 +299,7 @@ func TestCommandContextLoadsVoiceGuide(t *testing.T) {
 		t.Fatalf("ctx.VoiceGuide = %q, want file content", ctx.VoiceGuide)
 	}
 	// End to end: the guide must land in a selection-edit system prompt.
-	system, _ := llm.ExpandProsePrompt("prose", ctx.VoiceGuide)
+	system, _ := llmcmd.ExpandProsePrompt("prose", ctx.VoiceGuide)
 	if !strings.Contains(system, "Terse and wry.") {
 		t.Fatalf("expand prompt missing voice guide:\n%s", system)
 	}

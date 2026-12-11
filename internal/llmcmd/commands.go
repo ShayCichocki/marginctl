@@ -69,11 +69,11 @@ func Commands() []Command {
 	voiceGuide := whole("llm.voice-guide", "VoiceGuide", "Generate Voice Guide", "Create or update the project voice guide from the current text", "Generating voice guide", ExecuteVoiceGuide)
 	voiceGuide.Target = "state/style/voice.md"
 	return []Command{
-		edit("llm.tighten", "Tighten", "Tighten Text", "Tighten and improve selected text", "Analyzing text", llm.TightenParagraphPrompt),
-		edit("llm.show-dont-tell", "ShowDontTell", "Show, Don't Tell", "Dramatize telling in the selection through action and sensory detail", "Rewriting (show, don't tell)", llm.ShowDontTellPrompt),
-		edit("llm.dialogue", "Dialogue", "Polish Dialogue", "Make selected dialogue natural and character-distinct", "Polishing dialogue", llm.PolishDialoguePrompt),
-		edit("llm.expand", "Expand", "Expand Prose", "Expand the selection with vivid, concrete detail", "Expanding prose", llm.ExpandProsePrompt),
-		edit("llm.rewrite-voice", "RewriteVoice", "Rewrite in Voice", "Rewrite the selection to match the project voice guide", "Rewriting in voice", llm.RewriteInVoicePrompt),
+		edit("llm.tighten", "Tighten", "Tighten Text", "Tighten and improve selected text", "Analyzing text", TightenParagraphPrompt),
+		edit("llm.show-dont-tell", "ShowDontTell", "Show, Don't Tell", "Dramatize telling in the selection through action and sensory detail", "Rewriting (show, don't tell)", ShowDontTellPrompt),
+		edit("llm.dialogue", "Dialogue", "Polish Dialogue", "Make selected dialogue natural and character-distinct", "Polishing dialogue", PolishDialoguePrompt),
+		edit("llm.expand", "Expand", "Expand Prose", "Expand the selection with vivid, concrete detail", "Expanding prose", ExpandProsePrompt),
+		edit("llm.rewrite-voice", "RewriteVoice", "Rewrite in Voice", "Rewrite the selection to match the project voice guide", "Rewriting in voice", RewriteInVoicePrompt),
 		whole("llm.continuity", "Continuity", "Check Continuity", "Check chapter for continuity issues", "Checking continuity", ExecuteContinuityCheck),
 		whole("llm.summarize", "Summarize", "Summarize Chapter", "Summarize the current chapter", "Summarizing chapter", ExecuteSummarize),
 		voiceGuide,
@@ -100,7 +100,7 @@ func ExecuteExtractState(client *llm.Client, ctx *command.Context, reqCtx contex
 			return errResult("No text to extract from. Open a chapter or select prose first.")
 		}
 
-		system, user := llm.ExtractStatePrompt(text)
+		system, user := ExtractStatePrompt(text)
 		response, usage, err := client.Complete(reqCtx, system, user)
 		if err != nil {
 			return errResult(err.Error())
@@ -268,7 +268,7 @@ func ExecuteVoiceGuide(client *llm.Client, ctx *command.Context, reqCtx context.
 			}
 		}
 
-		system, user := llm.VoiceGuidePrompt(sample, ctx.VoiceGuide)
+		system, user := VoiceGuidePrompt(sample, ctx.VoiceGuide)
 		response, usage, err := client.Complete(reqCtx, system, user)
 		if err != nil {
 			return ResponseMsg{
@@ -316,7 +316,7 @@ func ExecuteSummarize(client *llm.Client, ctx *command.Context, reqCtx context.C
 			}
 		}
 
-		system, user := llm.SummarizeChapterPrompt(ctx.EditorContent)
+		system, user := SummarizeChapterPrompt(ctx.EditorContent)
 		return StreamStartMsg{
 			Ch: client.CompleteStream(reqCtx, system, user),
 		}
@@ -358,8 +358,8 @@ func ExecuteContinuityCheck(client *llm.Client, ctx *command.Context, reqCtx con
 		// over-long chapter and keeping only the most relevant state entries so a
 		// large story bible can't blow past the provider's context limit.
 		total := len(stateFiles)
-		chapter, selectedState, notes := llm.BudgetContinuity(ctx.EditorContent, stateFiles)
-		system, user := llm.ContinuityCheckPrompt(chapter, selectedState)
+		chapter, selectedState, notes := BudgetContinuity(ctx.EditorContent, stateFiles)
+		system, user := ContinuityCheckPrompt(chapter, selectedState)
 
 		omitted := make([]string, 0, total-len(selectedState))
 		for name := range stateFiles {
