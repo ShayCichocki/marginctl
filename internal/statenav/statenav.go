@@ -47,11 +47,17 @@ type Model struct {
 	width       int
 	height      int
 	focused     bool
+	styles      theme.Styles
 }
 
-// New creates a new state navigator
+// New creates a state navigator with the default dark theme.
 func New() Model {
-	return Model{}
+	return NewWithStyles(theme.NewStyles(theme.Default()))
+}
+
+// NewWithStyles creates a state navigator that draws with styles.
+func NewWithStyles(styles theme.Styles) Model {
+	return Model{styles: styles}
 }
 
 // SetStateFiles updates the navigator with state files
@@ -290,7 +296,7 @@ func (m Model) View() string {
 	if len(m.items) == 0 {
 		emptyMsg := "No state files.\nRun :InitState to\ncreate structure."
 		content := lipgloss.NewStyle().
-			Foreground(theme.TextDim).
+			Foreground(m.styles.TextDim).
 			Width(contentWidth).
 			Render(emptyMsg)
 		return m.containerStyle().Render(content)
@@ -322,9 +328,9 @@ func (m Model) View() string {
 			// All headers are selectable categories
 			text = theme.Sanitize("▸ " + item.label)
 			if i == m.cursor {
-				style = theme.FileNavCategorySelected
+				style = m.styles.FileNavCategorySelected
 			} else {
-				style = theme.FileNavCategory
+				style = m.styles.FileNavCategory
 			}
 		} else {
 			text = theme.Sanitize("  " + item.label) // Indent files under categories
@@ -332,11 +338,11 @@ func (m Model) View() string {
 			text = theme.Truncate(text, contentWidth)
 
 			if i == m.cursor {
-				style = theme.FileNavSelected
+				style = m.styles.FileNavSelected
 			} else if item.stateFile != nil && item.stateFile.Path == m.currentFile {
-				style = theme.FileNavDir
+				style = m.styles.FileNavDir
 			} else {
-				style = theme.FileNavItem
+				style = m.styles.FileNavItem
 			}
 		}
 
@@ -349,14 +355,14 @@ func (m Model) View() string {
 	if m.focused {
 		marker = "> STATE"
 	}
-	content := lipgloss.JoinVertical(lipgloss.Left, lipgloss.NewStyle().Foreground(theme.TextDim).Background(theme.BgPanel).Width(contentWidth).Bold(true).Render(marker), lipgloss.JoinVertical(lipgloss.Left, lines...))
+	content := lipgloss.JoinVertical(lipgloss.Left, m.styles.NavTitle.Width(contentWidth).Render(marker), lipgloss.JoinVertical(lipgloss.Left, lines...))
 
 	// Add help text at bottom if there's room
 	helpText := "[n]ew [N]category"
 	if contentHeight > len(lines)+2 {
 		padding := strings.Repeat("\n", contentHeight-len(lines)-1)
 		help := lipgloss.NewStyle().
-			Foreground(theme.TextDim).
+			Foreground(m.styles.TextDim).
 			Width(contentWidth).
 			Render(helpText)
 		content = content + padding + help
@@ -366,9 +372,9 @@ func (m Model) View() string {
 }
 
 func (m Model) containerStyle() lipgloss.Style {
-	style := theme.FileNavPane
+	style := m.styles.FileNavPane
 	if m.focused {
-		style = theme.Focused
+		style = m.styles.Focused
 	}
 	// MaxHeight bounds the whole box (border is added outside Height); see outline.
 	return style.Width(m.width).Height(m.height).MaxHeight(m.height + 2)

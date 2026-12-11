@@ -25,10 +25,17 @@ type Model struct {
 	width    int
 	height   int
 	focused  bool
+	styles   theme.Styles
 }
 
+// New builds a navigator with the default dark theme.
 func New() Model {
-	return Model{}
+	return NewWithStyles(theme.NewStyles(theme.Default()))
+}
+
+// NewWithStyles builds a navigator that draws with styles.
+func NewWithStyles(styles theme.Styles) Model {
+	return Model{styles: styles}
 }
 
 // ParseContent extracts headings from markdown content. It follows CommonMark
@@ -272,7 +279,7 @@ func (m Model) View() string {
 	if len(m.headings) == 0 {
 		emptyMsg := "No chapters yet.\nAdd # headings to\ncreate structure."
 		content := lipgloss.NewStyle().
-			Foreground(theme.TextDim).
+			Foreground(m.styles.TextDim).
 			Width(contentWidth).
 			Render(emptyMsg)
 		return m.containerStyle().Render(content)
@@ -306,11 +313,11 @@ func (m Model) View() string {
 
 		var style lipgloss.Style
 		if i == m.cursor {
-			style = theme.FileNavSelected
+			style = m.styles.FileNavSelected
 		} else if heading.Level == 1 {
-			style = theme.FileNavDir // Use bold style for top-level
+			style = m.styles.FileNavDir // Use bold style for top-level
 		} else {
-			style = theme.FileNavItem
+			style = m.styles.FileNavItem
 		}
 
 		line := style.Width(contentWidth).Render(name)
@@ -321,14 +328,14 @@ func (m Model) View() string {
 	if m.focused {
 		marker = "> OUTLINE"
 	}
-	content := lipgloss.JoinVertical(lipgloss.Left, lipgloss.NewStyle().Foreground(theme.TextDim).Background(theme.BgPanel).Width(contentWidth).Bold(true).Render(marker), lipgloss.JoinVertical(lipgloss.Left, lines...))
+	content := lipgloss.JoinVertical(lipgloss.Left, m.styles.NavTitle.Width(contentWidth).Render(marker), lipgloss.JoinVertical(lipgloss.Left, lines...))
 	return m.containerStyle().Render(content)
 }
 
 func (m Model) containerStyle() lipgloss.Style {
-	style := theme.FileNavPane
+	style := m.styles.FileNavPane
 	if m.focused {
-		style = theme.Focused
+		style = m.styles.Focused
 	}
 	// MaxHeight bounds the whole box; the border is added outside Height, so it
 	// must be m.height+2 or the bottom border/last row gets clipped.

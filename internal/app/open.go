@@ -21,9 +21,9 @@ func (m *Model) OpenPath(path string) error {
 	staged.projectGen = m.projectGen + 1
 	staged.project = project.New()
 	staged.state = nil
-	staged.projectnav = projectnav.New()
-	staged.statenav = statenav.New()
-	staged.outline = outline.New()
+	staged.projectnav = projectnav.NewWithStyles(m.styles)
+	staged.statenav = statenav.NewWithStyles(m.styles)
+	staged.outline = outline.NewWithStyles(m.styles)
 	staged.editor = editor.NewWithStyles(m.styles)
 	staged.results = results.New()
 	staged.focus = FocusEditor

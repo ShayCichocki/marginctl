@@ -28,10 +28,17 @@ type Model struct {
 	width       int
 	height      int
 	focused     bool
+	styles      theme.Styles
 }
 
+// New builds a navigator with the default dark theme.
 func New() Model {
-	return Model{}
+	return NewWithStyles(theme.NewStyles(theme.Default()))
+}
+
+// NewWithStyles builds a navigator that draws with styles.
+func NewWithStyles(styles theme.Styles) Model {
+	return Model{styles: styles}
 }
 
 func (m *Model) SetChapters(chapters []project.FileEntry) {
@@ -156,7 +163,7 @@ func (m Model) View() string {
 	if len(m.chapters) == 0 {
 		emptyMsg := "No chapters found.\nAdd .md files to\nchapters/ folder."
 		content := lipgloss.NewStyle().
-			Foreground(theme.TextDim).
+			Foreground(m.styles.TextDim).
 			Width(contentWidth).
 			Render(emptyMsg)
 		return m.containerStyle().Render(content)
@@ -188,11 +195,11 @@ func (m Model) View() string {
 
 		var style lipgloss.Style
 		if i == m.cursor {
-			style = theme.FileNavSelected
+			style = m.styles.FileNavSelected
 		} else if chapter.Path == m.currentFile {
-			style = theme.FileNavDir // Highlight current file
+			style = m.styles.FileNavDir // Highlight current file
 		} else {
-			style = theme.FileNavItem
+			style = m.styles.FileNavItem
 		}
 
 		line := style.Width(contentWidth).Render(name)
@@ -203,14 +210,14 @@ func (m Model) View() string {
 	if m.focused {
 		marker = "> CHAPTERS"
 	}
-	content := lipgloss.JoinVertical(lipgloss.Left, lipgloss.NewStyle().Foreground(theme.TextDim).Background(theme.BgPanel).Width(contentWidth).Bold(true).Render(marker), lipgloss.JoinVertical(lipgloss.Left, lines...))
+	content := lipgloss.JoinVertical(lipgloss.Left, m.styles.NavTitle.Width(contentWidth).Render(marker), lipgloss.JoinVertical(lipgloss.Left, lines...))
 	return m.containerStyle().Render(content)
 }
 
 func (m Model) containerStyle() lipgloss.Style {
-	style := theme.FileNavPane
+	style := m.styles.FileNavPane
 	if m.focused {
-		style = theme.Focused
+		style = m.styles.Focused
 	}
 	// MaxHeight bounds the whole box (border is added outside Height); see outline.
 	return style.Width(m.width).Height(m.height).MaxHeight(m.height + 2)
