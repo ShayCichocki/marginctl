@@ -23,12 +23,12 @@ func (m Model) currentSnapshot() snapshot {
 	}
 }
 
-// pushUndo records the current buffer state so the next mutation can be undone,
-// and discards any redo history (a new edit forks the timeline). Call this
-// immediately before a mutating op; during an insert session only the entry
-// into insert mode pushes, so one undo reverts the whole session.
-func (m *Model) pushUndo() {
-	m.pushUndoSnapshot(m.currentSnapshot())
+// pushUndoState records s, the buffer as it was before a change, so the change
+// can be undone, and discards any redo history (a new edit forks the
+// timeline). Edits reach it through beginEdit(undoPush), at their first real
+// change.
+func (m *Model) pushUndoState(s snapshot) {
+	m.pushUndoSnapshot(s)
 	m.clearRedo()
 }
 

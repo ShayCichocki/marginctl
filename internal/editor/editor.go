@@ -85,10 +85,13 @@ type Model struct {
 	insertUndoArmed bool
 	insertUndoSnap  snapshot
 
-	// Edit transaction (buffer.go): nesting depth of beginEdit, and the
-	// revision when the outermost edit began.
+	// Edit transaction (buffer.go): nesting depth of beginEdit, the revision
+	// when the outermost edit began, and the undo point it records at its
+	// first change (editUndoSnap is the pre-edit buffer for undoPush).
 	editDepth         int
 	editStartRevision uint64
+	editUndo          undoMode
+	editUndoSnap      snapshot
 
 	// Yank/paste register (vim "unnamed" register). registerLine marks a
 	// linewise yank (yy/dd) so p/P re-insert it as whole lines. clipMirror is

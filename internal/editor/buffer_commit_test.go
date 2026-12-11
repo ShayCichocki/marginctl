@@ -75,7 +75,7 @@ func TestBufferWritesGoThroughCommitPoint(t *testing.T) {
 // outside beginEdit/endEdit panics in every test that makes one.
 func TestEditsOwnUndoAndNotes(t *testing.T) {
 	allowed := map[string]map[string]bool{
-		"pushUndo":         {"buffer.go": true},
+		"pushUndoState":    {"buffer.go": true},
 		"commitInsertUndo": {"buffer.go": true},
 		"pushUndoSnapshot": {"history.go": true},
 	}
