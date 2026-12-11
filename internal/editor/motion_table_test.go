@@ -207,6 +207,53 @@ func TestExclusiveMotionThatDoesNotMoveDeletesNothing(t *testing.T) {
 	}
 }
 
+// TestChangeOverAnEmptyRangeStartsInsert: a change whose motion succeeds but
+// covers no text starts Insert mode without touching the text, the register
+// or the history, so what the user types next is text. A change whose motion
+// fails (h at the start of a line, b at the start of the buffer) does nothing,
+// as in Vim.
+func TestChangeOverAnEmptyRangeStartsInsert(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+		row     int
+		keys    []string
+		insert  bool
+	}{
+		{"c0 at the start of a line", "abc", 0, []string{"c", "0"}, true},
+		{"5cl on an empty line", "abc\n", 1, []string{"5", "c", "l"}, true},
+		{"cw on an empty last line", "abc\n", 1, []string{"c", "w"}, true},
+		{"c$ on an empty line", "abc\n\nd", 1, []string{"c", "$"}, true},
+		{"c} on the last line at col 0", "abc\n\nd", 2, []string{"c", "}"}, true},
+		{"ch at the start of a line", "abc\ndef", 1, []string{"c", "h"}, false},
+		{"cb at the start of the buffer", "abc", 0, []string{"c", "b"}, false},
+	} {
+		m := New()
+		m.SetContent(tc.content)
+		m.GoToLine(tc.row)
+		m.register = "kept"
+		m = press(m, tc.keys...)
+		wantMode := ModeNormal
+		if tc.insert {
+			wantMode = ModeInsert
+		}
+		if m.Mode != wantMode || m.Content() != tc.content || m.register != "kept" || len(m.undoStack) != 0 || m.Dirty {
+			t.Fatalf("%s: mode %v content %q register %q undo depth %d dirty %v; want mode %v, text and register untouched, no undo step",
+				tc.name, m.Mode, m.Content(), m.register, len(m.undoStack), m.Dirty, wantMode)
+		}
+		if !tc.insert {
+			continue
+		}
+		m = press(m, "x", "y", "esc")
+		if m.Content() == tc.content || len(m.undoStack) != 1 {
+			t.Fatalf("%s: typing after the change gave %q with %d undo steps, want the typed text and one step", tc.name, m.Content(), len(m.undoStack))
+		}
+		if m = press(m, "u"); m.Content() != tc.content {
+			t.Fatalf("%s: undo left %q, want %q", tc.name, m.Content(), tc.content)
+		}
+	}
+}
+
 // TestCountedPasteIsOneChangeAndReadsClipboardOnce: 3p inserts three copies in
 // order (a multi-line linewise register repeats whole), undoes in one step,
 // and reads the OS clipboard once.

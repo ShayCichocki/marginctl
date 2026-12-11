@@ -85,17 +85,32 @@ func (m *Model) applyCharOperator(op string, target Position, inclusive bool) {
 	}
 
 	delEnd := end
+	empty := false
 	if !inclusive {
-		if !posLess(start, end) {
-			return // an exclusive motion that did not move covers nothing
-		}
-		delEnd = m.prevPosition(end)
-		if posLess(delEnd, start) {
-			return // empty range, nothing to do
+		// An exclusive motion that did not move covers nothing.
+		empty = !posLess(start, end)
+		if !empty {
+			delEnd = m.prevPosition(end)
+			empty = posLess(delEnd, start)
 		}
 	}
+	var text string
+	if !empty {
+		text = m.extractRange(start, delEnd)
+		empty = text == "" // an inclusive motion on an empty line
+	}
+	if empty {
+		// Nothing to yank or delete: the register, the text and the history are
+		// left alone. A change still starts Insert mode, as in Vim (c0 at the
+		// start of a line, cw on an empty line), so what the user types next is
+		// text, not Normal-mode commands.
+		if op == "c" {
+			m.armInsertUndo()
+			m.Mode = ModeInsert
+		}
+		return
+	}
 
-	text := m.extractRange(start, delEnd)
 	m.setRegister(text, false)
 
 	switch op {

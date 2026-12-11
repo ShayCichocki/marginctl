@@ -344,7 +344,12 @@ func (m *Model) moveByMotion(key string) bool {
 	return true
 }
 
+// motionLeft fails at the start of a line, as in Vim, so `ch` there does not
+// start Insert mode.
 func motionLeft(m *Model, a motionArgs) motion {
+	if m.cursorCol <= 0 {
+		return motion{}
+	}
 	return motion{row: m.cursorRow, col: max(m.cursorCol-a.count, 0), valid: true}
 }
 
@@ -377,8 +382,13 @@ func motionWordStart(m *Model, a motionArgs) motion {
 	return motion{row: row, col: col, valid: true}
 }
 
+// motionWordBack fails at the start of the buffer, as in Vim, so `cb` there
+// does not start Insert mode.
 func motionWordBack(m *Model, a motionArgs) motion {
 	row, col := m.cursorRow, m.cursorCol
+	if row == 0 && col <= 0 {
+		return motion{}
+	}
 	for i := 0; i < a.count; i++ {
 		row, col = m.prevWordStart(row, col)
 	}
