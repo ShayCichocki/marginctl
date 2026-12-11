@@ -25,7 +25,7 @@ func (m *Model) OpenPath(path string) error {
 	staged.statenav = statenav.NewWithStyles(m.styles)
 	staged.outline = outline.NewWithStyles(m.styles)
 	staged.editor = editor.NewWithStyles(m.styles)
-	staged.results = results.New()
+	staged.results = results.NewWithStyles(m.styles)
 	staged.focus = FocusEditor
 	staged.clearPendingAction()
 	staged.recovery = recoveryState{}
