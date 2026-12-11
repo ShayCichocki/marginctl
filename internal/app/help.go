@@ -2,11 +2,13 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/ShayCichocki/marginctl/internal/auth"
 	"github.com/ShayCichocki/marginctl/internal/command"
 )
 
@@ -15,6 +17,15 @@ func (m *Model) showHelp() tea.Cmd {
 	m.results.Show(command.Result{Type: command.ResultText, Content: m.helpText()})
 	m.focusResults()
 	return nil
+}
+
+// authStoreHelpPath is where the auth store lives for env, for :help.
+func authStoreHelpPath(env auth.PathEnv) string {
+	path, err := auth.AuthStorePathFor(env)
+	if err != nil {
+		return "(unknown: " + err.Error() + ")"
+	}
+	return path
 }
 
 // helpText builds the in-app reference: global keys, editor basics, ":"
@@ -50,12 +61,14 @@ Editor (vim-like)
 		}
 	}
 	b.WriteString("\nLLM auth\n  :setup keeps API-key providers separate: " + setupProviderNames(setupProviderSource()) + ".\n")
-	b.WriteString(`  :connect openai activates provider chatgpt and stores ChatGPT OAuth locally.
-  Auth store path is auth.json under the platform data directory.
-  Unix: ${XDG_DATA_HOME:-~/.local/share}/marginctl/auth.json
-  macOS: ~/Library/Application Support/marginctl/auth.json
-  Windows: %AppData%\marginctl\auth.json
-  MARGINCTL_LLM_PROVIDER overrides config and can block chatgpt activation until unset.
+	b.WriteString("  :connect openai activates provider chatgpt and stores ChatGPT OAuth locally.\n")
+	b.WriteString("  Auth store path is auth.json under the platform data directory.\n")
+	// The paths come from the resolver the auth store itself uses, given each
+	// platform's base directory spelled as a user would write it.
+	b.WriteString("  Unix: " + filepath.ToSlash(authStoreHelpPath(auth.PathEnv{GOOS: "linux", XDGDataHome: "${XDG_DATA_HOME:-~/.local/share}"})) + "\n")
+	b.WriteString("  macOS: " + filepath.ToSlash(authStoreHelpPath(auth.PathEnv{GOOS: "darwin", HomeDir: "~"})) + "\n")
+	b.WriteString("  Windows: " + strings.ReplaceAll(filepath.ToSlash(authStoreHelpPath(auth.PathEnv{GOOS: "windows", AppData: "%AppData%"})), "/", `\`) + "\n")
+	b.WriteString(`  MARGINCTL_LLM_PROVIDER overrides config and can block chatgpt activation until unset.
   ChatGPT OAuth uses an opencode/Codex-style private contract, not a stable public OpenAI API.
   If that private contract changes, reconnect with :connect openai or switch to API-key openai.
 
