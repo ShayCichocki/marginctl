@@ -160,8 +160,9 @@ func (m *Model) tooSmall() bool {
 // event that resumes normal routing; Esc/Ctrl+C safely cancel, and Ctrl+Q is an
 // explicit quit. An LLM request keeps running: its result is taken into the
 // results pane (focus stays off the undrawn pane until the terminal fits it), so
-// nothing is lost and the request does not stay busy. The autosave timer is
-// re-armed without writing.
+// nothing is lost and the request does not stay busy. Autosave keeps writing
+// the swap file, so unsaved text stays protected however long the terminal
+// stays small.
 func (m *Model) updateTooSmall(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case llmTickMsg:
@@ -175,7 +176,7 @@ func (m *Model) updateTooSmall(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case llmcmd.ResponseMsg:
 		return m.handleLLMResponse(v)
 	case autosaveTickMsg:
-		return m, autosaveTick()
+		return m.handleAutosaveTick(v)
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.updateLayout()

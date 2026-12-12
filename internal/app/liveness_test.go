@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -60,12 +61,22 @@ func TestQClosesAFinishedStreamedReport(t *testing.T) {
 	wantEditorFocus(t, m, "q on the report")
 }
 
-// The autosave timer keeps running across a too-small period.
-func TestAutosaveTimerSurvivesATooSmallTerminal(t *testing.T) {
-	m := sizedModel(t)
+// Autosave keeps protecting unsaved text while the terminal is too small: the
+// tick still writes the swap file and re-arms the timer.
+func TestAutosaveKeepsWritingTheSwapInATooSmallTerminal(t *testing.T) {
+	m, ch1, _ := openTestModel(t)
+	m = dirtyEditor(t, m)
 	m = update(m, tea.WindowSizeMsg{Width: 30, Height: 8})
-	if _, cmd := updateCmd(m, autosaveTickMsg{}); cmd == nil {
+	next, cmd := updateCmd(m, autosaveTickMsg{})
+	if cmd == nil {
 		t.Fatal("the autosave tick was not re-armed while the terminal is too small")
+	}
+	got, err := os.ReadFile(swapPath(ch1))
+	if err != nil {
+		t.Fatalf("no swap file written while the terminal is too small: %v", err)
+	}
+	if string(got) != next.editor.Content() {
+		t.Fatalf("swap content = %q, want %q", got, next.editor.Content())
 	}
 }
 
