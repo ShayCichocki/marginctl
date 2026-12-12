@@ -19,7 +19,7 @@ func oneShotModel(t *testing.T) (Model, command.Operation) {
 	isolateAppEnv(t)
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
-	m.llmReq.loading, m.llmReq.id = true, 1
+	m.llmReq.phase, m.llmReq.id = llmWaiting, 1
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m.llmReq.operation = op
 	return m, op
@@ -58,7 +58,7 @@ func TestOneShotFailureShowsLabelAndText(t *testing.T) {
 					t.Fatalf("view still shows %q:\n%s", noise, v)
 				}
 			}
-			if m.llmReq.loading {
+			if m.llmReq.busy() {
 				t.Fatal("request still loading after its result arrived")
 			}
 		})

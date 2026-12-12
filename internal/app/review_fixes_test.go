@@ -241,8 +241,7 @@ func TestCreatedEntryWithFailedRescanIsReportedAsCreated(t *testing.T) {
 	})
 	t.Run("new entry prompt", func(t *testing.T) {
 		m := setup(t)
-		m.prompt.stateType = state.StateCharacter
-		next, _ := m.submitNewStateEntry("Zed")
+		next, _ := m.submitNewStateEntry("Zed", promptContext{stateType: state.StateCharacter})
 		assertWarned(t, *next.(*Model))
 	})
 	t.Run("proposal-accept", func(t *testing.T) {

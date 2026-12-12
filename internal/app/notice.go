@@ -8,13 +8,6 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/notification"
 )
 
-// noticeLine is a transient message held back while a prompt owned the bottom
-// row, to be shown once it closes.
-type noticeLine struct {
-	text  string
-	isErr bool
-}
-
 // barSource names which message source won the bottom row.
 type barSource uint8
 
@@ -26,30 +19,10 @@ const (
 	barNotification
 )
 
-// setNotice shows a transient, non-error bottom-line message.
-func (m *Model) setNotice(text string) {
-	m.notice, m.noticeIsErr = text, false
-	m.noticeSeq++
-}
-
-// setErrorNotice shows a transient, error-styled bottom-line message. It does
-// not set m.err and is never promoted to a persistent notification.
-func (m *Model) setErrorNotice(text string) {
-	m.notice, m.noticeIsErr = text, true
-	m.noticeSeq++
-}
-
 // promptRowShowing reports whether a bottom-line prompt row (including the
 // connect wait rows) currently owns the bottom row.
 func (m *Model) promptRowShowing() bool {
 	return m.activePrompt() != promptNone || m.connect.active()
-}
-
-// deferNotice moves the current notice into the queue shown after the prompt
-// closes, so a message that arrived while the user was typing is not lost.
-func (m *Model) deferNotice() {
-	m.deferredNotices = append(m.deferredNotices, noticeLine{m.notice, m.noticeIsErr})
-	m.clearNotice()
 }
 
 // bottomMessage returns the message the bottom bar shows outside prompts and
@@ -77,9 +50,26 @@ func (m *Model) bottomMessage() (string, bool, barSource) {
 	return text, isErr, src
 }
 
-// clearNotice removes the transient bottom-line message and its error styling.
-func (m *Model) clearNotice() {
-	m.notice, m.noticeIsErr = "", false
+// acknowledgeKey is the bottom row's part of every key press. A deferred
+// notice on screen is acknowledged by the key. A hard error (m.err, set by
+// save/load/state writes) is promoted to a persistent typed notification
+// before it is cleared, so an async failure is not lost. Transient notices are
+// cleared, never promoted, even error-styled ones: they are command-line status
+// like vim's, shown while present and cleared on the next key. Promoting them
+// turned informational prompts (recovery hint, connect prompts) into
+// UntilAcknowledged errors that stuck red and masked every later message.
+func (m *Model) acknowledgeKey() {
+	// Pop the deferred notice before m.err is cleared, which bottomMessage reads.
+	if !m.promptRowShowing() {
+		if _, _, src := m.bottomMessage(); src == barDeferred {
+			m.popDeferred()
+		}
+	}
+	if m.err != nil {
+		m.notifications.Push(notification.Notification{Severity: notification.Error, Summary: m.err.Error(), Persistence: notification.UntilAcknowledged})
+	}
+	m.err = nil
+	m.clearNotice()
 }
 
 // reportConfigRewrite tells the user a config save fell back to a full rewrite.

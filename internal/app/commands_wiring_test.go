@@ -167,7 +167,7 @@ func TestEveryRegisteredCommandIntentIsHandled(t *testing.T) {
 		t.Run(c.ID, func(t *testing.T) {
 			m, tl := timelineModel(t)
 			_ = tl
-			ctx := m.commandContext()
+			ctx, _ := m.commandContext()
 			ctx.HasSelection, ctx.SelectedText = true, "Ada"
 			ctx.HasState, ctx.IsProject = true, true
 			res := c.Execute(ctx)

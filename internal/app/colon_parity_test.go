@@ -125,7 +125,7 @@ func TestEveryNamedCommandHasOneReachableDefinition(t *testing.T) {
 
 func TestColonIndexRejectsDuplicateAndEmptyVerbs(t *testing.T) {
 	noop := func(*Model, string, string) tea.Cmd { return nil }
-	rows := []builtinCommand{{[]string{"w"}, noop, false, ""}}
+	rows := []builtinCommand{{[]string{"w"}, noop, false, "", ""}}
 	reg := func(verb string, aliases ...string) command.Command {
 		return command.Command{Info: command.Info{ID: "x." + verb, Verb: verb, Aliases: aliases}}
 	}
@@ -336,7 +336,7 @@ func TestLLMCommandStartsFromItsDefinition(t *testing.T) {
 			_ = m.executeCommand(d.Verb) // the returned request is deliberately not run
 			defer m.cancelLLM()
 
-			if !m.llmReq.loading {
+			if !m.llmReq.busy() {
 				t.Fatalf(":%s did not start a request; notice=%q", d.Verb, m.notice)
 			}
 			if got := lastRow(m.View()); !strings.Contains(got, d.Status) {
@@ -405,7 +405,7 @@ func TestHelpRendersBuiltinRowHelp(t *testing.T) {
 	isolateAppEnv(t)
 	m, _, _ := openTestModel(t)
 	noop := func(*Model, string, string) tea.Cmd { return nil }
-	rows := append([]builtinCommand{{[]string{"zzprobe"}, noop, false, "  :zzprobe     probe help line"}}, builtinCommands...)
+	rows := append([]builtinCommand{{[]string{"zzprobe"}, noop, false, "  :zzprobe     probe help line", ""}}, builtinCommands...)
 	idx, err := buildColonIndex(rows, nil, nil)
 	if err != nil {
 		t.Fatal(err)

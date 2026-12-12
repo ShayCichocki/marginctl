@@ -16,7 +16,7 @@ func TestProposalReviewHelpEscDoesNotResurrectList(t *testing.T) {
 		t.Fatal("review not active")
 	}
 	m = key(m, "y") // accepts proposal 1; list refreshes with the rest
-	if m.reviewingProposal() || len(m.pendingAction.Proposals) != 1 {
+	if m.reviewingProposal() || len(m.pendingAction.batch().Proposals) != 1 {
 		t.Fatalf("y should accept the reviewed proposal: %+v", m.pendingAction)
 	}
 	m = runColon(m, "proposal-review 1")
@@ -43,7 +43,7 @@ func TestProposalReviewKeys(t *testing.T) {
 		t.Fatalf("review footer wrong:\n%s", view)
 	}
 	m = key(m, "q")
-	if m.pendingAction == nil || len(m.pendingAction.Proposals) != 2 || !m.results.Visible() ||
+	if m.pendingAction == nil || len(m.pendingAction.batch().Proposals) != 2 || !m.results.Visible() ||
 		!strings.Contains(m.results.View(), "1. create characters/Zed") || m.reviewingProposal() {
 		t.Fatal("q should return to the list with the batch intact")
 	}
@@ -51,7 +51,7 @@ func TestProposalReviewKeys(t *testing.T) {
 	// n skips the reviewed proposal and shows the renumbered list.
 	m = runColon(m, "proposal-review 2")
 	m = key(m, "n")
-	if len(m.pendingAction.Proposals) != 1 || m.pendingAction.Proposals[0].Name != "Zed" || !m.results.Visible() {
+	if len(m.pendingAction.batch().Proposals) != 1 || m.pendingAction.batch().Proposals[0].Name != "Zed" || !m.results.Visible() {
 		t.Fatalf("n should skip proposal 2: %+v", m.pendingAction)
 	}
 	if v := m.results.View(); !strings.Contains(v, "y apply all") || strings.Contains(v, "back to list") {
@@ -99,6 +99,29 @@ func TestStaleProposalAcceptHidesPane(t *testing.T) {
 	}
 	if m.focus != FocusEditor {
 		t.Fatal("focus should return to the editor")
+	}
+}
+
+// "y" on a stale proposal list is refused the way :proposal-accept is: the pane
+// closes with the stale notice and nothing is written, instead of the key doing
+// nothing while the list keeps advertising "y apply all".
+func TestStaleProposalYesHidesPaneLikeTheCommand(t *testing.T) {
+	m := proposalPane(t)
+	m.bufferGen++ // the buffer changed since extraction
+	m, cmd := updateCmd(m, keyRunes("y"))
+	if cmd != nil {
+		m = update(m, cmd())
+	}
+	if m.pendingAction != nil || m.results.Visible() {
+		t.Fatalf("stale list must not stay actionable: pending=%v visible=%v", m.pendingAction, m.results.Visible())
+	}
+	v := m.View()
+	if !strings.Contains(v, "Stale result") || strings.Contains(v, "y apply all") {
+		t.Fatalf("view does not report the stale list:\n%s", v)
+	}
+	wantEditorFocus(t, m, "stale y")
+	if _, err := os.Stat(filepath.Join(m.project.Root, "state", "characters", "zed.md")); !os.IsNotExist(err) {
+		t.Fatalf("stale accept wrote an entry: %v", err)
 	}
 }
 

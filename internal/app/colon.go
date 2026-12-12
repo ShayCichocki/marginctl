@@ -29,10 +29,10 @@ type colonIndex struct {
 	builtinHelp []builtinHelp  // each builtin row's non-empty :help lines, in table order
 }
 
-// builtinHelp is one builtin row's :help lines and the first verb of the row.
+// builtinHelp is one builtin row's :help lines and the static lines after them.
 type builtinHelp struct {
-	verb string
-	text string
+	text  string
+	after string
 }
 
 // verbIndex is read-only after init.
@@ -69,8 +69,11 @@ func buildColonIndex(rows []builtinCommand, registry []command.Command, llmDefs 
 		return nil
 	}
 	for _, bc := range rows {
+		if bc.helpAfter != "" && bc.help == "" {
+			return colonIndex{}, fmt.Errorf("colon index: row %v has helpAfter but no help", bc.verbs)
+		}
 		if bc.help != "" && len(bc.verbs) > 0 {
-			idx.builtinHelp = append(idx.builtinHelp, builtinHelp{verb: bc.verbs[0], text: bc.help})
+			idx.builtinHelp = append(idx.builtinHelp, builtinHelp{text: bc.help, after: bc.helpAfter})
 		}
 		for _, verb := range bc.verbs {
 			if err := add(verb, colonVerb{run: bc.run, completes: true, fromResults: bc.fromResults}); err != nil {

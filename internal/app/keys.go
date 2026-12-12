@@ -7,32 +7,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/editor"
-	"github.com/ShayCichocki/marginctl/internal/notification"
 )
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	// A deferred notice that is on screen is acknowledged by this key. Pop it
-	// before m.err is cleared, which bottomMessage reads.
-	if !m.promptRowShowing() {
-		if _, _, src := m.bottomMessage(); src == barDeferred {
-			m.deferredNotices = m.deferredNotices[1:]
-		}
-	}
-	// Promote a genuine operation error (m.err, set by save/load/state writes)
-	// to a persistent typed notification before clearing the compatibility
-	// fields, so an async failure isn't lost when the next key is pressed.
-	//
-	// Transient string notices (m.notice) are NOT promoted, even error-styled
-	// ones: they are command-line status like vim's — shown while present,
-	// cleared on the next key. Promoting them turned informational prompts
-	// (recovery hint, connect prompts) into UntilAcknowledged errors that
-	// stuck red and masked every later message until an explicit :ack.
-	if m.err != nil {
-		m.notifications.Push(notification.Notification{Severity: notification.Error, Summary: m.err.Error(), Persistence: notification.UntilAcknowledged})
-	}
-	m.err = nil
-	m.clearNotice()
+	m.acknowledgeKey()
 
 	// Ctrl+C is vim's "cancel / return to Normal mode" — treat it exactly like
 	// Esc everywhere (back out of a prompt, leave Insert/Visual, close a pane).
@@ -44,7 +23,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// While an LLM request is in flight, Esc aborts it. Handled before the
 	// overlay/prompt/editor routing so a long call is always cancelable.
 	// "q" on a focused streaming report pane is the same cancel.
-	if m.llmReq.loading && (msg.String() == "esc" ||
+	if m.llmReq.busy() && (msg.String() == "esc" ||
 		(msg.String() == "q" && m.focus == FocusResults && m.results.Streaming() && m.activePrompt() == promptNone)) {
 		m.results.StreamFailed(m.llmReq.streamBuf, "Cancelled by user")
 		m.cancelLLM()
@@ -62,7 +41,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Exactly one tagged prompt owns keyboard input. Feedback it sets about its
 	// own input is drawn beside the prompt, not deferred.
 	if m.activePrompt() != promptNone {
-		m.keyToPrompt = true
+		m.keyRoutedToPrompt(msg)
 	}
 	switch m.activePrompt() {
 	case promptCommand:
@@ -98,15 +77,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Focus is never moved, so closing the prompt leaves it where it was.
 		fromResults := m.focus == FocusResults && m.results.Visible() && m.proposalsPending()
 		if fromResults || (m.focus == FocusEditor && (m.editor.Mode == editor.ModeNormal || m.editor.Mode == editor.ModeVisual)) {
-			m.openPrompt(promptCommand)
-			m.prompt.fromResults = fromResults
+			m.openPrompt(promptCommand, promptContext{fromResults: fromResults})
 			return m, nil
 		}
 
 	case "/":
 		// Enter search input (only from the editor in normal mode)
 		if m.editor.Mode == editor.ModeNormal && m.focus == FocusEditor {
-			m.openPrompt(promptSearch)
+			m.openPrompt(promptSearch, promptContext{})
 			return m, nil
 		}
 
@@ -122,11 +100,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		// If in left pane, return to editor
 		if m.focus == FocusLeftPane {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			m.outline.Blur()
-			m.projectnav.Blur()
-			m.statenav.Blur()
+			m.focusEditor()
 			return m, nil
 		}
 	}
@@ -149,20 +123,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Route to focused component
 	switch m.focus {
 	case FocusLeftPane:
-		switch m.leftPaneMode {
-		case PaneModeOutline:
-			var cmd tea.Cmd
-			m.outline, cmd = m.outline.Update(msg)
-			cmds = append(cmds, cmd)
-		case PaneModeProject:
-			var cmd tea.Cmd
-			m.projectnav, cmd = m.projectnav.Update(msg)
-			cmds = append(cmds, cmd)
-		case PaneModeState:
-			var cmd tea.Cmd
-			m.statenav, cmd = m.statenav.Update(msg)
-			cmds = append(cmds, cmd)
-		}
+		cmds = append(cmds, m.leftNav().update(msg))
 	case FocusResults:
 		var cmd tea.Cmd
 		m.results, cmd = m.results.Update(msg)
@@ -173,10 +134,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// its width immediately; the follow-up message must not be preempted
 		// here (an accept still needs the pending action intact).
 		if !m.results.Visible() {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			m.updateLayout()
-			m.updateStatusBar()
+			m.focusEditor()
 		}
 		cmds = append(cmds, cmd)
 	default:

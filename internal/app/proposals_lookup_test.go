@@ -40,7 +40,7 @@ func TestContinuityContextKeepsEntriesSharingAHeading(t *testing.T) {
 	if err := m.OpenPath(root); err != nil {
 		t.Fatal(err)
 	}
-	ctx := m.commandContext()
+	ctx, _ := m.commandContext()
 	if len(ctx.StateFilePaths) != 3 {
 		t.Fatalf("context has %d entries, want 3: %v", len(ctx.StateFilePaths), ctx.StateFilePaths)
 	}

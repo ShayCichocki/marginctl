@@ -24,16 +24,12 @@ func (m *Model) startSetup(force bool) tea.Cmd {
 		m.setErrorNotice("config already exists at " + config.Path() + " — :setup! to overwrite, or edit the file directly")
 		return nil
 	}
-	m.openPrompt(promptSetup)
-	m.prompt.setupStep = setupStepProvider
-	m.prompt.setupProvider = ""
+	m.openPrompt(promptSetup, promptContext{setupStep: setupStepProvider})
 	return nil
 }
 
 func (m *Model) resetSetup() {
 	m.closePrompt()
-	m.prompt.setupStep = setupStepProvider
-	m.prompt.setupProvider = ""
 }
 
 // setupProviderSource lists the providers :setup offers. It is a seam so a test
@@ -153,11 +149,12 @@ func (m *Model) finishSetup(provider, key string) tea.Cmd {
 	return nil
 }
 
-// setupPromptLine renders the bottom-bar prompt for the current setup step.
+// setupPromptLine renders the bottom-bar prompt for the current setup step in a
+// row width columns wide.
 // The API key is masked; only its length shows.
-func (m *Model) setupPromptLine() string {
+func (m *Model) setupPromptLine(width int) string {
 	in := m.prompt.input
-	in.SetWidth(m.promptInputWidth())
+	in.SetWidth(m.promptInputWidth(width))
 	if m.prompt.setupStep == setupStepProvider {
 		return "LLM provider - " + setupMenu(setupProviderSource(), " / ") + ": " + in.View()
 	}
