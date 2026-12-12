@@ -36,7 +36,7 @@ archive for your system, check it against `sha256sums.txt`, extract it, and move
 a directory on your `PATH`:
 
 ```bash
-tar -xzf marginctl-<os>-<arch>-v1.0.0.tar.gz
+tar -xzf marginctl-<os>-<arch>-v1.0.1.tar.gz
 sudo mv marginctl /usr/local/bin/
 ```
 

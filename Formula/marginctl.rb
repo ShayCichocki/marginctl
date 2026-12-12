@@ -13,8 +13,8 @@ class Marginctl < Formula
   head "https://github.com/ShayCichocki/marginctl.git", branch: "main"
 
   # Bump this tag on each release.
-  url "https://github.com/ShayCichocki/marginctl.git", tag: "v1.0.0"
-  version "1.0.0"
+  url "https://github.com/ShayCichocki/marginctl.git", tag: "v1.0.1"
+  version "1.0.1"
 
   depends_on "go" => :build
 
