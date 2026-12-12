@@ -8,6 +8,7 @@ import (
 
 	"github.com/ShayCichocki/marginctl/internal/command"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
+	"github.com/ShayCichocki/marginctl/internal/outline"
 	"github.com/ShayCichocki/marginctl/internal/projectnav"
 	"github.com/ShayCichocki/marginctl/internal/results"
 )
@@ -210,4 +211,97 @@ func TestEveryResultOpenerFollowsTheSameRules(t *testing.T) {
 	wantResultsFocus(t, m, "widened")
 	m = update(m, tea.KeyMsg{Type: tea.KeyEscape})
 	wantEditorFocus(t, m, "help closed")
+}
+
+// bounceThenWidenInInsert opens a pane the terminal is too narrow for (open),
+// then widens the terminal while Insert mode holds focus in the editor, so the
+// pane's pending-focus flag is never consumed, and leaves Insert mode.
+func bounceThenWidenInInsert(t *testing.T, m Model, open func(Model) Model) Model {
+	t.Helper()
+	m = open(m)
+	m = update(m, keyRunes("i"))
+	m = update(m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	if m.focus != FocusEditor {
+		t.Fatalf("precondition: Insert mode should keep focus in the editor, got %v", m.focus)
+	}
+	return update(m, tea.KeyMsg{Type: tea.KeyEscape})
+}
+
+// typesIntoTheEditor checks that "iX" reaches the buffer.
+func typesIntoTheEditor(t *testing.T, m Model, ctx string) Model {
+	t.Helper()
+	before := m.editor.Content()
+	m = update(m, keyRunes("i"))
+	m = update(m, keyRunes("X"))
+	m = update(m, tea.KeyMsg{Type: tea.KeyEscape})
+	if m.editor.Content() == before || !strings.Contains(m.editor.Content(), "X") {
+		t.Fatalf("%s: iX did not reach the editor (focus %v)", ctx, m.focus)
+	}
+	return m
+}
+
+// An explicit return to the editor is a decision: a navigator left waiting for
+// focus by an earlier bounce does not take it back.
+func TestReturningToTheEditorIsNotUndoneByAPendingNavigator(t *testing.T) {
+	setup := func() Model {
+		m := sizedModel(t)
+		m = update(m, tea.WindowSizeMsg{Width: 50, Height: 20})
+		m = bounceThenWidenInInsert(t, m, func(m Model) Model { return runColon(m, "ShowOutline") })
+		m = runColon(m, "ShowOutline")
+		if m.focus != FocusLeftPane {
+			t.Fatalf("precondition: the outline should have focus, got %v", m.focus)
+		}
+		return m
+	}
+
+	m := update(setup(), tea.KeyMsg{Type: tea.KeyEscape})
+	wantEditorFocus(t, m, "esc from the outline")
+	typesIntoTheEditor(t, m, "esc from the outline")
+
+	m = update(setup(), outline.HeadingSelectedMsg{Line: 0})
+	wantEditorFocus(t, m, "heading jump")
+	typesIntoTheEditor(t, m, "heading jump")
+}
+
+// Opening a new chapter returns focus to the editor even when a results pane
+// was left waiting for focus, so a key meant for the new chapter never reaches
+// the old pane, and y never accepts a diff the user moved away from.
+func TestNewChapterIsNotUndoneByAPendingResultsPane(t *testing.T) {
+	newChapter := func(m Model) Model {
+		m = runColon(m, "NewChapter")
+		m = typeText(m, "Fresh")
+		return update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	}
+
+	m := sizedModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 60, Height: 24})
+	m = bounceThenWidenInInsert(t, m, func(m Model) Model { return runColon(m, "help") })
+	m = newChapter(m)
+	if !strings.Contains(m.project.CurrentFile, "Fresh") {
+		t.Fatalf("new chapter not opened: %q", m.project.CurrentFile)
+	}
+	wantEditorFocus(t, m, "new chapter after help")
+	typesIntoTheEditor(t, m, "new chapter after help")
+
+	// The same with an undecided diff in the pane.
+	m, ch1, _ := pendingModel(t)
+	m = update(m, tea.WindowSizeMsg{Width: 60, Height: 24})
+	m = bounceThenWidenInInsert(t, m, func(m Model) Model {
+		return update(m, llmcmd.ResponseMsg{Operation: pendingOp(&m, command.BindRevision), Result: command.Result{
+			Type: command.ResultDiff, OriginalText: "Hello", ProposedText: "Hi", StartLine: 2, EndLine: 2, EndCol: 5}})
+	})
+	m = newChapter(m)
+	wantEditorFocus(t, m, "new chapter after a diff")
+	m, cmd := updateCmd(m, keyRunes("y"))
+	if cmd != nil {
+		if msg := cmd(); msg != nil {
+			m = update(m, msg)
+		}
+	}
+	if got := readFileString(t, ch1); got != "# Chapter 1\n\nHello" {
+		t.Fatalf("y accepted the diff into the old chapter: %q", got)
+	}
+	if strings.Contains(m.editor.Content(), "Hi") || m.focus != FocusEditor {
+		t.Fatalf("y acted on the diff: focus=%v buffer=%q", m.focus, m.editor.Content())
+	}
 }

@@ -2,55 +2,37 @@ package app
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
 // Focus moves only through the transitions in focus.go. This test fails when
-// code assigns the focus field anywhere but setFocus (including a composite
-// literal), or calls setFocus from outside focus.go, which is how the per-caller
-// focus rules drifted apart.
+// code writes the focus field anywhere but setFocus (an assignment, a composite
+// literal, or taking its address), calls setFocus from outside focus.go, or
+// writes a pending-focus flag outside focus.go or sets one anywhere but
+// reconcileFocus — which is how the per-caller focus rules drifted apart, and
+// how a lingering flag handed focus back to a pane the user had left.
 func TestFocusAssignedOnlyInSetFocus(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("glob: %v (%d files)", err, len(files))
-	}
-	fset := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+	pending := map[string]bool{"pendingPaneFocus": true, "pendingResultsFocus": true}
+	walkPackage(t, func(n astNode) {
+		for _, sel := range writtenSelectors(n.node) {
+			switch {
+			case sel.Sel.Name == "focus" && n.fnName() != "setFocus":
+				t.Errorf("%s: %s writes .focus; use focusEditor, focusResults, or focusLeftPane", n.pos, n.fnName())
+			case pending[sel.Sel.Name] && n.file != "focus.go":
+				t.Errorf("%s: %s writes .%s; only focus.go keeps the pending-focus flags", n.pos, n.fnName(), sel.Sel.Name)
+			case pending[sel.Sel.Name] && n.fnName() != "reconcileFocus" && n.fnName() != "dropPendingFocus":
+				t.Errorf("%s: %s writes .%s; only reconcileFocus sets it (dropPendingFocus clears it)", n.pos, n.fnName(), sel.Sel.Name)
 			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.AssignStmt:
-					for _, lhs := range n.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "focus" && fn.Name.Name != "setFocus" {
-							t.Errorf("%s: %s assigns .focus; use focusEditor, focusResults, or focusLeftPane", fset.Position(n.Pos()), fn.Name.Name)
-						}
-					}
-				case *ast.KeyValueExpr:
-					if key, ok := n.Key.(*ast.Ident); ok && key.Name == "focus" {
-						t.Errorf("%s: %s sets focus in a literal; use the focus transitions", fset.Position(n.Pos()), fn.Name.Name)
-					}
-				case *ast.CallExpr:
-					if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "setFocus" && name != "focus.go" {
-						t.Errorf("%s: %s calls setFocus; use the focus transitions", fset.Position(n.Pos()), fn.Name.Name)
-					}
-				}
-				return true
-			})
 		}
-	}
+		switch x := n.node.(type) {
+		case *ast.KeyValueExpr:
+			if key, ok := x.Key.(*ast.Ident); ok && (key.Name == "focus" || pending[key.Name]) {
+				t.Errorf("%s: %s sets %s in a literal; use the focus transitions", n.pos, n.fnName(), key.Name)
+			}
+		case *ast.CallExpr:
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "setFocus" && n.file != "focus.go" {
+				t.Errorf("%s: %s calls setFocus; use the focus transitions", n.pos, n.fnName())
+			}
+		}
+	})
 }

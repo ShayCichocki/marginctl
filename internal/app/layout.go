@@ -60,7 +60,7 @@ func (m *Model) setResultsVisible(visible bool) {
 	if !visible {
 		m.results.Hide()
 		m.clearPendingAction()
-		m.pendingResultsFocus = false // deliberate close: don't re-grab focus later
+		m.dropPendingFocus(true, false) // deliberate close: don't re-grab focus later
 		if m.focus == FocusResults {
 			m.focusEditor()
 			return
@@ -73,7 +73,7 @@ func (m *Model) setResultsVisible(visible bool) {
 func (m *Model) toggleLeftPane() {
 	m.leftPaneVisible = !m.leftPaneVisible
 	if !m.leftPaneVisible {
-		m.pendingPaneFocus = false
+		m.dropPendingFocus(false, true)
 		if m.focus == FocusLeftPane {
 			m.focusEditor()
 			return
@@ -85,7 +85,7 @@ func (m *Model) toggleLeftPane() {
 func (m *Model) toggleDistractionFree() {
 	m.distractionFree = !m.distractionFree
 	if m.distractionFree {
-		m.pendingResultsFocus, m.pendingPaneFocus = false, false
+		m.dropPendingFocus(true, true)
 		m.focusEditor()
 		return
 	}

@@ -10,6 +10,23 @@ import (
 // may bounce focus off a pane the terminal cannot draw), applies the pending
 // focus rules, and refreshes the status bar. setFocus is the one writer of
 // m.focus (TestFocusAssignedOnlyInSetFocus).
+//
+// Pending focus: an explicit move is a decision, so each transition first drops
+// both pending flags; only reconcileFocus sets one, when it bounces focus off
+// a pane the terminal cannot draw. Otherwise a flag left over from a resize
+// during Insert mode or an open prompt would hand focus straight back to a
+// pane the user just left, where the next key (y on a diff) would act on it.
+
+// dropPendingFocus forgets that the results pane and/or the navigator are
+// waiting for focus.
+func (m *Model) dropPendingFocus(results, pane bool) {
+	if results {
+		m.pendingResultsFocus = false
+	}
+	if pane {
+		m.pendingPaneFocus = false
+	}
+}
 
 // setFocus records f as the focused pane and marks every pane accordingly: the
 // one that has focus is focused, every other pane is blurred. It does not lay
@@ -29,19 +46,21 @@ func (m *Model) setFocus(f Focus) {
 	}
 }
 
-// focusEditor returns keyboard focus to the editor.
+// focusEditor returns keyboard focus to the editor; no pane waiting for focus
+// takes it back.
 func (m *Model) focusEditor() {
+	m.dropPendingFocus(true, true)
 	m.setFocus(FocusEditor)
 	m.updateLayout()
 	m.updateStatusBar()
 }
 
 // focusResults moves focus to the results pane, which must already hold the
-// content to review. A navigator waiting for focus gives way to it. When the
+// content to review. A pane waiting for focus gives way to it. When the
 // terminal is too narrow to draw the pane, focus stays off it (reconcileFocus)
 // and the user is told how to reach it.
 func (m *Model) focusResults() {
-	m.pendingPaneFocus = false
+	m.dropPendingFocus(true, true)
 	m.setFocus(FocusResults)
 	m.updateLayout()
 	if m.focus != FocusResults {
@@ -50,11 +69,11 @@ func (m *Model) focusResults() {
 	m.updateStatusBar()
 }
 
-// focusLeftPane shows the navigator for mode and moves focus to it. A results
-// pane waiting for focus gives way to it. When the terminal is too narrow to
+// focusLeftPane shows the navigator for mode and moves focus to it. A pane
+// waiting for focus gives way to it. When the terminal is too narrow to
 // draw the navigator, focus stays off it and the user is told why.
 func (m *Model) focusLeftPane(mode LeftPaneMode) {
-	m.pendingResultsFocus = false
+	m.dropPendingFocus(true, true)
 	m.leftPaneMode = mode
 	m.setFocus(FocusLeftPane)
 	m.updateLayout()
@@ -99,10 +118,10 @@ func (m *Model) reconcileFocus() {
 		}
 		switch {
 		case m.pendingResultsFocus && m.layout.ResultsVisible:
-			m.pendingResultsFocus = false
+			m.dropPendingFocus(true, false)
 			m.setFocus(FocusResults)
 		case m.pendingPaneFocus && m.layout.LeftVisible:
-			m.pendingPaneFocus = false
+			m.dropPendingFocus(false, true)
 			m.setFocus(FocusLeftPane)
 		}
 	}
