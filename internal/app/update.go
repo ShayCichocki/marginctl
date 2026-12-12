@@ -1,8 +1,13 @@
 package app
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
+
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/llmcmd"
 	"github.com/ShayCichocki/marginctl/internal/outline"
 	"github.com/ShayCichocki/marginctl/internal/projectnav"
@@ -114,9 +119,26 @@ func (m *Model) route(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case results.ConfirmAcceptedMsg:
 		return m.handleConfirmAccepted(msg)
 
+	case editor.PasteTooLargeMsg:
+		m.setErrorNotice(fmt.Sprintf("Paste refused: it would insert %s, over the %s limit", humanBytes(msg.Bytes), humanBytes(msg.Limit)))
+		return m, nil
+
 	default:
 		return m.handleOtherMsg(msg)
 	}
+}
+
+// humanBytes renders n bytes in binary units ("32 MiB", "1.5 GiB").
+func humanBytes(n int) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	v, u := float64(n), 0
+	for v >= 1024 && u < len(units)-1 {
+		v /= 1024
+		u++
+	}
+	s := strconv.FormatFloat(v, 'f', 1, 64)
+	s = strings.TrimSuffix(s, ".0")
+	return s + " " + units[u]
 }
 
 // finishUpdate is the shared tail of every Update arm that does not return
