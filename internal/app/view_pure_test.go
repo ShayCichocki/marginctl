@@ -98,11 +98,12 @@ func dumpModel(m *Model) string {
 // hint beside the input) and without one (the recovery alert, results pane,
 // and navigator).
 func TestViewLeavesTheModelUnchanged(t *testing.T) {
-	m := sizedModel(t)
+	root, ch1, _ := recoveryProject(t)
+	plantSwap(t, ch1, "OLD CRASH") // a real offer, so the header draws the alert
+	m := startRecoverySession(t, root)
 	m = runColon(m, "ShowOutline")
 	m = update(m, tea.KeyMsg{Type: tea.KeyEscape})
 	m.showResult(command.Result{Type: command.ResultText, Content: "report"})
-	m.recovery = recoveryState{present: true}
 	states := map[string]Model{"panes": m}
 
 	p := update(m, keyRunes(":"))
@@ -116,6 +117,9 @@ func TestViewLeavesTheModelUnchanged(t *testing.T) {
 		first, second := s.View(), s.View()
 		if first != second {
 			t.Fatalf("%s: two renders differ", name)
+		}
+		if !strings.Contains(first, "RECOVERY PENDING") || !strings.Contains(first, "report") {
+			t.Fatalf("%s: the recovery alert or the results pane is not drawn:\n%s", name, first)
 		}
 		if after := dumpModel(&s); after != before {
 			t.Fatalf("%s: rendering changed the model", name)
