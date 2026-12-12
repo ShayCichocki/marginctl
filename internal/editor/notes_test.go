@@ -52,9 +52,9 @@ func TestAddNoteRequiresSelection(t *testing.T) {
 }
 
 // TestViewRefreshesWhenNotesRelocate pins that moving a note's anchor row
-// invalidates the cached View. ReplaceRange (the app applying an accepted
-// diff) does not relocate notes; Notes() does, and the next View must draw the
-// marker on the row the note moved to, not replay the previous frame.
+// invalidates the cached View: after ReplaceRange (the app applying an
+// accepted diff) and Notes(), the next View must draw the marker on the row
+// the note moved to, not replay the previous frame.
 func TestViewRefreshesWhenNotesRelocate(t *testing.T) {
 	m := New()
 	m.SetContent("alpha\nbeta\ngamma\ndelta")
@@ -69,5 +69,22 @@ func TestViewRefreshesWhenNotesRelocate(t *testing.T) {
 	view := stripANSI(m.View())
 	if !strings.Contains(view, "●gamma") || strings.Contains(view, "●beta") {
 		t.Fatalf("stale note marker after relocation:\n%s", view)
+	}
+}
+
+// TestReplaceRangeMovesNoteMarkersAtOnce: an accepted LLM diff reaches the
+// editor through ReplaceRange, outside Update. The very next View must draw
+// each note marker on the row its text moved to, without anything else (a
+// keystroke, Notes()) relocating the notes first.
+func TestReplaceRangeMovesNoteMarkersAtOnce(t *testing.T) {
+	m := New()
+	m.SetContent("alpha\nbeta\ngamma\ndelta")
+	m.SetSize(30, 6)
+	m.SetNotes([]Note{{Anchor: "gamma", Body: "n", Row: 2}})
+	_ = m.View()
+	m.ReplaceRange(Position{Row: 0, Col: 0}, Position{Row: 0, Col: 4}, "new\nrow")
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "●gamma") || strings.Contains(view, "●beta") {
+		t.Fatalf("note marker left on a stale row after ReplaceRange:\n%s", view)
 	}
 }
