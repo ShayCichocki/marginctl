@@ -56,8 +56,10 @@ func (r *llmRequest) busy() bool { return r.phase != llmIdle }
 
 // start dispatches a new request labelled status. identify receives the new
 // request id and returns the request's operation and its target's fingerprint.
-// start returns the request's context, which cancel and finish end.
+// start returns the request's context, which cancel and finish end. Any
+// earlier request's context is released first.
 func (r *llmRequest) start(status string, identify func(reqID int) (command.Operation, fsutil.Fingerprint)) (context.Context, command.Operation) {
+	r.finish()
 	r.id++
 	ctx, cancel := context.WithCancel(context.Background())
 	r.phase, r.cancelFn, r.streamCh = llmWaiting, cancel, nil
@@ -67,10 +69,15 @@ func (r *llmRequest) start(status string, identify func(reqID int) (command.Oper
 }
 
 // streamOpened moves a waiting request to streaming on ch, seeding the stream
-// buffer with prefix.
-func (r *llmRequest) streamOpened(ch llmcmd.StreamChan, prefix string) {
+// buffer with prefix. Only a waiting request opens a stream: it reports false,
+// and changes nothing, for a request that already streams or has finished.
+func (r *llmRequest) streamOpened(ch llmcmd.StreamChan, prefix string) bool {
+	if r.phase != llmWaiting {
+		return false
+	}
 	r.phase, r.streamCh = llmStreaming, ch
 	r.streamBuf = prefix
+	return true
 }
 
 // finish ends the request after its last message arrived. Its context is

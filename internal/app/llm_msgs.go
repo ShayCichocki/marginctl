@@ -109,8 +109,11 @@ func (m *Model) handleStreamStart(msg llmcmd.StreamStartMsg) (tea.Model, tea.Cmd
 	}
 	// Begin incremental rendering: seed with any prefix (e.g. continuity
 	// budget notes) and subscribe to the token channel. The request stays busy
-	// so the spinner keeps animating alongside the streamed text.
-	m.llmReq.streamOpened(msg.Ch, msg.Prefix)
+	// so the spinner keeps animating alongside the streamed text. A second start
+	// for a request that already streamed or finished is dropped.
+	if !m.llmReq.streamOpened(msg.Ch, msg.Prefix) {
+		return m, nil
+	}
 	m.results.StreamText(m.llmReq.streamBuf)
 	m.noteEarlierRevision(msg.Operation)
 	m.focusResults()
