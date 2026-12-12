@@ -2,24 +2,29 @@ package app
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
 // A pending action is made only by offerPending and cleared only by
 // clearPendingAction, and a decision's action ID is compared with it only in
 // takePending (which applies stillCurrent). This test fails when other code
-// builds a PendingAction, assigns m.pendingAction, or compares an action ID.
+// builds a PendingAction, assigns m.pendingAction, compares an action ID, or
+// holds the pending action under another name (an alias, or its address)
+// where an ID comparison would escape this check. Outside its owners,
+// pendingAction may only be read through (m.pendingAction.Operation, .batch())
+// or compared with nil.
 func TestPendingActionMadeAndMatchedInOnePlace(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("glob: %v (%d files)", err, len(files))
-	}
-	assigners := map[string]bool{"offerPending": true, "clearPendingAction": true}
+	owners := map[string]bool{"offerPending": true, "clearPendingAction": true, "takePending": true, "pendingBatch": true}
 	comparison := map[token.Token]bool{token.EQL: true, token.NEQ: true}
+	isPending := func(e ast.Expr) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "pendingAction"
+	}
+	isNil := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == "nil"
+	}
 	isActionID := func(e ast.Expr) bool {
 		sel, ok := e.(*ast.SelectorExpr)
 		if !ok {
@@ -31,47 +36,42 @@ func TestPendingActionMadeAndMatchedInOnePlace(t *testing.T) {
 		if sel.Sel.Name != "ID" {
 			return false
 		}
-		switch x := sel.X.(type) {
+		if isPending(sel.X) {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return ok && id.Name == "pa"
+	}
+	readThrough := map[ast.Expr]bool{} // pendingAction uses that are allowed reads
+	walkPackage(t, func(n astNode) {
+		fn := n.fnName()
+		switch x := n.node.(type) {
 		case *ast.SelectorExpr:
-			return x.Sel.Name == "pendingAction"
-		case *ast.Ident:
-			return x.Name == "pa" || x.Name == "pendingAction"
-		}
-		return false
-	}
-	fset := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			if isPending(x.X) {
+				readThrough[x.X] = true
 			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.CompositeLit:
-					if id, ok := n.Type.(*ast.Ident); ok && id.Name == "PendingAction" && fn.Name.Name != "offerPending" {
-						t.Errorf("%s: %s builds a PendingAction; use offerPending", fset.Position(n.Pos()), fn.Name.Name)
-					}
-				case *ast.AssignStmt:
-					for _, lhs := range n.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "pendingAction" && !assigners[fn.Name.Name] {
-							t.Errorf("%s: %s assigns pendingAction; use offerPending or clearPendingAction", fset.Position(n.Pos()), fn.Name.Name)
-						}
-					}
-				case *ast.BinaryExpr:
-					if comparison[n.Op] && (isActionID(n.X) || isActionID(n.Y)) && fn.Name.Name != "takePending" {
-						t.Errorf("%s: %s compares an action ID; use takePending", fset.Position(n.Pos()), fn.Name.Name)
-					}
+			if isPending(x) && !readThrough[x] && !owners[fn] {
+				t.Errorf("%s: %s uses pendingAction other than through a field or a nil check; use takePending or pendingBatch", n.pos, fn)
+			}
+		case *ast.CompositeLit:
+			if id, ok := x.Type.(*ast.Ident); ok && id.Name == "PendingAction" && fn != "offerPending" {
+				t.Errorf("%s: %s builds a PendingAction; use offerPending", n.pos, fn)
+			}
+		case *ast.AssignStmt:
+			for _, lhs := range x.Lhs {
+				if isPending(lhs) && fn != "offerPending" && fn != "clearPendingAction" {
+					t.Errorf("%s: %s assigns pendingAction; use offerPending or clearPendingAction", n.pos, fn)
 				}
-				return true
-			})
+			}
+		case *ast.BinaryExpr:
+			if comparison[x.Op] {
+				if (isPending(x.X) && isNil(x.Y)) || (isPending(x.Y) && isNil(x.X)) {
+					readThrough[x.X], readThrough[x.Y] = true, true
+				}
+				if (isActionID(x.X) || isActionID(x.Y)) && fn != "takePending" {
+					t.Errorf("%s: %s compares an action ID; use takePending", n.pos, fn)
+				}
+			}
 		}
-	}
+	})
 }

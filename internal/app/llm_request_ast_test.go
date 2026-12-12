@@ -2,10 +2,7 @@ package app
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -13,49 +10,54 @@ import (
 // (start, streamOpened, finish, cancel), so the "request finished" reset is
 // written once and a finished request cannot keep a stream channel or cancel
 // function. This test fails when other code writes one of those fields of an
-// llmReq or builds an llmRequest literal outside llm_request.go.
+// llmReq, takes the address of llmReq or one of its fields (a pointer alias
+// could write them), replaces llmReq with anything but retired(), or builds an
+// llmRequest literal outside llm_request.go.
 func TestLLMRequestFieldsWrittenOnlyByItsMethods(t *testing.T) {
 	lifecycle := map[string]bool{"phase": true, "status": true, "started": true, "streamCh": true,
 		"cancelFn": true, "id": true, "operation": true, "targetFingerprint": true}
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("glob: %v (%d files)", err, len(files))
-	}
-	fset := token.NewFileSet()
-	onLLMReq := func(e ast.Expr) (string, bool) {
+	isLLMReq := func(e ast.Expr) bool {
 		sel, ok := e.(*ast.SelectorExpr)
-		if !ok || !lifecycle[sel.Sel.Name] {
-			return "", false
-		}
-		owner, ok := sel.X.(*ast.SelectorExpr)
-		return sel.Sel.Name, ok && owner.Sel.Name == "llmReq"
+		return ok && sel.Sel.Name == "llmReq"
 	}
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
+	walkPackage(t, func(n astNode) {
+		if receiverType(n.fn) == "llmRequest" {
+			return
 		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
+		for _, sel := range writtenSelectors(n.node) {
+			if lifecycle[sel.Sel.Name] && isLLMReq(sel.X) {
+				t.Errorf("%s: writes llmReq.%s; use llmRequest's methods", n.pos, sel.Sel.Name)
+			}
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			var targets []ast.Expr
-			switch n := n.(type) {
-			case *ast.AssignStmt:
-				targets = n.Lhs
-			case *ast.IncDecStmt:
-				targets = []ast.Expr{n.X}
-			case *ast.CompositeLit:
-				if id, ok := n.Type.(*ast.Ident); ok && id.Name == "llmRequest" && name != "llm_request.go" {
-					t.Errorf("%s: llmRequest literal; use its methods", fset.Position(n.Pos()))
+		switch x := n.node.(type) {
+		case *ast.UnaryExpr:
+			if x.Op == token.AND && isLLMReq(x.X) {
+				t.Errorf("%s: takes the address of llmReq; use llmRequest's methods", n.pos)
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range x.Lhs {
+				if isLLMReq(lhs) && (len(x.Rhs) != len(x.Lhs) || !isRetiredCall(x.Rhs[i])) {
+					t.Errorf("%s: replaces llmReq; only a retired() successor may replace it", n.pos)
 				}
 			}
-			for _, lhs := range targets {
-				if field, ok := onLLMReq(lhs); ok {
-					t.Errorf("%s: writes llmReq.%s; use llmRequest's methods", fset.Position(lhs.Pos()), field)
-				}
+		case *ast.KeyValueExpr:
+			if key, ok := x.Key.(*ast.Ident); ok && key.Name == "llmReq" {
+				t.Errorf("%s: sets llmReq in a literal; use llmRequest's methods", n.pos)
 			}
-			return true
-		})
+		case *ast.CompositeLit:
+			if id, ok := x.Type.(*ast.Ident); ok && id.Name == "llmRequest" && n.file != "llm_request.go" {
+				t.Errorf("%s: llmRequest literal; use its methods", n.pos)
+			}
+		}
+	})
+}
+
+// isRetiredCall reports whether e is a call of a retired method.
+func isRetiredCall(e ast.Expr) bool {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return false
 	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "retired"
 }

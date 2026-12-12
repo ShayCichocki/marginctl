@@ -97,3 +97,19 @@ func writtenSelectors(n ast.Node) []*ast.SelectorExpr {
 	}
 	return sels
 }
+
+// receiverType is the receiver type name of a method, "" for a function or at
+// package level.
+func receiverType(fn *ast.FuncDecl) string {
+	if fn == nil || fn.Recv == nil || len(fn.Recv.List) != 1 {
+		return ""
+	}
+	t := fn.Recv.List[0].Type
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
