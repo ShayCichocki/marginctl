@@ -61,7 +61,7 @@ func TestViewSanitizesTitle(t *testing.T) {
 	}
 }
 
-func TestSetCurrentFileRereadsEditedTitle(t *testing.T) {
+func TestSetChapterTitleShowsEditedTitle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "001_chapter_1.md")
 	if err := os.WriteFile(path, []byte("# Chapter 1\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,11 @@ func TestSetCurrentFileRereadsEditedTitle(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# The Monster in the Machine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.SetCurrentFile(path) // what the app calls after a save
+	m.SetCurrentFile(path)
+	if strings.Contains(m.View(), "The Monster") {
+		t.Fatalf("navigator read the file itself:\n%s", m.View())
+	}
+	m.SetChapterTitle(path, project.ReadChapterTitle(path)) // what the app does after a save
 	if !strings.Contains(m.View(), "1  The Monster in the Machine") {
 		t.Fatalf("edited title not picked up:\n%s", m.View())
 	}

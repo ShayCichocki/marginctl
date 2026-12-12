@@ -5,6 +5,7 @@ type snapshot struct {
 	lines     []string
 	cursorRow int
 	cursorCol int
+	cost      int // bytes charged to its stack's budget; see snapshotCost
 }
 
 // maxHistory caps the undo/redo stacks so a long editing session can't grow
@@ -22,33 +23,62 @@ func (m Model) currentSnapshot() snapshot {
 	}
 }
 
-// pushUndo records the current buffer state so the next mutation can be undone,
-// and discards any redo history (a new edit forks the timeline). Call this
-// immediately before a mutating op; during an insert session only the entry
-// into insert mode pushes, so one undo reverts the whole session.
-func (m *Model) pushUndo() {
-	m.pushUndoSnapshot(m.currentSnapshot())
+// pushUndoState records s, the buffer as it was before a change, so the change
+// can be undone, and discards any redo history (a new edit forks the
+// timeline). Edits reach it through beginEdit(undoPush), at their first real
+// change.
+func (m *Model) pushUndoState(s snapshot) {
+	m.pushUndoSnapshot(s)
 	m.clearRedo()
 }
 
-func snapshotBytes(s snapshot) int {
-	n := 16
-	for _, line := range s.lines {
-		n += len(line) + 16
+// snapshotCost estimates the memory lines adds to a history stack on top of
+// base, the snapshot beneath it (nil for the bottom one). A snapshot copies the
+// line slice, one string header per line, but shares the strings themselves
+// with the buffer and its neighbours, so only the lines that differ from base
+// are charged in full: an edit to one paragraph of a long chapter costs that
+// paragraph, not the chapter. The unchanged lines are found as the common
+// prefix and suffix, the same way realignRowCache matches rows.
+func snapshotCost(lines, base []string) int {
+	n := 16 + 16*len(lines)
+	p := 0
+	for p < len(lines) && p < len(base) && lines[p] == base[p] {
+		p++
+	}
+	k := 0
+	for k < len(lines)-p && k < len(base)-p && lines[len(lines)-1-k] == base[len(base)-1-k] {
+		k++
+	}
+	for _, line := range lines[p : len(lines)-k] {
+		n += len(line)
 	}
 	return n
 }
 
+// pushBounded pushes s and evicts the oldest entries until the stack is within
+// maxHistory entries and maxHistoryBytes. The new bottom entry is recharged
+// for all of its text, since what it shared with the evicted one is now its
+// alone.
 func pushBounded(stack []snapshot, used *int, s snapshot) []snapshot {
-	sz := snapshotBytes(s)
-	if sz > maxHistoryBytes {
+	if snapshotCost(s.lines, nil) > maxHistoryBytes {
 		return stack
 	}
+	var base []string
+	if len(stack) > 0 {
+		base = stack[len(stack)-1].lines
+	}
+	s.cost = snapshotCost(s.lines, base)
 	stack = append(stack, s)
-	*used += sz
+	*used += s.cost
 	for len(stack) > maxHistory || *used > maxHistoryBytes {
-		*used -= snapshotBytes(stack[0])
+		*used -= stack[0].cost
 		stack = stack[1:]
+		if len(stack) == 0 {
+			break // unreachable: s alone fits, checked above
+		}
+		full := snapshotCost(stack[0].lines, nil)
+		*used += full - stack[0].cost
+		stack[0].cost = full
 	}
 	return stack
 }
@@ -84,7 +114,9 @@ func (m *Model) commitInsertUndo() {
 
 // restore replaces the buffer with s and clamps the cursor into it.
 func (m *Model) restore(s snapshot) {
+	m.beginEdit(undoNone) // the caller has already moved the history stacks
 	m.replaceLines(s.lines)
+	m.endEdit()
 	m.cursorRow = s.cursorRow
 	if m.cursorRow < 0 {
 		m.cursorRow = 0
@@ -116,7 +148,7 @@ func (m *Model) undo() {
 	}
 	m.pushRedoSnapshot(m.currentSnapshot())
 	last := m.undoStack[len(m.undoStack)-1]
-	m.undoBytes -= snapshotBytes(last)
+	m.undoBytes -= last.cost
 	m.undoStack = m.undoStack[:len(m.undoStack)-1]
 	m.restore(last)
 }
@@ -128,7 +160,7 @@ func (m *Model) redo() {
 	}
 	m.pushUndoSnapshot(m.currentSnapshot())
 	last := m.redoStack[len(m.redoStack)-1]
-	m.redoBytes -= snapshotBytes(last)
+	m.redoBytes -= last.cost
 	m.redoStack = m.redoStack[:len(m.redoStack)-1]
 	m.restore(last)
 }

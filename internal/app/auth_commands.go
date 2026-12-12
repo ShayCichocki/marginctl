@@ -35,10 +35,7 @@ func (m *Model) showAuthStatus(arg string) tea.Cmd {
 		return nil
 	}
 	m.results.Show(command.Result{Type: command.ResultText, Content: m.authStatusText()})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return nil
 }
 

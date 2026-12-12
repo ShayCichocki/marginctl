@@ -34,7 +34,7 @@ func (m *Model) saveNotes() {
 	}
 	notes := m.editor.Notes()
 	if len(notes) == 0 {
-		_ = os.Remove(path)
+		m.removeObsolete(path, "its old notes will come back when the file is reopened (:notifications)")
 		return
 	}
 	data, err := json.MarshalIndent(notes, "", "  ")
@@ -159,10 +159,7 @@ func (m *Model) listNotesCommand(filters ...string) tea.Cmd {
 		targets = append(targets, command.SearchTarget{Path: m.project.CurrentFile, Line: n.Row + 1})
 	}
 	m.results.Show(command.Result{Type: command.ResultList, Items: items, SearchTargets: targets})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 	return nil
 }
 

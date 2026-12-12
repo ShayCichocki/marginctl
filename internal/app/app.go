@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"time"
@@ -9,17 +8,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ShayCichocki/marginctl/internal/config"
-	"github.com/ShayCichocki/marginctl/internal/editor"
-	"github.com/ShayCichocki/marginctl/internal/fsutil"
 	"github.com/ShayCichocki/marginctl/internal/headerbar"
 	"github.com/ShayCichocki/marginctl/internal/llm"
 	"github.com/ShayCichocki/marginctl/internal/notification"
 	"github.com/ShayCichocki/marginctl/internal/outline"
-	"github.com/ShayCichocki/marginctl/internal/project"
-	"github.com/ShayCichocki/marginctl/internal/projectnav"
-	"github.com/ShayCichocki/marginctl/internal/results"
-	"github.com/ShayCichocki/marginctl/internal/state"
-	"github.com/ShayCichocki/marginctl/internal/statenav"
 	"github.com/ShayCichocki/marginctl/internal/statusbar"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
@@ -32,33 +24,20 @@ const (
 	FocusResults
 )
 
-type LeftPaneMode int
-
-const (
-	PaneModeOutline LeftPaneMode = iota
-	PaneModeProject
-	PaneModeState
-)
-
+// Model is the root model. Everything that belongs to the open project lives
+// in the embedded workspace, which OpenPath replaces as a whole; the rest is
+// app-scoped and survives a project switch (TestModelFieldsAreClassified).
 type Model struct {
-	editor      editor.Model
-	outline     outline.Model
-	projectnav  projectnav.Model
-	statenav    statenav.Model
+	workspace
+
 	headerbar   headerbar.Model
 	statusbar   statusbar.Model
-	project     *project.Project
-	state       *state.Manager
 	config      config.Config
 	llmClient   *llm.Client
 	persistence persistenceCoordinator
 	styles      theme.Styles
 
-	// Results pane
-	results results.Model
-
 	focus                  Focus
-	leftPaneMode           LeftPaneMode
 	width                  int
 	height                 int
 	layout                 Layout
@@ -69,7 +48,9 @@ type Model struct {
 	// bufferGen changes on every buffer load or mutation. An LLM diff carries
 	// the gen it was produced against; if the gen has moved on by the time the
 	// diff comes back (or is accepted), the diff is stale and dropped so it can
-	// never splice into the wrong lines/file.
+	// never splice into the wrong lines/file. Like the other generations and
+	// nextActionID it keeps counting across projects, so a late message from the
+	// previous project can never match.
 	bufferGen int
 	// bufferLoadGen is the bufferGen value at the last file load. Results of
 	// requests dispatched before it are discarded even when they do not splice.
@@ -78,75 +59,24 @@ type Model struct {
 	projectGen    uint64
 	fsGen         uint64
 
-	// loadedFingerprint is the on-disk identity and content state of CurrentFile
-	// when it was last loaded or saved. Plain saves must still match it.
-	loadedFingerprint fsutil.Fingerprint
-
-	// Crash-recovery state is identity-bound so an offer can never be applied to
-	// a subsequently opened buffer. unnamedBufferID is stable across restarts.
-	lastSwapContent string
-	lastSwapWritten bool
-	recovery        recoveryState
+	// unnamedBufferID identifies the unnamed buffer's swap across restarts.
 	unnamedBufferID string
 
-	pendingAction *PendingAction
-	nextActionID  uint64
-
-	// llmReq is the state of the one in-flight (or last) LLM request.
-	llmReq llmRequest
-
-	// pendingResultsFocus / pendingPaneFocus record that a pane holds content the
-	// user should act on but the terminal was too narrow to render it, so focus was
-	// kept off it (see reconcileFocus). When the pane fits again, focus returns to
-	// it — so a diff/confirmation is never accepted sight-unseen, and never stranded.
-	pendingResultsFocus bool
-	pendingPaneFocus    bool
-
-	// proposalReviewN is the 1-based proposal shown by :proposal-review (0 when
-	// none). It only counts while the pane still shows that review (see
-	// reviewingProposal), so a replaced pane can never resurrect the list.
-	proposalReviewN int
+	nextActionID uint64
 
 	// Interactive OAuth/device auth connection (:connect openai). The state
 	// machine mirrors setup while long-running auth work runs through tea.Cmds.
-	connect          connectState
-	connectAttemptID int
-	connectCancel    context.CancelFunc
-	connectDeps      connectDeps
+	connect     connectState
+	connectDeps connectDeps
 
-	err error
-
-	// Error surfaces (three, with different lifetimes):
-	//   - err: a hard failure; the only one promoted (on the next key) to a
-	//     persistent notification and shown until acknowledged.
-	//   - notice/noticeIsErr: a transient bottom-line message (hints, blocked
-	//     actions, soft errors), rendered until the next keystroke. Always set
-	//     through setNotice/setErrorNotice/clearNotice so the pair stays in
-	//     sync; transient notices are never promoted, even error-styled ones.
-	//     A notice set while a prompt row is showing (other than by that
-	//     prompt's own key handling) moves to deferredNotices.
-	//   - notifications: the persistent, typed notification queue.
-	notice        string
-	noticeIsErr   bool
+	// bottomBar owns the bottom row's messages (err, notice, deferred notices)
+	// and the prompt frame cache; its fields are promoted (m.notice, m.err).
+	bottomBar
+	// notifications is the persistent, typed notification queue.
 	notifications notification.Model
 	// prompt is the bottom-line prompt: the open prompt's kind, its text (owned
 	// by prompt.input alone), and the context its handler needs.
 	prompt bottomPrompt
-	// promptMainView is the pane frame reused while a prompt is open.
-	// promptMainValid is true only while nothing but prompt editing has been
-	// handled since View stored it; Update clears it for every other message.
-	promptMainView  string
-	promptMainValid bool
-	// promptEditOnly is set by prompt-buffer edits during the current Update.
-	promptEditOnly bool
-
-	// deferredNotices holds transient notices that arrived while a prompt row
-	// owned the bottom row. noticeSeq counts notices set; keyToPrompt marks the
-	// current message as a key routed to a prompt handler, whose own feedback
-	// is drawn beside the prompt instead of being deferred.
-	deferredNotices []noticeLine
-	noticeSeq       uint64
-	keyToPrompt     bool
 }
 
 type outlineDebounceMsg struct{ generation uint64 }
@@ -184,27 +114,21 @@ func New() Model {
 	}
 
 	m := Model{
-		editor:          editor.NewWithStyles(styles),
-		outline:         outline.New(),
-		projectnav:      projectnav.New(),
-		statenav:        statenav.New(),
-		headerbar:       headerbar.New(),
-		statusbar:       statusbar.New(),
-		project:         project.New(),
-		results:         results.New(),
+		workspace:       newWorkspace(styles),
+		headerbar:       headerbar.NewWithStyles(styles),
+		statusbar:       statusbar.NewWithStyles(styles),
 		config:          cfg,
 		llmClient:       llmClient,
 		styles:          styles,
 		connectDeps:     defaultConnectDeps(),
 		unnamedBufferID: loadUnnamedBufferID(),
-		focus:           FocusEditor,
-		leftPaneMode:    PaneModeOutline,
 		leftPaneVisible: true,
 		navWidth:        24,
 		resultsWidth:    60,
-		notice:          notice,
-		noticeIsErr:     noticeIsErr,
+		bottomBar:       bottomBar{notice: notice, noticeIsErr: noticeIsErr},
 	}
+	// focus starts at its zero value, FocusEditor, matching the panes: a new
+	// editor is focused and every other pane starts blurred.
 	m.recovery = detectRecovery("", m.unnamedBufferID)
 	if m.recovery.present {
 		// An informational prompt, not a failure: keep it out of the red error

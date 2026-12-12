@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,21 +14,32 @@ import (
 	"time"
 
 	"github.com/ShayCichocki/marginctl/internal/config"
+	"github.com/ShayCichocki/marginctl/internal/testenv"
 )
 
-// TestMain zeroes the retry backoff so retry-exercising tests don't sleep.
+// The shipped defaults (config.Providers), pinned here so a change is deliberate
+// and the README table is updated with it.
+const (
+	anthropicModel       = "claude-sonnet-5"
+	openAIModel          = "gpt-5.6-sol"
+	vercelModel          = "openai/gpt-5.6-sol"
+	chatGPTCodexEndpoint = "https://chatgpt.com/backend-api/codex/responses"
+	// testJWT is shaped like an OAuth access token, for redaction tests.
+	testJWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlLXNlY3JldA"
+)
+
+// TestMain zeroes the default retry backoff, before any test or client exists,
+// so retry-exercising tests don't sleep. A test that needs a real backoff sets
+// its own client's retryBaseDelay.
 func TestMain(m *testing.M) {
-	retryBaseDelay = 0
-	// Keep user-level directories (config, auth store) off the real home.
-	dir, err := os.MkdirTemp("", "marginctl-test-home-")
+	defaultRetryBaseDelay = 0
+	cleanup, err := testenv.Isolate()
 	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA"} {
-		_ = os.Setenv(k, dir)
-	}
 	code := m.Run()
-	_ = os.RemoveAll(dir)
+	cleanup()
 	os.Exit(code)
 }
 
@@ -543,11 +555,12 @@ func TestDefaultModelsHavePricingAndTokenRouting(t *testing.T) {
 		config.ProviderVercel:    vercelModel,
 		"":                       anthropicModel,
 	} {
-		if got := defaultModel(provider); got != wm {
-			t.Errorf("defaultModel(%q) = %q, want %q", provider, got, wm)
+		c := NewClient(config.LLMConfig{Provider: provider})
+		if got := c.Model(); got != wm {
+			t.Errorf("default model for %q = %q, want %q", provider, got, wm)
 		}
-		if defaultEndpoint(provider) == "" {
-			t.Errorf("defaultEndpoint(%q) empty", provider)
+		if c.endpoint == "" {
+			t.Errorf("default endpoint for %q empty", provider)
 		}
 	}
 	// Prefix heuristic edges beyond the existing table.

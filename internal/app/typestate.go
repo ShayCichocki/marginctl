@@ -19,9 +19,6 @@ const (
 
 func (m *Model) setPrompt(kind promptKind) {
 	m.prompt.kind = kind
-	if kind != promptCommand {
-		m.prompt.fromResults = false
-	}
 }
 
 // activePrompt reports which prompt owns keyboard input. It is a pure getter.

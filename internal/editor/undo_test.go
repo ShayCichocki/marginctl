@@ -172,3 +172,73 @@ func TestUndoHistoryHasByteBudget(t *testing.T) {
 		t.Fatalf("undo history uses %d bytes, budget %d", m.undoBytes, maxHistoryBytes)
 	}
 }
+
+// historyBytesConsistent checks the byte accounting against a fresh
+// computation: each entry is charged against the one beneath it, the bottom
+// one for all of its text, and the total matches.
+func historyBytesConsistent(t *testing.T, stack []snapshot, used int) {
+	t.Helper()
+	sum := 0
+	for i, s := range stack {
+		var base []string
+		if i > 0 {
+			base = stack[i-1].lines
+		}
+		if want := snapshotCost(s.lines, base); s.cost != want {
+			t.Fatalf("entry %d charged %d bytes, want %d", i, s.cost, want)
+		}
+		sum += s.cost
+	}
+	if sum != used || used > maxHistoryBytes {
+		t.Fatalf("history charged %d bytes, entries sum to %d, budget %d", used, sum, maxHistoryBytes)
+	}
+}
+
+// TestUndoDepthOnALargeChapter: undo snapshots share the text of unchanged
+// lines, so small edits to a 500 KB chapter must not exhaust the byte budget
+// after a few dozen steps (the budget used to charge every snapshot for the
+// whole chapter, which kept about 30).
+func TestUndoDepthOnALargeChapter(t *testing.T) {
+	const rows, edits = 2000, 300
+	lines := make([]string, rows)
+	for i := range lines {
+		lines[i] = strings.Repeat("word ", 50) // 250 bytes; about 500 KB in all
+	}
+	orig := strings.Join(lines, "\n")
+	m := New()
+	m.SetContent(orig)
+	for i := 0; i < edits; i++ {
+		m.GoToLine(i * 7 % rows)
+		m = press(m, "x")
+	}
+	historyBytesConsistent(t, m.undoStack, m.undoBytes)
+	for i := 0; i < edits; i++ {
+		m = press(m, "u")
+	}
+	if m.Content() != orig {
+		t.Fatalf("%d undos did not restore the chapter: the stack kept fewer entries", edits)
+	}
+	historyBytesConsistent(t, m.redoStack, m.redoBytes)
+}
+
+// TestUndoHistoryAccountingSurvivesEviction drives the undo stack past
+// maxHistory so the oldest entries are evicted, and checks the accounting
+// after pushes, undos and redos.
+func TestUndoHistoryAccountingSurvivesEviction(t *testing.T) {
+	m := New()
+	m.SetContent(strings.Repeat("abcdefghijklmnopqrstuvwxyz\n", 40))
+	for i := 0; i < maxHistory+60; i++ {
+		m.GoToLine(i % 40)
+		m = press(m, "x")
+	}
+	if len(m.undoStack) != maxHistory {
+		t.Fatalf("undo stack holds %d entries, want %d", len(m.undoStack), maxHistory)
+	}
+	historyBytesConsistent(t, m.undoStack, m.undoBytes)
+	m = press(m, "1", "0", "u")
+	historyBytesConsistent(t, m.undoStack, m.undoBytes)
+	historyBytesConsistent(t, m.redoStack, m.redoBytes)
+	m = feed(m, key("4"), tea.KeyMsg{Type: tea.KeyCtrlR})
+	historyBytesConsistent(t, m.undoStack, m.undoBytes)
+	historyBytesConsistent(t, m.redoStack, m.redoBytes)
+}

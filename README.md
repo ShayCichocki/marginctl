@@ -178,7 +178,7 @@ until you resize it; `Ctrl+Q` quits from that screen.
 | Command | Action |
 |---|---|
 | `:ShowChapters` | Show the chapter list |
-| `:ShowOutline` | Show the headings in the current chapter |
+| `:ShowOutline` | Show the headings in the current chapter (`#` headings and setext `===` / `---` underlined headings; list items and block quotes are never heading text) |
 | `:ShowState` | Show the story state |
 | `:ToggleNav` or `:panes` | Hide or restore the left pane |
 | `:DistractionFree` | Toggle a full-screen editor |
@@ -416,15 +416,18 @@ timeout_seconds = 60
 `model`, `endpoint`, and `timeout_seconds` are optional. `endpoint` is the full request URL, not
 a base URL; marginctl sends every request, including your API key, to it verbatim. The one
 exception is the `chatgpt` provider, which accepts only `https://chatgpt.com` or a loopback
-address (see below). Selection commands, `:VoiceGuide`, and `:ExtractState` get their answer
-in one piece and must finish within `timeout_seconds` (default 60). Streamed reports
-(`:Continuity` and `:Summarize`) instead stop when the provider sends nothing for
+address (see below). An unknown `provider` name is a configuration error, and nothing is sent.
+With `anthropic`, `openai`, and `vercel`, selection commands, `:VoiceGuide`, and `:ExtractState`
+get their answer in one piece and must finish within `timeout_seconds` (default 60). Streamed
+reports (`:Continuity` and `:Summarize`) instead stop when the provider sends nothing for
 `timeout_seconds`, either before the report starts or between parts of it, so a long report that
-keeps arriving is not cut off; a single report can run for at most ten minutes. Non-streaming
-requests retry rate-limit and server errors (429, 500, 502, 503, and 529) up to two times
+keeps arriving is not cut off; a single report can run for at most ten minutes. The `chatgpt`
+provider streams every request, so its selection commands, `:VoiceGuide`, and `:ExtractState`
+follow the same idle timeout and ten-minute limit. Non-streaming requests to the other
+providers retry rate-limit and server errors (429, 500, 502, 503, and 529) up to two times
 within that timeout. Streamed reports are not retried after rate-limit, server, or connection
-failures. ChatGPT requests retry once after refreshing
-credentials when the server returns HTTP 401.
+failures. ChatGPT requests retry once after refreshing credentials when the server returns
+HTTP 401.
 
 When `:setup` or `:connect` updates an existing file, it changes only the `[llm]` keys and keeps
 your comments and other settings. If the file's layout can't be updated safely, marginctl
@@ -478,7 +481,9 @@ endpoint would receive your sign-in.
 
 ### Theme
 
-Choose the `dark` (default) or `light` preset, and optionally override individual colors:
+Choose the `dark` (default) or `light` preset, and optionally override individual colors. The
+preset and the colors apply to every pane, including the header, status bar, navigators, and
+results pane:
 
 ```toml
 [theme]

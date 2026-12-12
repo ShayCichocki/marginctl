@@ -12,7 +12,7 @@ func TestLLMVerbWhileRequestLoadingIsRefused(t *testing.T) {
 	isolateAppEnv(t)
 	m := sizedModel(t)
 	_ = m.startLLM(llmDef(t, "llm.continuity"), noopLLM)
-	if !m.llmReq.loading {
+	if !m.llmReq.busy() {
 		t.Fatal("first request did not start")
 	}
 	firstID := m.llmReq.id
@@ -22,8 +22,8 @@ func TestLLMVerbWhileRequestLoadingIsRefused(t *testing.T) {
 	if got := lastRow(m.View()); !strings.Contains(got, "LLM request already in progress") {
 		t.Fatalf("status row = %q, want the in-progress refusal", got)
 	}
-	if !m.llmReq.loading || m.llmReq.id != firstID {
-		t.Fatalf("a second request replaced the first: loading=%v id=%d, want id %d", m.llmReq.loading, m.llmReq.id, firstID)
+	if !m.llmReq.busy() || m.llmReq.id != firstID {
+		t.Fatalf("a second request replaced the first: loading=%v id=%d, want id %d", m.llmReq.busy(), m.llmReq.id, firstID)
 	}
 }
 
@@ -37,7 +37,7 @@ func TestLLMVerbWhileProposalAwaitsDecisionIsRefused(t *testing.T) {
 	if !m.results.HasPendingProposal() || m.pendingAction == nil {
 		t.Fatalf("diff did not arrive; notice=%q", m.notice)
 	}
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		t.Fatal("request still loading after its result arrived")
 	}
 	reqID := m.llmReq.id
@@ -51,8 +51,8 @@ func TestLLMVerbWhileProposalAwaitsDecisionIsRefused(t *testing.T) {
 	if got := lastRow(m.View()); !strings.Contains(got, "Decide the pending proposal first (y/n)") {
 		t.Fatalf("status row = %q, want the pending-proposal refusal", got)
 	}
-	if m.llmReq.loading || m.llmReq.id != reqID {
-		t.Fatalf("a request started over an undecided proposal: loading=%v id=%d, want id %d", m.llmReq.loading, m.llmReq.id, reqID)
+	if m.llmReq.busy() || m.llmReq.id != reqID {
+		t.Fatalf("a request started over an undecided proposal: loading=%v id=%d, want id %d", m.llmReq.busy(), m.llmReq.id, reqID)
 	}
 	if !m.results.HasPendingProposal() || m.pendingAction == nil || m.pendingAction.ID != actionID {
 		t.Fatal("the undecided proposal was replaced")

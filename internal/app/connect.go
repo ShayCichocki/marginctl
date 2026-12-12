@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -33,19 +32,18 @@ func (m *Model) startConnect(arg string) tea.Cmd {
 	m.cancelConnect()
 	m.prompt.input.Reset()
 	if err := m.chatGPTEndpointProblem(); err != nil {
-		m.connect = connectState{}
 		m.setErrorNotice("Cannot connect: " + err.Error())
 		m.updateStatusBar()
 		return nil
 	}
-	m.connect = connectState{step: connectStepProvider}
+	m.connect.step = connectStepProvider
 	fields := strings.Fields(strings.ToLower(strings.TrimSpace(arg)))
 	if len(fields) == 0 {
 		return nil
 	}
 	provider, ok := parseConnectProvider(fields[0])
 	if !ok {
-		m.connect = connectState{}
+		m.connect.finished()
 		m.setErrorNotice("Connect provider must be openai")
 		return nil
 	}
@@ -102,11 +100,7 @@ func (m *Model) submitConnectInput() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) beginConnectMethod(method string) tea.Cmd {
-	m.connect.method = method
-	m.connectAttemptID++
-	attemptID := m.connectAttemptID
-	ctx, cancel := context.WithCancel(context.Background())
-	m.connectCancel = cancel
+	ctx, attemptID := m.connect.begin(method)
 	switch method {
 	case connectMethodBrowser:
 		return m.startBrowserConnectCmd(ctx, attemptID)
@@ -119,8 +113,10 @@ func (m *Model) beginConnectMethod(method string) tea.Cmd {
 }
 
 func (m *Model) handleConnectBrowserReady(msg connectBrowserReadyMsg) (tea.Model, tea.Cmd) {
-	if msg.attemptID != m.connectAttemptID || !m.connect.active() {
-		closeListener(msg.listener)
+	if !m.connect.current(msg.attemptID) || !m.connect.active() {
+		if msg.flow != nil {
+			msg.flow.Close()
+		}
 		return m, nil
 	}
 	if msg.err != nil {
@@ -134,7 +130,7 @@ func (m *Model) handleConnectBrowserReady(msg connectBrowserReadyMsg) (tea.Model
 }
 
 func (m *Model) handleConnectDeviceReady(msg connectDeviceReadyMsg) (tea.Model, tea.Cmd) {
-	if msg.attemptID != m.connectAttemptID || !m.connect.active() {
+	if !m.connect.current(msg.attemptID) || !m.connect.active() {
 		return m, nil
 	}
 	if msg.err != nil {
@@ -149,11 +145,10 @@ func (m *Model) handleConnectDeviceReady(msg connectDeviceReadyMsg) (tea.Model, 
 }
 
 func (m *Model) handleConnectResult(msg connectResultMsg) (tea.Model, tea.Cmd) {
-	if msg.attemptID != m.connectAttemptID {
+	if !m.connect.current(msg.attemptID) {
 		return m, nil
 	}
-	m.connectCancel = nil
-	m.connect = connectState{}
+	m.connect.finished()
 	if msg.err != nil {
 		m.setErrorNotice(auth.RedactSecrets(msg.err.Error()))
 		m.updateStatusBar()
@@ -189,12 +184,7 @@ func (m *Model) finishConnectError(err error) {
 }
 
 func (m *Model) cancelConnect() {
-	if m.connectCancel != nil {
-		m.connectCancel()
-		m.connectCancel = nil
-	}
-	m.connect = connectState{}
-	m.connectAttemptID++
+	m.connect.cancel()
 }
 
 func (m *Model) connectPromptLine() string {

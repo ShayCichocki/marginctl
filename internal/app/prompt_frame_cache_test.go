@@ -21,7 +21,7 @@ func TestPromptFrameShowsStreamErrorWhilePromptOpen(t *testing.T) {
 	_ = m.View()
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	_ = m.View()
-	m = update(m, streamEndMsg{operation: op, err: errors.New("EXPLODED")})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: errors.New("EXPLODED")})
 	v := m.View()
 	if m.activePrompt() != promptCommand {
 		t.Fatalf("prompt closed unexpectedly")
@@ -62,21 +62,21 @@ func TestPromptTypingReusesFrame(t *testing.T) {
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	m = update(m, keyRunes(":"))
-	_ = m.View()
 	if !m.promptMainValid {
-		t.Fatalf("View did not store the prompt frame")
+		t.Fatalf("opening the prompt did not store the prompt frame")
 	}
+	renders := m.promptFrameRenders
 	m = update(m, keyRunes("a"))
-	if !m.promptMainValid {
+	if !m.promptMainValid || m.promptFrameRenders != renders {
 		t.Fatalf("typing into the prompt must keep the cached frame")
 	}
 	m = update(m, tea.KeyMsg{Type: tea.KeyTab})
-	if !m.promptMainValid {
+	if !m.promptMainValid || m.promptFrameRenders != renders {
 		t.Fatalf("Tab completion must keep the cached frame")
 	}
 	m = update(m, autosaveTickMsg{})
-	if m.promptMainValid {
-		t.Fatalf("any other message must invalidate the cached frame")
+	if m.promptFrameRenders != renders+1 {
+		t.Fatalf("any other message must render the cached frame again")
 	}
 }
 

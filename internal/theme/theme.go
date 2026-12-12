@@ -3,8 +3,8 @@ package theme
 import "github.com/charmbracelet/lipgloss"
 
 // Palette is the full set of colors the UI is built from. Values are hex strings
-// so they can come straight from a [theme] config block. Apply turns a Palette
-// into the concrete color/style vars the rest of the app uses.
+// so they can come straight from a [theme] config block. NewStyles turns a
+// Palette into the concrete Styles each model owns.
 type Palette struct {
 	Primary   string
 	Secondary string
@@ -102,6 +102,7 @@ type Styles struct {
 	FileNavCategory, FileNavCategorySelected, Focused, Unfocused            lipgloss.Style
 	EditorH1, EditorH2, EditorH3, EditorTextStyle                           lipgloss.Style
 	EditorLineNumber, EditorCursorLine, EditorSelection                     lipgloss.Style
+	NavTitle, NavEmpty                                                      lipgloss.Style
 }
 
 func NewStyles(p Palette) Styles {
@@ -135,83 +136,7 @@ func NewStyles(p Palette) Styles {
 	s.EditorLineNumber = lipgloss.NewStyle().Foreground(s.Muted)
 	s.EditorCursorLine = lipgloss.NewStyle().Background(s.BgPanel)
 	s.EditorSelection = lipgloss.NewStyle().Background(s.Border).Foreground(s.Text)
+	s.NavTitle = lipgloss.NewStyle().Foreground(s.TextDim).Background(s.BgPanel).Bold(true)
+	s.NavEmpty = lipgloss.NewStyle().Foreground(s.TextDim)
 	return s
-}
-
-var defaults = NewStyles(Default())
-
-// Deprecated package values are immutable defaults retained for utility-only
-// callers. Application models use their owned Styles and never mutate these.
-var (
-	Primary   lipgloss.Color
-	Secondary lipgloss.Color
-	Accent    lipgloss.Color
-	Muted     lipgloss.Color
-	Text      lipgloss.Color
-	TextDim   lipgloss.Color
-	Border    lipgloss.Color
-	BgDark    lipgloss.Color
-	BgPanel   lipgloss.Color
-	OnPrimary lipgloss.Color
-	OnAccent  lipgloss.Color
-	Amber     lipgloss.Color
-	ErrorFg   lipgloss.Color
-	CursorFg  lipgloss.Color
-	DiffAdded lipgloss.Color
-	DiffRemov lipgloss.Color
-)
-
-// Styles, rebuilt by Apply from the colors above.
-var (
-	StatusBar               lipgloss.Style
-	StatusBarMode           lipgloss.Style
-	StatusBarFile           lipgloss.Style
-	StatusBarDirty          lipgloss.Style
-	StatusBarError          lipgloss.Style
-	EditorNormal            lipgloss.Style
-	EditorCursor            lipgloss.Style
-	FileNavPane             lipgloss.Style
-	FileNavSelected         lipgloss.Style
-	FileNavItem             lipgloss.Style
-	FileNavDir              lipgloss.Style
-	FileNavCategory         lipgloss.Style
-	FileNavCategorySelected lipgloss.Style
-	Focused                 lipgloss.Style
-	Unfocused               lipgloss.Style
-
-	// Editor markdown/cursor styles (previously hardcoded in the editor package).
-	EditorH1         lipgloss.Style
-	EditorH2         lipgloss.Style
-	EditorH3         lipgloss.Style
-	EditorTextStyle  lipgloss.Style
-	EditorLineNumber lipgloss.Style
-	EditorCursorLine lipgloss.Style
-	EditorSelection  lipgloss.Style
-)
-
-func init() { applyCompatibility(defaults) }
-
-// Apply rebuilds every color and style var from p. Call at startup (and whenever
-// the configured theme changes). Consumers that captured a style value before an
-// Apply keep the old look, so panes that build styles lazily (or read the vars at
-// render time) reflect the change.
-func Apply(p Palette) {
-	applyCompatibility(NewStyles(p))
-}
-
-func applyCompatibility(s Styles) {
-	Primary = s.Primary
-	Secondary = s.Secondary
-	Accent, Muted, Text, TextDim, Border = s.Accent, s.Muted, s.Text, s.TextDim, s.Border
-	BgDark, BgPanel, OnPrimary, OnAccent = s.BgDark, s.BgPanel, s.OnPrimary, s.OnAccent
-	Amber, ErrorFg, CursorFg = s.Amber, s.ErrorFg, s.CursorFg
-	DiffAdded, DiffRemov = s.DiffAdded, s.DiffRemov
-	StatusBar, StatusBarMode, StatusBarFile = s.StatusBar, s.StatusBarMode, s.StatusBarFile
-	StatusBarDirty, StatusBarError = s.StatusBarDirty, s.StatusBarError
-	EditorNormal, EditorCursor = s.EditorNormal, s.EditorCursor
-	FileNavPane, FileNavSelected, FileNavItem, FileNavDir = s.FileNavPane, s.FileNavSelected, s.FileNavItem, s.FileNavDir
-	FileNavCategory, FileNavCategorySelected = s.FileNavCategory, s.FileNavCategorySelected
-	Focused, Unfocused = s.Focused, s.Unfocused
-	EditorH1, EditorH2, EditorH3, EditorTextStyle = s.EditorH1, s.EditorH2, s.EditorH3, s.EditorTextStyle
-	EditorLineNumber, EditorCursorLine, EditorSelection = s.EditorLineNumber, s.EditorCursorLine, s.EditorSelection
 }

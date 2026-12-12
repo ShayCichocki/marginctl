@@ -40,21 +40,23 @@ func deleteClusterAt(s string, col int) string {
 	return s[:off] + s[off+graphemeLen(s[off:]):]
 }
 
-// setRegister stores yanked/deleted text in the unnamed register and mirrors it
-// to the OS clipboard (best effort). linewise marks a whole-line yank.
+// setRegister stores yanked/deleted text in the unnamed register and queues a
+// best-effort mirror to the OS clipboard, which Update returns as a command.
+// linewise marks a whole-line yank.
 func (m *Model) setRegister(text string, linewise bool) {
 	m.register = text
 	m.registerLine = linewise
 	m.clipMirror = text
-	osClipboardWrite(text)
+	m.clipQueued = true
 }
 
 // effectiveRegister returns the text to paste and whether it is linewise.
 // If the OS clipboard holds something we did not put there (an external copy),
 // that text wins as a charwise paste; otherwise the unnamed register is used so
-// linewise yy/dd behavior is preserved.
+// linewise yy/dd behavior is preserved. See externalClipboard for when the
+// clipboard can only hold older text.
 func (m Model) effectiveRegister() (string, bool) {
-	if s, ok := osClipboardRead(); ok && s != "" && s != m.clipMirror {
+	if s, ok := m.externalClipboard(); ok {
 		return sanitizeClipboard(s), false
 	}
 	return m.register, m.registerLine
@@ -77,19 +79,44 @@ func sanitizeClipboard(s string) string {
 	return b.String()
 }
 
-// paste inserts the register at the cursor. after chooses p (after) vs P
-// (before) placement.
-func (m *Model) paste(after bool) {
+// maxPasteBytes caps the text one counted paste may insert (register size
+// times count). Above it the paste is refused rather than building a
+// gigabyte-scale string.
+const maxPasteBytes = 32 << 20
+
+// PasteTooLargeMsg is returned (as a command from Update) when a counted paste
+// is refused because it would insert more than Limit bytes. The buffer is
+// unchanged.
+type PasteTooLargeMsg struct {
+	Bytes int // what the paste would have inserted
+	Limit int
+}
+
+// paste inserts the register count times at the cursor, as one undoable
+// change. after chooses p (after) vs P (before) placement. The clipboard is
+// read once, however large the count.
+func (m *Model) paste(after bool, count int) {
 	text, linewise := m.effectiveRegister()
 	if text == "" {
 		return
 	}
-	m.pushUndo()
+	count = max(count, 1)
+	if total := len(text) * count; total > maxPasteBytes {
+		m.pendingMsg = PasteTooLargeMsg{Bytes: total, Limit: maxPasteBytes}
+		return
+	}
+	m.beginEdit(undoPush)
+	defer m.endEdit()
 
 	if linewise {
 		// Register text for a linewise yank has no trailing newline; split it
-		// back into its constituent lines and splice them in whole.
-		newLines := strings.Split(text, "\n")
+		// back into its constituent lines and splice them in whole, count
+		// copies one after another.
+		one := strings.Split(text, "\n")
+		newLines := make([]string, 0, len(one)*count)
+		for i := 0; i < count; i++ {
+			newLines = append(newLines, one...)
+		}
 		at := m.cursorRow
 		if after {
 			at = m.cursorRow + 1
@@ -103,7 +130,7 @@ func (m *Model) paste(after bool) {
 		if after && graphemeCount(m.lines[m.cursorRow]) > 0 {
 			col++
 		}
-		endRow, endCol := m.insertCharwise(m.cursorRow, col, text)
+		endRow, endCol := m.insertCharwise(m.cursorRow, col, strings.Repeat(text, count))
 		// Leave the cursor on the last inserted character, vim-style.
 		m.cursorRow = endRow
 		if endCol > col {
@@ -189,9 +216,10 @@ func (m *Model) splitLineAtCursor() {
 func (m *Model) ReplaceRange(start, end Position, text string) {
 	m.ensureLines()
 
-	// Record an undo point so an applied LLM edit can be reverted like any other.
-	m.pushUndo()
-	m.insertUndoArmed = false
+	// Record an undo point so an applied LLM edit can be reverted like any
+	// other; closing the edit moves notes onto the rows their text now has.
+	m.beginEdit(undoPush)
+	defer m.endEdit()
 
 	// Clamp rows into range, keeping start <= end.
 	if start.Row < 0 {
@@ -245,9 +273,9 @@ func (m *Model) ReplaceRange(start, end Position, text string) {
 	if m.cursorCol > graphemeCount(m.lines[m.cursorRow]) {
 		m.cursorCol = graphemeCount(m.lines[m.cursorRow])
 	}
-	// spliceLines already bumped the revision and recomputed dirty state, which
-	// also covers ReplaceRange calls from outside Update (the app applying an
-	// accepted diff).
+	// spliceLines already bumped the revision and recomputed dirty state, and
+	// the edit relocates notes, which also covers ReplaceRange calls from
+	// outside Update (the app applying an accepted diff).
 	m.ensureCursorVisible()
 }
 

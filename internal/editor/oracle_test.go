@@ -178,7 +178,7 @@ func oracleBuildDisplayLines(lines []string, width int) ([]displayLine, []displa
 func TestCachedNormalEditsMatchCacheFreeTwin(t *testing.T) {
 	// Hermetic: the twins must not see each other's writes through the OS clipboard.
 	prevW, prevR := osClipboardWrite, osClipboardRead
-	osClipboardWrite = func(string) {}
+	osClipboardWrite = func(string) error { return nil }
 	osClipboardRead = func() (string, bool) { return "", false }
 	t.Cleanup(func() { osClipboardWrite, osClipboardRead = prevW, prevR })
 	ops := []string{"x", "dd", "p", "P", "J", "rz", "r\u0301", "3x", "2dd", "yy", "u", "D", "~", "dw", "%", "o", "O"}

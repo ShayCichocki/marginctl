@@ -38,7 +38,7 @@ func pendingOp(m *Model, binding command.Binding) command.Operation {
 
 func armDiff(m *Model) (command.Operation, results.DiffAcceptedMsg) {
 	op := pendingOp(m, command.BindRevision)
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultDiff, OriginalText: "# Chapter 1", ProposedText: "XX"})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultDiff, OriginalText: "# Chapter 1", ProposedText: "XX"})
 	return op, results.DiffAcceptedMsg{
 		ActionID: m.pendingAction.ID, Operation: op,
 		OriginalText: "# Chapter 1", ProposedText: "XX",
@@ -155,7 +155,7 @@ func TestPendingIdentityVoiceGuideAcceptTable(t *testing.T) {
 			op := pendingOp(&m, command.BindSource)
 			op.Target = voice
 			m.llmReq.targetFingerprint, _ = fsutil.FileFingerprint(voice)
-			m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
+			m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
 			msg := results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "NEW VOICE"}
 			c.mutate(&m, &msg, voice)
 			m = update(m, msg)
@@ -186,7 +186,7 @@ func TestPendingIdentityVoiceGuideAcceptWithoutTargetIsStale(t *testing.T) {
 	m, _, _ := pendingModel(t)
 	op := pendingOp(&m, command.BindSource)
 	op.Target = ""
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultVoiceGuide, Content: "NEW VOICE"})
 	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: m.pendingAction.ID, Operation: op, Content: "NEW VOICE"})
 	if !strings.Contains(m.notice, "Stale voice guide discarded") || m.err != nil {
 		t.Fatalf("notice = %q, err = %v", m.notice, m.err)
@@ -203,7 +203,7 @@ func armPendingProposals(t *testing.T, m *Model) (command.Operation, uint64) {
 	op := pendingOp(m, command.BindSource)
 	props := []command.StateProposal{{Category: "characters", Name: "Zed", Summary: "a stranger", Action: "create"}}
 	m.nextActionID++
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: props}
+	m.pendingAction = &PendingAction{ID: m.nextActionID, Operation: op, payload: &proposalBatch{Proposals: props}}
 	m.results.ShowAction(command.Result{Type: command.ResultConfirm, Content: "Create 1"}, m.nextActionID, op)
 	return op, m.nextActionID
 }
@@ -257,14 +257,14 @@ func TestPendingIdentityReplaceAcceptTable(t *testing.T) {
 		{"zero action id", func(_ *Model, id *uint64) { *id = 0 }, false},
 		{"superseded by newer pending action", func(m *Model, _ *uint64) { m.nextActionID++; m.pendingAction.ID = m.nextActionID }, false},
 		{"pending cleared", func(m *Model, _ *uint64) { m.clearPendingAction() }, false},
-		{"wrong pending kind", func(m *Model, _ *uint64) { m.pendingAction.Kind = pendingStateProposals }, false},
+		{"wrong pending kind", func(m *Model, _ *uint64) { m.pendingAction.payload = &proposalBatch{} }, false},
 	}
 	for _, c := range cases {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			m, ch1, _ := pendingModel(t)
 			m.executeCommand("replace Hello/Howdy")
-			if m.pendingAction == nil || m.pendingAction.Kind != pendingReplace {
+			if m.pendingAction == nil || m.pendingAction.kind() != pendingReplace {
 				t.Fatalf("replace preview not armed; notice=%q", m.notice)
 			}
 			id := m.pendingAction.ID
@@ -338,7 +338,7 @@ func TestProposalCommandBadNumberShowsUsage(t *testing.T) {
 			t.Errorf("arg %q: notice=%q", arg, m.notice)
 		}
 	}
-	if len(m.pendingAction.Proposals) != 1 {
+	if len(m.pendingAction.batch().Proposals) != 1 {
 		t.Fatal("bad number mutated proposals")
 	}
 }
@@ -352,8 +352,8 @@ func TestProposalCommandSkipEditReview(t *testing.T) {
 		t.Fatalf("edit with no content should show usage, got %q", m.notice)
 	}
 	m.executeCommand("proposal-edit 1 Zed is tall")
-	if m.pendingAction.Proposals[0].Proposed != "Zed is tall" || m.pendingAction.Proposals[0].Action != "create" {
-		t.Fatalf("edit not recorded: %+v", m.pendingAction.Proposals[0])
+	if m.pendingAction.batch().Proposals[0].Proposed != "Zed is tall" || m.pendingAction.batch().Proposals[0].Action != "create" {
+		t.Fatalf("edit not recorded: %+v", m.pendingAction.batch().Proposals[0])
 	}
 	m.executeCommand("proposal-review 1")
 	if !m.results.Visible() {

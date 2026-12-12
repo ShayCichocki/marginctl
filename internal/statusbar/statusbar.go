@@ -23,10 +23,17 @@ type Model struct {
 	PendingOperator            string
 	SearchQuery                string
 	SearchCurrent, SearchTotal int
+	styles                     theme.Styles
 }
 
+// New builds a status bar with the default dark theme.
 func New() Model {
-	return Model{}
+	return NewWithStyles(theme.NewStyles(theme.Default()))
+}
+
+// NewWithStyles builds a status bar that draws with styles.
+func NewWithStyles(styles theme.Styles) Model {
+	return Model{styles: styles}
 }
 
 func (m *Model) SetWidth(width int) {
@@ -74,13 +81,13 @@ func (m Model) View() string {
 	// layout (pushing the composed view past the terminal height).
 	// The style's padding is part of Width(), so budget the content to the
 	// inner width; the rendered mode badge also carries its own padding.
-	inner := m.width - theme.StatusBar.GetHorizontalFrameSize()
+	inner := m.width - m.styles.StatusBar.GetHorizontalFrameSize()
 	if inner < 0 {
 		inner = 0
 	}
 	centerWidth := 0
 	if centerText != "" {
-		centerWidth = lipgloss.Width(centerText) + theme.StatusBarMode.GetHorizontalFrameSize()
+		centerWidth = lipgloss.Width(centerText) + m.styles.StatusBarMode.GetHorizontalFrameSize()
 	}
 	rightWidth := lipgloss.Width(dirty + wordCountStr)
 	availForLeft := inner - centerWidth - rightWidth - 2
@@ -94,14 +101,14 @@ func (m Model) View() string {
 	}
 	filePath = theme.Truncate(filePath, availForLeft)
 
-	left := theme.StatusBarFile.Render(filePath)
+	left := m.styles.StatusBarFile.Render(filePath)
 	center := ""
 	if centerText != "" {
-		center = theme.StatusBarMode.Render(centerText)
+		center = m.styles.StatusBarMode.Render(centerText)
 	}
 	right := wordCountStr
 	if dirty != "" {
-		right = theme.StatusBarDirty.Render(dirty) + right
+		right = m.styles.StatusBarDirty.Render(dirty) + right
 	}
 
 	// Calculate spacing
@@ -133,5 +140,5 @@ func (m Model) View() string {
 
 	// MaxHeight(1) is a hard backstop: even if some field is pathologically wide,
 	// the bar can never spill onto a second row and overflow the layout.
-	return theme.StatusBar.Width(m.width).MaxHeight(1).Render(bar)
+	return m.styles.StatusBar.Width(m.width).MaxHeight(1).Render(bar)
 }

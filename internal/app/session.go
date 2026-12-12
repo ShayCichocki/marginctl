@@ -92,29 +92,3 @@ func (m *Model) restoreSession() string {
 	}
 	return entry.File
 }
-
-// leftPaneLabel/leftPaneFromLabel map the left-pane layout enum to a stable
-// string for the sessions file.
-func leftPaneLabel(mode LeftPaneMode) string {
-	switch mode {
-	case PaneModeProject:
-		return "project"
-	case PaneModeState:
-		return "state"
-	default:
-		return "outline"
-	}
-}
-
-func leftPaneFromLabel(s string) (LeftPaneMode, bool) {
-	switch s {
-	case "outline":
-		return PaneModeOutline, true
-	case "project":
-		return PaneModeProject, true
-	case "state":
-		return PaneModeState, true
-	default:
-		return PaneModeOutline, false
-	}
-}

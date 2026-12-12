@@ -60,10 +60,10 @@ func (m *Model) setResultsVisible(visible bool) {
 	if !visible {
 		m.results.Hide()
 		m.clearPendingAction()
-		m.pendingResultsFocus = false // deliberate close: don't re-grab focus later
+		m.dropPendingFocus(true, false) // deliberate close: don't re-grab focus later
 		if m.focus == FocusResults {
-			m.focus = FocusEditor
-			m.editor.Focus()
+			m.focusEditor()
+			return
 		}
 	}
 	m.updateLayout()
@@ -73,10 +73,10 @@ func (m *Model) setResultsVisible(visible bool) {
 func (m *Model) toggleLeftPane() {
 	m.leftPaneVisible = !m.leftPaneVisible
 	if !m.leftPaneVisible {
-		m.pendingPaneFocus = false
+		m.dropPendingFocus(false, true)
 		if m.focus == FocusLeftPane {
-			m.focus = FocusEditor
-			m.editor.Focus()
+			m.focusEditor()
+			return
 		}
 	}
 	m.updateLayout()
@@ -85,9 +85,9 @@ func (m *Model) toggleLeftPane() {
 func (m *Model) toggleDistractionFree() {
 	m.distractionFree = !m.distractionFree
 	if m.distractionFree {
-		m.pendingResultsFocus, m.pendingPaneFocus = false, false
-		m.focus = FocusEditor
-		m.editor.Focus()
+		m.dropPendingFocus(true, true)
+		m.focusEditor()
+		return
 	}
 	m.updateLayout()
 }
@@ -99,36 +99,20 @@ func (m *Model) showResult(result command.Result) {
 // showResultAction is showResult for a display bound to an operation, so the
 // pane takes part in the stale/invalidate paths.
 func (m *Model) showResultAction(result command.Result, id uint64, op command.Operation) {
-	m.pendingPaneFocus = false
 	m.results.ShowAction(result, id, op)
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout() // reconcileFocus bounces focus back if the pane can't fit
-	if m.focus != FocusResults {
-		m.setNotice("Result ready — widen the terminal to review it")
-	}
+	m.focusResults()
 }
 
 func (m *Model) showPane(pane command.Pane) {
-	m.pendingResultsFocus = false
 	m.leftPaneVisible, m.distractionFree = true, false
+	if int(pane) >= len(leftPanes) {
+		pane = PaneModeOutline // an unknown pane shows the outline
+	}
 	switch pane {
-	case command.PaneProject:
+	case PaneModeProject:
 		m.refreshProjectNav()
-		m.leftPaneMode = PaneModeProject
-		m.projectnav.Focus()
-	case command.PaneState:
+	case PaneModeState:
 		m.refreshStateNav()
-		m.leftPaneMode = PaneModeState
-		m.statenav.Focus()
-	default:
-		m.leftPaneMode = PaneModeOutline
-		m.outline.Focus()
 	}
-	m.focus = FocusLeftPane
-	m.editor.Blur()
-	m.updateLayout() // reconcileFocus bounces focus back if the pane can't fit
-	if m.focus != FocusLeftPane {
-		m.setNotice("Navigator needs a wider terminal")
-	}
+	m.focusLeftPane(pane)
 }

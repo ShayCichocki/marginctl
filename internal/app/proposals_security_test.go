@@ -18,7 +18,7 @@ func armProposals(t *testing.T, m *Model, props ...command.StateProposal) uint64
 	m.llmReq.id = 7
 	m.nextActionID++
 	op := command.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Binding: command.BindSource}
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: props}
+	m.pendingAction = &PendingAction{ID: m.nextActionID, Operation: op, payload: &proposalBatch{Proposals: props}}
 	return m.nextActionID
 }
 
@@ -137,7 +137,9 @@ func TestProposalsLegitimateUpdateAppendCreateStillWork(t *testing.T) {
 	if m.noticeIsErr || m.err != nil {
 		t.Fatalf("unexpected error: %v / %q", m.err, m.notice)
 	}
-	if b, _ := os.ReadFile(alice); string(b) != "# Alice\nvia target\n" {
+	// The third proposal names another category's file as its target: it is
+	// skipped, never written (the first one already updated alice by name).
+	if b, _ := os.ReadFile(alice); string(b) != "# Alice\nnew\n" {
 		t.Fatalf("alice = %q", b)
 	}
 	if b, _ := os.ReadFile(tl); string(b) != "# Timeline\n\nDay 2\n" {
@@ -146,7 +148,7 @@ func TestProposalsLegitimateUpdateAppendCreateStillWork(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "state", "characters", "bob.md")); err != nil {
 		t.Fatalf("create path broken: %v", err)
 	}
-	if !strings.Contains(m.notice, "Applied 4 state proposals (1 created, 2 updated, 1 appended)") {
+	if !strings.Contains(m.notice, "Applied 3 of 4 state proposals (1 created, 1 updated, 1 appended)") || !strings.Contains(m.notice, "1 skipped (1 target outside its category)") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 }

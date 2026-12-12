@@ -18,11 +18,11 @@ func streamingModel(t *testing.T) (Model, command.Operation) {
 	isolateAppEnv(t)
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
-	m.llmReq.loading, m.llmReq.id = true, 1
+	m.llmReq.phase, m.llmReq.id = llmWaiting, 1
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
 	for i := 0; i < 200; i++ {
-		m = update(m, streamDeltaMsg{operation: op, text: fmt.Sprintf("line %d\n", i)})
+		m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: fmt.Sprintf("line %d\n", i)})
 	}
 	if !m.results.Streaming() {
 		t.Fatal("stream should be live")
@@ -41,19 +41,19 @@ func TestStreamDeltaAfterPaneReplacedDoesNotPanicOrGarble(t *testing.T) {
 		t.Fatalf("word count not shown:\n%s", m.results.View())
 	}
 	before := m.results.View()
-	m = update(m, streamDeltaMsg{operation: op, text: "late token\n"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "late token\n"})
 	after := m.results.View()
 	if after != before || strings.Contains(after, "late token") {
 		t.Fatalf("foreign content was modified:\n%s", after)
 	}
-	if m.llmReq.loading || m.llmReq.id == 1 || m.llmReq.cancel != nil {
-		t.Fatalf("stream not cancelled: loading=%v req=%d", m.llmReq.loading, m.llmReq.id)
+	if m.llmReq.busy() || m.llmReq.id == 1 || m.llmReq.cancelFn != nil {
+		t.Fatalf("stream not cancelled: loading=%v req=%d", m.llmReq.busy(), m.llmReq.id)
 	}
 	if !strings.Contains(m.notice, "results pane was replaced") {
 		t.Fatalf("notice = %q", m.notice)
 	}
 	// Further tokens from the cancelled stream are dropped.
-	m = update(m, streamDeltaMsg{operation: op, text: "more"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "more"})
 	if m.results.View() != before {
 		t.Fatal("cancelled stream still mutates the pane")
 	}
@@ -63,11 +63,11 @@ func TestStreamEndAfterPaneReplacedDoesNotTouchPane(t *testing.T) {
 	m, op := streamingModel(t)
 	m = runColon(m, "WordCount")
 	before := m.results.View()
-	m = update(m, streamEndMsg{operation: op, text: "tail", err: llm.ErrTruncated})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op, Text: "tail", Err: llm.ErrTruncated})
 	if m.results.View() != before {
 		t.Fatalf("stream end overwrote foreign content:\n%s", m.results.View())
 	}
-	if m.llmReq.loading || m.llmReq.id == 1 {
+	if m.llmReq.busy() || m.llmReq.id == 1 {
 		t.Fatal("stream not cancelled")
 	}
 	if !strings.Contains(m.notice, "results pane was replaced") {
@@ -86,11 +86,11 @@ func TestContinuityPrefixThenDeltaKeepsPrefix(t *testing.T) {
 	isolateAppEnv(t)
 	m, _, _ := openTestModel(t)
 	m = update(m, tea.WindowSizeMsg{Width: 140, Height: 40})
-	m.llmReq.loading, m.llmReq.id = true, 1
+	m.llmReq.phase, m.llmReq.id = llmWaiting, 1
 	op := command.Operation{RequestID: 1, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen}
 	prefix := "Budget note: " + strings.Repeat("this prefix is long enough to wrap in a narrow pane ", 4) + "\nsecond prefix line\n\n"
 	m = update(m, llmcmd.StreamStartMsg{Operation: op, Prefix: prefix, Ch: make(chan llm.StreamEvent)})
-	m = update(m, streamDeltaMsg{operation: op, text: "first delta"})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "first delta"})
 	v := m.results.View()
 	for _, want := range []string{"Budget note:", "second prefix line", "first delta"} {
 		if !strings.Contains(v, want) {
@@ -107,7 +107,7 @@ func TestQOnStreamingPaneCancelsLikeEsc(t *testing.T) {
 	m.focus = FocusResults
 	m.editor.Blur()
 	m = key(m, "q")
-	if m.llmReq.loading || m.llmReq.cancel != nil {
+	if m.llmReq.busy() || m.llmReq.cancelFn != nil {
 		t.Fatal("q did not cancel the stream")
 	}
 	if m.notice != "LLM request cancelled" {

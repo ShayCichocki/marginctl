@@ -13,13 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
-)
-
-const (
-	ProviderAnthropic = "anthropic"
-	ProviderOpenAI    = "openai"
-	ProviderVercel    = "vercel"
-	ProviderChatGPT   = "chatgpt"
+	"github.com/ShayCichocki/marginctl/internal/userdirs"
 )
 
 // Config holds all configuration options
@@ -184,20 +178,17 @@ func normalizeProvider(provider string) string {
 	return strings.ToLower(strings.TrimSpace(provider))
 }
 
+// providerAPIKey returns the provider's key from its own environment variables
+// only. An empty or unknown provider has none.
 func providerAPIKey(provider string) string {
-	switch normalizeProvider(provider) {
-	case ProviderAnthropic:
-		return os.Getenv("ANTHROPIC_API_KEY")
-	case ProviderOpenAI:
-		return os.Getenv("OPENAI_API_KEY")
-	case ProviderVercel:
-		if apiKey := os.Getenv("AI_GATEWAY_API_KEY"); apiKey != "" {
-			return apiKey
-		}
-		return os.Getenv("VERCEL_AI_GATEWAY_API_KEY")
-	default:
+	if normalizeProvider(provider) == "" {
 		return ""
 	}
+	spec, ok := LookupProvider(provider)
+	if !ok {
+		return ""
+	}
+	return spec.envAPIKey()
 }
 
 func inferProviderFromEnv(llm *LLMConfig) {
@@ -208,42 +199,25 @@ func inferProviderFromEnv(llm *LLMConfig) {
 	}
 }
 
+// inferProviderKeyFromEnv picks the first provider, in table order, whose own
+// API-key variable is set.
 func inferProviderKeyFromEnv(llm *LLMConfig) {
-	if apiKey := os.Getenv("ANTHROPIC_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderAnthropic
-		llm.APIKey = apiKey
-		return
-	}
-	if apiKey := os.Getenv("OPENAI_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderOpenAI
-		llm.APIKey = apiKey
-		return
-	}
-	if apiKey := os.Getenv("AI_GATEWAY_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderVercel
-		llm.APIKey = apiKey
-		return
-	}
-	if apiKey := os.Getenv("VERCEL_AI_GATEWAY_API_KEY"); apiKey != "" {
-		llm.Provider = ProviderVercel
-		llm.APIKey = apiKey
+	for _, spec := range providers {
+		if apiKey := spec.envAPIKey(); apiKey != "" {
+			llm.Provider = spec.ID
+			llm.APIKey = apiKey
+			return
+		}
 	}
 }
 
 // getConfigPath returns the path to the config file
 func getConfigPath() string {
-	// Check XDG_CONFIG_HOME first
-	if xdgConfig := os.Getenv("XDG_CONFIG_HOME"); xdgConfig != "" {
-		return filepath.Join(xdgConfig, "marginctl", "config.toml")
-	}
-
-	// Fall back to ~/.config
-	home, err := os.UserHomeDir()
-	if err != nil {
+	dir := userdirs.ConfigDir()
+	if dir == "" {
 		return ""
 	}
-
-	return filepath.Join(home, ".config", "marginctl", "config.toml")
+	return filepath.Join(dir, "config.toml")
 }
 
 // Path returns the config file location (for user-facing messages). Empty when
@@ -365,7 +339,7 @@ func saveLLMMetadata(provider, apiKey string) (SaveResult, error) {
 	if exists && len(edits) == 0 {
 		// Nothing to change; rewrite the same bytes so permissions are still
 		// tightened to 0600.
-		if err := fsutil.WriteFilePrivate(path, original); err != nil {
+		if err := fsutil.WriteUserFilePrivate(path, original); err != nil {
 			return SaveResult{}, err
 		}
 		return res, nil
@@ -376,7 +350,7 @@ func saveLLMMetadata(provider, apiKey string) (SaveResult, error) {
 		err = verifyEdited(edited, want)
 	}
 	if err == nil {
-		if werr := fsutil.WriteFilePrivate(path, []byte(edited)); werr != nil {
+		if werr := fsutil.WriteUserFilePrivate(path, []byte(edited)); werr != nil {
 			return SaveResult{}, werr
 		}
 		return res, nil
@@ -396,7 +370,7 @@ func saveLLMMetadata(provider, apiKey string) (SaveResult, error) {
 	if err := toml.NewEncoder(&buf).Encode(want); err != nil {
 		return SaveResult{}, err
 	}
-	if err := fsutil.WriteFilePrivate(path, buf.Bytes()); err != nil {
+	if err := fsutil.WriteUserFilePrivate(path, buf.Bytes()); err != nil {
 		return SaveResult{}, err
 	}
 	return res, nil

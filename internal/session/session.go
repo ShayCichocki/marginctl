@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ShayCichocki/marginctl/internal/fsutil"
+	"github.com/ShayCichocki/marginctl/internal/userdirs"
 )
 
 // maxEntries caps the sessions file so it can't grow without bound as the user
@@ -37,14 +38,11 @@ type store map[string]Entry
 // Path returns the sessions file location (sessions.json alongside config.toml),
 // honoring XDG_CONFIG_HOME. It is empty when the home directory can't be found.
 func Path() string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "marginctl", "sessions.json")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	dir := userdirs.ConfigDir()
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(home, ".config", "marginctl", "sessions.json")
+	return filepath.Join(dir, "sessions.json")
 }
 
 // load reads the whole sessions store. A missing or malformed file yields an
@@ -98,7 +96,7 @@ func Save(key string, e Entry) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return fsutil.WriteFilePrivate(path, data)
+	return fsutil.WriteUserFilePrivate(path, data)
 }
 
 // RewriteFilePath updates a remembered current file after a transactional
@@ -125,7 +123,7 @@ func RewriteFilePath(key, oldPath, newPath string) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return fsutil.WriteFilePrivate(path, data)
+	return fsutil.WriteUserFilePrivate(path, data)
 }
 
 // prune drops the least-recently-modified entries until at most maxEntries

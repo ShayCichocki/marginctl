@@ -6,31 +6,30 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// Apply switches the concrete color vars, and presets differ from the
-// default. Restores the default afterward so other tests see the normal palette.
-func TestApplyPresetsAndOverrides(t *testing.T) {
-	t.Cleanup(func() { Apply(Default()) })
-
-	Apply(Default())
-	dark := Text
-	Apply(Light())
-	if Text == dark {
+// NewStyles switches the concrete colors, presets differ from the default, and
+// an override on top of a preset takes effect in derived styles.
+func TestNewStylesPresetsAndOverrides(t *testing.T) {
+	dark := NewStyles(Default())
+	light := NewStyles(Light())
+	if light.Text == dark.Text {
 		t.Fatal("light preset should change the Text color")
 	}
-	if BgDark != lipgloss.Color(Light().BgDark) {
-		t.Fatalf("BgDark = %v, want %v", BgDark, Light().BgDark)
+	if light.BgDark != lipgloss.Color(Light().BgDark) {
+		t.Fatalf("BgDark = %v, want %v", light.BgDark, Light().BgDark)
 	}
 
-	// An override on top of a preset takes effect (and rebuilds derived styles).
 	p := Default()
 	p.Primary = "#123456"
 	p.Heading1 = "#123456"
-	Apply(p)
-	if Primary != lipgloss.Color("#123456") {
-		t.Fatalf("Primary override not applied: %v", Primary)
+	s := NewStyles(p)
+	if s.Primary != lipgloss.Color("#123456") {
+		t.Fatalf("Primary override not applied: %v", s.Primary)
 	}
-	if EditorH1.GetForeground() != lipgloss.Color("#123456") {
-		t.Fatalf("EditorH1 not rebuilt from override: %v", EditorH1.GetForeground())
+	if s.EditorH1.GetForeground() != lipgloss.Color("#123456") {
+		t.Fatalf("EditorH1 not rebuilt from override: %v", s.EditorH1.GetForeground())
+	}
+	if NewStyles(Default()).Primary == s.Primary {
+		t.Fatal("building a second Styles must not change the first")
 	}
 }
 

@@ -14,9 +14,7 @@ import (
 // file, or loads the target file first (blocked if the buffer is dirty, so an
 // unsaved edit is never clobbered). Line is 1-based; GoToLine is 0-indexed.
 func (m *Model) openSearchMatch(msg results.OpenMatchMsg) (tea.Model, tea.Cmd) {
-	m.focus = FocusEditor
-	m.editor.Focus()
-	m.updateLayout()
+	m.focusEditor()
 
 	if msg.Path != m.project.CurrentFile {
 		if m.editor.Dirty {
@@ -29,7 +27,7 @@ func (m *Model) openSearchMatch(msg results.OpenMatchMsg) (tea.Model, tea.Cmd) {
 			m.updateStatusBar()
 			return m, nil
 		}
-		m.projectnav.SetCurrentFile(msg.Path)
+		m.markCurrentChapter(msg.Path)
 	}
 
 	m.editor.GoToLine(msg.Line - 1)
@@ -81,8 +79,5 @@ func (m *Model) showSearchMatches(result searchFSResult) {
 		targets = append(targets, command.SearchTarget{Path: mt.Path, Line: mt.Line})
 	}
 	m.results.Show(command.Result{Type: command.ResultList, Items: items, SearchTargets: targets})
-	m.focus = FocusResults
-	m.editor.Blur()
-	m.updateLayout()
-	m.updateStatusBar()
+	m.focusResults()
 }

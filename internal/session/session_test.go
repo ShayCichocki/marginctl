@@ -316,3 +316,38 @@ func TestCorruptFileSelfHealsWithoutDuplicatingEntries(t *testing.T) {
 		}
 	}
 }
+
+// sessions.json may be a symlink into a dotfile repository. Saving must write
+// the link's target and keep the link, still private.
+func TestSaveWritesThroughASymlinkedSessionsFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	managed := filepath.Join(t.TempDir(), "sessions.json")
+	if err := os.WriteFile(managed, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := Path()
+	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(managed, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save("/novel", Entry{File: "/novel/chapters/001.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RewriteFilePath("/novel", "/novel/chapters/001.md", "/novel/chapters/002.md"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("sessions.json is no longer a symlink: %v", err)
+	}
+	if e, ok := Load("/novel"); !ok || e.File != "/novel/chapters/002.md" {
+		t.Fatalf("Load = %+v, %v", e, ok)
+	}
+	if st, _ := os.Stat(managed); st.Mode().Perm() != 0600 {
+		t.Fatalf("mode = %v, want 0600", st.Mode().Perm())
+	}
+}
