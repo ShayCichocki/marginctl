@@ -26,6 +26,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.llmReq.busy() && (msg.String() == "esc" ||
 		(msg.String() == "q" && m.focus == FocusResults && m.results.Streaming() && m.activePrompt() == promptNone)) {
 		m.results.StreamFailed(m.llmReq.streamBuf, "Cancelled by user")
+		m.updateLayout() // the pane may have just appeared: draw it now
 		m.cancelLLM()
 		m.setNotice("LLM request cancelled")
 		m.updateStatusBar()

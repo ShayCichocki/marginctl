@@ -136,12 +136,28 @@ func (m *Model) tooSmall() bool {
 // updateTooSmall handles messages while the canvas is replaced by the size warning.
 // No hidden operation may mutate editor or filesystem state. Resize is the only
 // event that resumes normal routing; Esc/Ctrl+C safely cancel, and Ctrl+Q is an
-// explicit quit.
+// explicit quit. An LLM request keeps running: its result is taken into the
+// results pane (focus stays off the undrawn pane until the terminal fits it), so
+// nothing is lost and the request does not stay busy. The autosave timer is
+// re-armed without writing.
 func (m *Model) updateTooSmall(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case llmTickMsg:
+		return m.handleLLMTick(v)
+	case llmcmd.StreamStartMsg:
+		return m.handleStreamStart(v)
+	case llmcmd.StreamChunkMsg:
+		return m.handleStreamDelta(v)
+	case llmcmd.StreamEndMsg:
+		return m.handleStreamEnd(v)
+	case llmcmd.ResponseMsg:
+		return m.handleLLMResponse(v)
+	case autosaveTickMsg:
+		return m, autosaveTick()
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.updateLayout()
+		m.updateStatusBar() // the layout pass may have moved focus to a pane that fits again
 		return m, nil
 	case tea.KeyMsg:
 		switch v.String() {
