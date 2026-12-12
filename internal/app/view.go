@@ -8,69 +8,18 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ShayCichocki/marginctl/internal/editor"
 	"github.com/ShayCichocki/marginctl/internal/theme"
 )
 
 func (m *Model) updateLayout() {
 	m.layout = calculateLayout(m.width, m.height, m.leftPaneVisible, m.results.Visible(), m.distractionFree, m.navWidth, m.resultsWidth)
 	m.headerbar.SetWidth(m.width)
-	m.outline.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
-	m.projectnav.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
-	m.statenav.SetSize(m.layout.LeftWidth, m.layout.PaneHeight)
+	m.eachNav(func(n navigator) { n.SetSize(m.layout.LeftWidth, m.layout.PaneHeight) })
 	m.editor.SetSize(m.layout.EditorWidth, max(0, m.layout.PaneHeight-1))
 	m.results.SetSize(m.layout.ResultsWidth, m.layout.PaneHeight)
 	m.prompt.input.SetWidth(max(1, m.width-2))
 	m.statusbar.SetWidth(m.width)
 	m.reconcileFocus()
-}
-
-// reconcileFocus keeps keyboard focus off a pane the current layout does not
-// render. Focusing an unrendered results pane would let a diff or cross-file
-// replace be accepted sight-unseen (y/n), and an unrendered navigator would take
-// Enter for a file load. When the owning pane reappears (e.g. the terminal is
-// widened) focus returns to it, so a pending result stays reachable rather than
-// stranded. Called at the end of every updateLayout, so focus and visibility can
-// never drift apart.
-//
-// Note: the FocusEditor case consults activePrompt, which includes the connect
-// prompt derived from connect state (not just the stored prompt.kind). So an
-// open connect picker also holds off pending-pane re-focus, like any other
-// bottom-line prompt.
-func (m *Model) reconcileFocus() {
-	switch m.focus {
-	case FocusResults:
-		if !m.layout.ResultsVisible {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			// Content is still shown (results.Visible()) — remember to return once
-			// it fits. A deliberate close clears visibility first, so this stays false.
-			m.pendingResultsFocus = m.results.Visible()
-		}
-	case FocusLeftPane:
-		if !m.layout.LeftVisible {
-			m.focus = FocusEditor
-			m.editor.Focus()
-			m.pendingPaneFocus = true
-		}
-	case FocusEditor:
-		// Don't pull focus out from under active typing or a bottom-line prompt;
-		// the pending pane will be re-grabbed on the next layout pass once the user
-		// is idle in normal mode. Esc always returns to the editor regardless.
-		if m.activePrompt() != promptNone || m.editor.Mode == editor.ModeInsert {
-			return
-		}
-		switch {
-		case m.pendingResultsFocus && m.layout.ResultsVisible:
-			m.pendingResultsFocus = false
-			m.focus = FocusResults
-			m.editor.Blur()
-		case m.pendingPaneFocus && m.layout.LeftVisible:
-			m.pendingPaneFocus = false
-			m.focus = FocusLeftPane
-			m.editor.Blur()
-		}
-	}
 }
 
 func (m *Model) parseOutlineNow(content string) {
@@ -89,14 +38,14 @@ func (m *Model) updateStatusBar() {
 	m.statusbar.WordCount = m.editor.WordCount()
 	m.statusbar.Dirty = m.editor.Dirty
 	m.statusbar.IsProject = m.project.IsProject
-	m.statusbar.LeftPaneMode = m.leftPaneModeString()
+	m.statusbar.LeftPaneMode = leftPaneLabel(m.leftPaneMode)
 	m.statusbar.Line, m.statusbar.Column = m.editor.CursorPosition()
 	m.statusbar.PendingCount, m.statusbar.PendingOperator = m.editor.PendingState()
 	m.statusbar.SearchQuery, m.statusbar.SearchCurrent, m.statusbar.SearchTotal = m.editor.SearchStatus()
 	m.statusbar.ActivePane = map[Focus]string{FocusEditor: "EDIT", FocusLeftPane: "NAV", FocusResults: "RESULT"}[m.focus]
 	m.headerbar.Project = filepath.Base(m.project.Root)
 	m.headerbar.File = m.project.RelativePath(m.project.CurrentFile)
-	if m.llmReq.loading {
+	if m.llmReq.busy() {
 		m.headerbar.Operation = m.llmReq.status
 	} else {
 		m.headerbar.Operation = ""
@@ -110,7 +59,10 @@ const (
 	minTermHeight = 10
 )
 
-func (m *Model) View() string {
+// View renders the model. It has a value receiver and writes nothing: the
+// prompt frame it may reuse is kept by Update (keepPromptFrame), and the
+// recovery alert is derived into a copy of the header.
+func (m Model) View() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
 	}
@@ -121,38 +73,18 @@ func (m *Model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 	}
 
-	// Header bar. The recovery alert is set here, not in updateStatusBar, because
-	// the command-prompt paths return without updating the status bar.
-	m.headerbar.Alert = m.recoveryAlert()
-	header := m.headerbar.View()
+	// Header bar. The recovery alert is derived from the recovery state on every
+	// render, into this copy of the header, so it is never stale.
+	header := m.headerbar
+	header.Alert = m.recoveryAlert()
 
 	// Prompt edits only change the bottom row. Reuse the expensive pane frame
-	// while nothing else has been handled since it was stored: Update clears
-	// promptMainValid for every message that is not a pure prompt edit.
-	promptOpen := m.activePrompt() != promptNone
+	// Update keeps while a prompt is open (see keepPromptFrame).
 	mainContent := ""
-	if promptOpen && m.promptMainValid {
+	if m.activePrompt() != promptNone && m.promptMainValid {
 		mainContent = m.promptMainView
 	} else {
-		editorView := m.editorView()
-		panes := make([]string, 0, 3)
-		if m.layout.LeftVisible {
-			panes = append(panes, m.leftPaneView())
-		}
-		panes = append(panes, editorView)
-		if m.layout.ResultsVisible {
-			panes = append(panes, m.resultsView())
-		}
-		mainContent = lipgloss.JoinHorizontal(lipgloss.Top, panes...)
-		if promptOpen {
-			m.promptMainView, m.promptMainValid = mainContent, true
-		} else {
-			// Blank the cache AND its validity together. A stale "valid" flag
-			// with an empty view would let the next prompt reuse the empty
-			// string, collapsing the whole main pane so the ":" bar renders up
-			// under the header instead of a real editor frame.
-			m.promptMainView, m.promptMainValid = "", false
-		}
+		mainContent = m.panesView()
 	}
 
 	// Bottom row. An open prompt always owns it: nothing replaces the prompt
@@ -169,7 +101,7 @@ func (m *Model) View() string {
 			style = m.styles.StatusBarError
 		}
 		bottomBar = style.Width(m.width).Render(theme.Sanitize(notice))
-	} else if m.llmReq.loading {
+	} else if m.llmReq.busy() {
 		// Ranked below every active text prompt: a spinner must never mask a prompt
 		// the user is typing into while a request runs in the background.
 		bottomBar = m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.llmStatusLine()))
@@ -182,24 +114,60 @@ func (m *Model) View() string {
 	// terminal height (scrolling/clipping the editor). Hard-cap it to one line.
 	bottomBar = lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(1).Render(bottomBar)
 
-	content := lipgloss.JoinVertical(lipgloss.Left, header, mainContent, bottomBar)
+	content := lipgloss.JoinVertical(lipgloss.Left, header.View(), mainContent, bottomBar)
 
 	// Ensure we fit exactly in the terminal
 	return lipgloss.Place(m.width, m.height, lipgloss.Left, lipgloss.Top, content)
 }
 
+// panesView composes the left pane, editor, and results pane as laid out.
+func (m *Model) panesView() string {
+	editorView := m.editorView()
+	panes := make([]string, 0, 3)
+	if m.layout.LeftVisible {
+		panes = append(panes, m.leftPaneView())
+	}
+	panes = append(panes, editorView)
+	if m.layout.ResultsVisible {
+		panes = append(panes, m.resultsView())
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, panes...)
+}
+
+// keepPromptFrame runs at the end of every Update. While a prompt is open it
+// stores the pane frame View reuses, rendering it again only when something
+// other than a prompt edit was handled (Update cleared promptMainValid). With
+// no prompt open the cache AND its validity are blanked together: a stale
+// "valid" flag with an empty view would let the next prompt reuse the empty
+// string, collapsing the whole main pane so the ":" bar renders up under the
+// header instead of a real editor frame.
+func (m *Model) keepPromptFrame() {
+	if m.activePrompt() == promptNone {
+		m.dropFrame()
+		return
+	}
+	if m.promptMainValid || m.width == 0 || m.height == 0 || m.tooSmall() {
+		return
+	}
+	m.storeFrame(m.panesView())
+}
+
 // promptRow returns the renderer of the open bottom-line prompt row, or nil when
-// no prompt row is showing. The renderer draws at the current m.width.
-func (m *Model) promptRow() func() string {
+// no prompt row is showing. The renderer draws at the width it is given.
+func (m *Model) promptRow() func(width int) string {
 	switch pk := m.activePrompt(); {
 	case pk == promptCommand:
 		return m.commandBarView
 	case pk == promptSearch:
 		return m.promptLine
 	case pk == promptSetup:
-		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.setupPromptLine())) }
+		return func(width int) string {
+			return m.styles.StatusBar.Width(width).Render(theme.Sanitize(m.setupPromptLine(width)))
+		}
 	case m.connect.active():
-		return func() string { return m.styles.StatusBar.Width(m.width).Render(theme.Sanitize(m.connectPromptLine())) }
+		return func(width int) string {
+			return m.styles.StatusBar.Width(width).Render(theme.Sanitize(m.connectPromptLine()))
+		}
 	case pk == promptChapter, pk == promptStateName, pk == promptCategory, pk == promptPath:
 		return m.promptLine
 	}
@@ -211,8 +179,8 @@ func (m *Model) promptRow() func() string {
 // draws that feedback after the input on the same row. The prompt is rendered
 // narrower to make room, so the cursor stays visible; the feedback gets the
 // space the typed text leaves free, but at least a third of the row.
-func (m *Model) promptRowWithHint(row func() string) string {
-	full := row()
+func (m *Model) promptRowWithHint(row func(width int) string) string {
+	full := row(m.width)
 	if m.notice == "" || m.width < 3 {
 		return full
 	}
@@ -230,36 +198,15 @@ func (m *Model) promptRowWithHint(row func() string) string {
 	}
 	promptCols := m.width - hintCols
 
-	// Render the narrower prompt on a copy so m.width is never touched.
-	narrow := *m
-	narrow.width = promptCols
-	seg := narrow.promptRow()()
+	seg := row(promptCols)
 	seg = lipgloss.NewStyle().Width(promptCols).MaxWidth(promptCols).MaxHeight(1).Render(seg)
 
 	hintSeg := style.Width(hintCols).MaxWidth(hintCols).MaxHeight(1).Render(theme.Truncate(hint, hintCols-frame))
 	return lipgloss.JoinHorizontal(lipgloss.Top, seg, hintSeg)
 }
 
-func (m Model) leftPaneView() string {
-	switch m.leftPaneMode {
-	case PaneModeProject:
-		return m.projectnav.View()
-	case PaneModeState:
-		return m.statenav.View()
-	default:
-		return m.outline.View()
-	}
-}
-
-func (m Model) leftPaneModeString() string {
-	switch m.leftPaneMode {
-	case PaneModeProject:
-		return "project"
-	case PaneModeState:
-		return "state"
-	default:
-		return "outline"
-	}
+func (m *Model) leftPaneView() string {
+	return m.leftNav().View()
 }
 
 func (m Model) editorView() string {

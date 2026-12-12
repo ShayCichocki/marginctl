@@ -18,7 +18,7 @@ func armProposals(t *testing.T, m *Model, props ...command.StateProposal) uint64
 	m.llmReq.id = 7
 	m.nextActionID++
 	op := command.Operation{RequestID: 7, ProjectRoot: m.project.Root, SourceFile: m.project.CurrentFile, BufferRevision: m.bufferGen, Binding: command.BindSource}
-	m.pendingAction = &PendingAction{ID: m.nextActionID, Kind: pendingStateProposals, Operation: op, Proposals: props}
+	m.pendingAction = &PendingAction{ID: m.nextActionID, Operation: op, payload: &proposalBatch{Proposals: props}}
 	return m.nextActionID
 }
 

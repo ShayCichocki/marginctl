@@ -7,12 +7,15 @@ import (
 	"github.com/ShayCichocki/marginctl/internal/config"
 )
 
+// connectStep is where the :connect flow stands.
+type connectStep uint8
+
 const (
-	connectStepIdle = iota
-	connectStepProvider
-	connectStepMethod
-	connectStepBrowserWait
-	connectStepDeviceWait
+	connectStepIdle        connectStep = iota
+	connectStepProvider                // picking a provider (prompt)
+	connectStepMethod                  // picking browser or device (prompt)
+	connectStepBrowserWait             // waiting for the browser sign-in
+	connectStepDeviceWait              // waiting for the device code to be entered
 )
 
 const (
@@ -21,13 +24,47 @@ const (
 	connectMethodDevice   = "device"
 )
 
+// connectState is the :connect flow. attemptID and cancelFn belong to the
+// attempt started by begin; the attempt id survives every reset, so a message
+// from an earlier attempt can never match a later one.
 type connectState struct {
-	step            int
+	step            connectStep
 	provider        string
 	method          string
 	authorizeURL    string
 	deviceCode      string
 	verificationURL string
+
+	// attemptID identifies the current attempt; messages carry it and are
+	// dropped unless it matches. cancelFn aborts the attempt's auth work.
+	attemptID int
+	cancelFn  context.CancelFunc
+}
+
+// begin starts an attempt with method and returns its context and id.
+func (s *connectState) begin(method string) (context.Context, int) {
+	s.method = method
+	s.attemptID++
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelFn = cancel
+	return ctx, s.attemptID
+}
+
+// current reports whether a message of attempt id belongs to the current attempt.
+func (s connectState) current(id int) bool { return id == s.attemptID }
+
+// finished ends the flow after the current attempt delivered its result.
+func (s *connectState) finished() {
+	*s = connectState{attemptID: s.attemptID}
+}
+
+// cancel aborts the flow and any attempt in progress; a late message of that
+// attempt no longer matches.
+func (s *connectState) cancel() {
+	if s.cancelFn != nil {
+		s.cancelFn()
+	}
+	*s = connectState{attemptID: s.attemptID + 1}
 }
 
 type connectDeps struct {

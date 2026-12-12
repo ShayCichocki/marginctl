@@ -55,7 +55,7 @@ func TestVoiceGuideTargetFingerprintRevalidatedOnAccept(t *testing.T) {
 	op.Target = target
 	m.llmReq.id = 1
 	m.llmReq.targetFingerprint = fp
-	m.setPendingAction(pendingLLMResult, op, command.Result{Type: command.ResultVoiceGuide, ProposedText: "generated"})
+	m.offerPending(op, llmResultOffer{}, command.Result{Type: command.ResultVoiceGuide, ProposedText: "generated"})
 	id := m.pendingAction.ID
 	if err := os.WriteFile(target, []byte("external"), 0644); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestPartialStreamFailureAndCancellationRemainVisibleNonActionable(t *testin
 			m.width, m.height = 120, 30
 			m.updateLayout()
 			op := operationFor(m, 1, command.BindSource)
-			m.llmReq.id, m.llmReq.loading, m.llmReq.streamBuf = 1, true, "partial text"
+			m.llmReq.id, m.llmReq.phase, m.llmReq.streamBuf = 1, llmWaiting, "partial text"
 			m.results.StreamText(m.llmReq.streamBuf)
 			m = update(m, llmcmd.StreamEndMsg{Operation: op, Err: tc.err})
 			view := strings.Join(strings.Fields(m.results.View()), " ")

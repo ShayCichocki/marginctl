@@ -2,38 +2,21 @@ package app
 
 import (
 	"github.com/ShayCichocki/marginctl/internal/command"
-	"github.com/ShayCichocki/marginctl/internal/editor"
-	"github.com/ShayCichocki/marginctl/internal/fsutil"
-	"github.com/ShayCichocki/marginctl/internal/outline"
-	"github.com/ShayCichocki/marginctl/internal/project"
-	"github.com/ShayCichocki/marginctl/internal/projectnav"
-	"github.com/ShayCichocki/marginctl/internal/results"
 	"github.com/ShayCichocki/marginctl/internal/session"
 	"github.com/ShayCichocki/marginctl/internal/state"
-	"github.com/ShayCichocki/marginctl/internal/statenav"
 )
 
 func (m *Model) OpenPath(path string) error {
 	// Build every project-scoped component off to the side. No live field changes
 	// until project discovery, state discovery, session validation, file reads,
 	// fingerprinting, notes, and recovery detection have all completed.
+	// The workspace is replaced as a whole, so no project-scoped state (pending
+	// action, recovery offer, pending pane focus, ...) carries over.
 	staged := *m
 	staged.projectGen = m.projectGen + 1
-	staged.project = project.New()
-	staged.state = nil
-	staged.projectnav = projectnav.NewWithStyles(m.styles)
-	staged.statenav = statenav.NewWithStyles(m.styles)
-	staged.outline = outline.NewWithStyles(m.styles)
-	staged.editor = editor.NewWithStyles(m.styles)
-	staged.results = results.NewWithStyles(m.styles)
-	staged.focus = FocusEditor
-	staged.clearPendingAction()
-	staged.recovery = recoveryState{}
-	staged.lastSwapContent = ""
-	staged.lastSwapWritten = false
-	staged.loadedFingerprint = fsutil.Fingerprint{}
-	staged.leftPaneMode = PaneModeOutline
-	staged.llmReq = llmRequest{id: m.llmReq.id + 1}
+	staged.workspace = newWorkspace(m.styles)
+	staged.llmReq = m.llmReq.retired()
+	staged.focusEditor()
 
 	if err := staged.project.Open(path); err != nil {
 		return err
