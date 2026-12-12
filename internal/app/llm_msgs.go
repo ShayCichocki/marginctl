@@ -263,10 +263,11 @@ func (m *Model) handleVoiceGuideAccepted(msg results.VoiceGuideAcceptedMsg) (tea
 	// Write on accept only, on the live model (never from a tea.Cmd goroutine),
 	// through writeExternalDocument below: it checks the target's fingerprint and
 	// writes atomically.
+	// takePending removed the proposal when the accept addressed it; an accept
+	// that addresses no pending proposal leaves an unrelated one alone.
 	pa, current := m.takePending(msg.ActionID, pendingLLMResult, &msg.Operation)
 	if pa == nil || !current || msg.Operation.Target == "" {
 		m.setErrorNotice("Stale voice guide discarded — project or target changed")
-		m.clearPendingAction()
 		return m, nil
 	}
 	if m.state == nil {

@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/ShayCichocki/marginctl/internal/command"
+	"github.com/ShayCichocki/marginctl/internal/results"
 )
 
 func TestProposalReviewHelpEscDoesNotResurrectList(t *testing.T) {
@@ -122,6 +125,26 @@ func TestStaleProposalYesHidesPaneLikeTheCommand(t *testing.T) {
 	wantEditorFocus(t, m, "stale y")
 	if _, err := os.Stat(filepath.Join(m.project.Root, "state", "characters", "zed.md")); !os.IsNotExist(err) {
 		t.Fatalf("stale accept wrote an entry: %v", err)
+	}
+}
+
+// A stale voice-guide accept (its proposal is gone) is reported and leaves an
+// unrelated pending action, here a proposal batch, in place.
+func TestStaleVoiceGuideAcceptLeavesAnUnrelatedBatch(t *testing.T) {
+	m := proposalPane(t)
+	id := m.pendingAction.ID
+	op := pendingOp(&m, command.BindSource)
+	op.Target = filepath.Join(m.project.Root, "state", "style", "voice.md")
+	m = update(m, results.VoiceGuideAcceptedMsg{ActionID: id + 100, Operation: op, Content: "# Voice\n"})
+	if m.pendingAction == nil || m.pendingAction.ID != id || !m.results.Visible() {
+		t.Fatalf("the unrelated batch was discarded: pending=%v visible=%v", m.pendingAction, m.results.Visible())
+	}
+	v := m.View()
+	if !strings.Contains(v, "Stale voice guide discarded") || !strings.Contains(v, "y apply all") {
+		t.Fatalf("view:\n%s", v)
+	}
+	if _, err := os.Stat(op.Target); !os.IsNotExist(err) {
+		t.Fatalf("a stale accept wrote the voice guide: %v", err)
 	}
 }
 
