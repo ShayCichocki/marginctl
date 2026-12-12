@@ -42,6 +42,24 @@ func TestLLMResultArrivingWhileTooSmallIsKept(t *testing.T) {
 	}
 }
 
+// q on a finished streamed report closes the pane and returns to the editor,
+// as it does for a one-shot result (the stream paths now focus the pane).
+func TestQClosesAFinishedStreamedReport(t *testing.T) {
+	m := sizedModel(t)
+	_ = m.startLLM(llmDef(t, "llm.summarize"), noopLLM)
+	op := m.llmReq.operation
+	m = update(m, llmcmd.StreamStartMsg{Operation: op, Ch: make(chan llm.StreamEvent)})
+	m = update(m, llmcmd.StreamChunkMsg{Operation: op, Text: "FINISHED REPORT"})
+	m = update(m, llmcmd.StreamEndMsg{Operation: op})
+	wantResultsFocus(t, m, "report finished")
+	m, cmd := updateCmd(m, keyRunes("q"))
+	m = runAll(m, cmd)
+	if strings.Contains(m.View(), "FINISHED REPORT") || m.results.Visible() {
+		t.Fatalf("q left the report open:\n%s", m.View())
+	}
+	wantEditorFocus(t, m, "q on the report")
+}
+
 // The autosave timer keeps running across a too-small period.
 func TestAutosaveTimerSurvivesATooSmallTerminal(t *testing.T) {
 	m := sizedModel(t)
