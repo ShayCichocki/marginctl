@@ -42,13 +42,14 @@ Global keys (vim-only — panes and commands live at the : prompt)
 Editor (vim-like)
   i a o      enter Insert mode        v          Visual mode
   h j k l    move                     w b e      word motions
-  0 $        line start/end           { }        paragraphs
-  gg G       top / bottom             %          matching bracket
+  0 $        line start/end           g0 g$      screen row start/end
+  gg G       top / bottom             { }        paragraphs
+  %          matching bracket
   d c y      operators (dw, cw, y}…)  dd yy cc   line forms
   p P        paste after/before       r          replace char
   u Ctrl+R   undo / redo              /pat n N   search
   Ctrl+F/B   page down / up           Ctrl+D/U   half-page down / up
-  counts compose: 3j, 2dd, d3w
+  counts compose: 3j, 2dd, d3w, and in Visual mode: v3j, v2w
 
 : commands
 `)
